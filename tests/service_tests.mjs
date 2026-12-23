@@ -69,6 +69,7 @@ const tests = {
     fs.mkdirSync(app)
     // This also waits until the output is closed.
     const line = await connect({ cwd: app })
+    assert(fs.existsSync(file), 'the output closes while the service runs')
     fs.rmdirSync(app)
     assert.equal(await connect(), line)
   },
@@ -116,8 +117,9 @@ const tests = {
     await client.connect()
     client.service.url = 'http://127.0.0.1:' + fake.port
     const { key } = client.service
-    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    const { text } = await client.transcribe(wav, fields)
     fake.got_only_proofs(key)
+    assert.equal(text, 'verbatim')
     fake.end()
   },
   async 'a job goes on in a new service after a crash'() {
