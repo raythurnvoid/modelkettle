@@ -2,8 +2,11 @@
 
 **One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text only. Not ready for real use.
 
+**For you if** two apps on your computer use the same speech model at the same time. With one app it saves nothing. The
+sharing is not built yet.
+
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model
-> again. Each copy takes about 500 to 900 MiB, and after a few apps the card is full.
+> again. Each copy takes 430 to 890 MiB, and after a few apps the card is full.
 
 **The idea.** One small service per user loads the model once. All apps send their sound to it over a local web address.
 
@@ -22,7 +25,7 @@ Nothing leaves the computer. The apps do not know each other, and no app needs a
 | Part | State |
 |---|---|
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
-| Three priorities. A dictation stops a running lower job inside its piece of sound | **works** |
+| Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
 | The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works** |
 | Several apps find and start the one service by themselves | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
 | Model named by commit and SHA-256, word lists, strict check | **not built yet** |
@@ -36,12 +39,14 @@ So today it is one program that one app starts. Sharing between apps comes next.
 `kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf` (367 MB), and start the program with a secret of your choice. It prints
 its port.
 
-```
-MODELKETTLE_KEY=<16 characters or more> modelkettle --model <file.gguf> --card <folder of the program>/vulkan
+```powershell
+$env:MODELKETTLE_KEY = '<16 characters or more>'
+.\modelkettle.exe --model <file.gguf> --card <folder of the program>\vulkan
 {"event":"listening","port":50123}
 ```
 
-Then any client for the OpenAI speech route works. In Node, for a WAV file with 16 kHz, one channel and at most 30 seconds:
+It takes WAV files with 16 kHz, one channel, 16 bit and at most 30 seconds. A client for the OpenAI speech route works, if it
+sends such a file. In Node:
 
 ```js
 const form = new FormData()
@@ -74,7 +79,8 @@ The [contract](docs/contract.md) has the full rules on two pages.
   processor.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live captions.
   `background`: nobody waits. A higher job stops a lower one, which runs again later.
-- **One card library for all cards.** Vulkan runs on NVIDIA, AMD and Intel cards. CUDA is the exception, not the rule.
+- **One card library for all cards.** Vulkan is made for NVIDIA, AMD and Intel cards. We tested one NVIDIA card. CUDA is the
+  exception, not the rule.
 - **The way back.** While the card has no room, the processor does the work, and the card is tried again every 30 seconds.
 
 Why it is built like this, with numbers and the other ways we looked at: [decisions](docs/decisions.md).

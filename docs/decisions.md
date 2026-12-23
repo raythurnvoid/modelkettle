@@ -24,7 +24,7 @@ to keep alive. It pays off when a third app comes, or when the model gets bigger
 
 ## 1. Build our own small service, for speech only
 
-**Chosen:** a small own service around an engine that we already have. It does speech only, and we do not call it a
+**Chosen:** a small own front around the CrispASR library, which does the speech work. Speech only, and we do not call it a
 standard.
 
 **Why not use or extend another project?** We need eight things together: the model Kiita Nano on Windows, word times, a
@@ -33,25 +33,29 @@ fails, start without setup, the exact file, and a license that every app can shi
 
 | Project | Has | Misses |
 |---|---|---|
-| [`llama service`](https://github.com/ggml-org/llama.cpp/blob/24cb049969/tools/server/README.md#service-mode-run-as-daemon) (MIT) | One service per user, start without setup. The nearest to our idea | Kiita (another file format), [word times](https://github.com/ggml-org/llama.cpp/issues/35660) (asked for on 23 December), order of jobs ([closed, not merged](https://github.com/ggml-org/llama.cpp/pull/32219)) |
-| [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT) | The same model family, word times, [word lists per request](https://github.com/CrispStrobe/CrispASR/pull/689) | Order of jobs, stop (["runs to the end"](https://github.com/CrispStrobe/CrispASR/issues/615)), service life, backup for the same piece |
+| [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT) | **The nearest.** Our exact model file, word times, [word lists per request](https://github.com/CrispStrobe/CrispASR/pull/689), a web address | Order of jobs, stop (["runs to the end"](https://github.com/CrispStrobe/CrispASR/issues/615)), one service that finds and ends itself, backup for the same piece, strict check |
+| [`llama service`](https://github.com/ggml-org/llama.cpp/blob/24cb049969/tools/server/README.md#service-mode-run-as-daemon) (MIT) | One service per user, start without setup. The same idea for text | Kiita (another file format), [word times](https://github.com/ggml-org/llama.cpp/issues/35660) (asked for on 23 December), order of jobs ([closed, not merged](https://github.com/ggml-org/llama.cpp/pull/32219)) |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) (Apache-2.0) | The base model, word times, word lists, [a stop](https://github.com/0xShug0/audio.cpp/pull/1838) since 23 December | Kiita, order of jobs ([first in, first out](https://github.com/0xShug0/audio.cpp/blob/058088b8f0b43967eb1a3aece4ad3287caa1384b/app/server/README.md?plain=1#L1097)), service life. A stop frees the model |
 | [VoiceStudio](https://github.com/debpalash/VoiceStudio) (AGPL-3.0) | A speech service for other apps, 134,645 stars | The license stops closed apps from shipping it. No order of jobs |
 | [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apache-2.0) | Good installers, many engines | Kiita, word times, [CUDA for speech](https://github.com/lemonade-sdk/lemonade/issues/3422), order of jobs |
 | [LocalAI](https://github.com/mudler/LocalAI) (MIT) | Many engines | Its speech engine is [not built for Windows](https://github.com/mudler/LocalAI/blob/135f865ddf/.github/backend-index.json) |
 | [inferd](https://github.com/3rg0n/inferd) (MIT) | The same idea: one warm copy | Speech |
 
-The best project to extend is CrispASR. That needs about 1,050 to 1,650 new lines and a merge of the Kiita parts (14
-files, 133 commits behind), and its owner decides. Our own service needs about 1,000 to 1,500 more lines (both
-estimates). So the work is about the same, but we decide.
+**We tried CrispASR** (version 0.8.61, processor, one public clip of 8 seconds). It gave the right text with word times, and a
+word list corrected one wrong word. So it can do the speech part, and that is why it is our engine. It misses the part
+that several apps need. To add that to CrispASR takes about 1,050 to 1,650 new lines, and its owner decides. Our own front
+takes about 1,000 to 1,500 more lines (both estimates). The work is about the same, but we decide.
+
+Today we build an older copy of CrispASR with extra parts for Kiita. As far as we know only the strict check needs them.
+Without it we could follow the main version, with our small patch on top.
 
 **Costs:** we care for one more program for years: new GGML versions, new cards, security.
 
-**What would change it:** CrispASR or audio.cpp gets Kiita, an order of jobs and a background mode. Or llama.cpp gets
-word times, priorities and Kiita. Or no second app really uses the service: then one copy per app is simpler. We look
-again before the first public release.
+**What would change it:** CrispASR gets an order of jobs, a stop and a background mode: then we use it and end this
+project. Or audio.cpp or llama.cpp gets all that and Kiita. Or no second app really uses the service: then one copy per
+app is simpler. We look again before the first public release.
 
-**Not checked:** we ran none of these programs, except CrispASR (see below). Speed and quality of the others are not known.
+**Not checked:** CrispASR on a graphics card. We ran none of the other programs, so their speed and quality are not known.
 
 ## 2. C++, one program
 
@@ -88,7 +92,8 @@ worker with status 200. The front stays. The test `a job goes on after a crash` 
 
 **Else:** a named pipe or a Unix socket. No port and no web page can reach them. But there is no common way for all
 systems: [Node has no Unix sockets on Windows](https://nodejs.org/api/net.html). And no client library speaks it. With
-the OpenAI route, every OpenAI library works after a change of the address and the key.
+the OpenAI route, an app can keep its OpenAI library: it changes the address and the key, and turns off "send again" and the
+proxy. (With both on, a wrong program can get the sound. We tested it.)
 
 **Costs:** web pages can try to reach a local address. A random port does not help
 ([what happened to Ollama](https://gitlab-com.gitlab.io/gl-security/security-tech-notes/red-team-tech-notes/ollama-driveby/)).
@@ -110,7 +115,7 @@ random number together with its address (HMAC-SHA256). Only then it sends sound.
 | Only the file, no proof | The service ends, another program gets its old port, and the app sends it the user's voice |
 | Ask the system who owns the port | Works only on Windows, and needs native code in every app |
 
-**Costs:** about five lines in each app, and one short request before each job. (Estimate: about a millisecond. To measure.)
+**Costs:** about 15 lines in each app, and one short request before each job. (Estimate: about a millisecond. To measure.)
 
 **Two keys, not one.** A review found a hole in the first draft: with one key for both, a program of another user on our
 old port could get the key from one job and then sign every proof. The second key is never sent.
