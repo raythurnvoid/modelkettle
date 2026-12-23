@@ -1,7 +1,7 @@
 # Plan for phase 2: the shared service
 
-**Goal.** Two programs on one Windows computer use one loaded model by the rules of [contract.md](contract.md), and tests 1
-to 8 below pass. No downloads by the service, no installer, no other system. Those come in phase 3.
+**Goal.** Two programs on one Windows computer use one loaded model by the rules of [contract.md](contract.md), and
+tests 1 to 8 below pass. No downloads by the service, no installer, no other system. Those come in phase 3.
 
 **For the builder.** Read `AGENTS.md`, the contract and `decisions.md` first. Start point: the program works for one app
 that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers), `service/main.cpp` (web address) and
@@ -28,9 +28,10 @@ that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers
 
 ## Part A. A test program without a model
 
-- CMake builds the files of `service/` once as a library. `modelkettle` = library + CrispASR worker. `modelkettle-fake` =
-  library + `fake_worker.cpp` + a clock that runs 100 times faster. It is never installed.
-- The fake worker does what the language of the job says, as in today's tests: `slow`, `crash`, `hang`. New: `load-slow`.
+- CMake builds the files of `service/` once as a library. `modelkettle` = library + CrispASR worker. `modelkettle-fake`
+  = library + `fake_worker.cpp` + a clock that runs 100 times faster. It is never installed.
+- The fake worker does what the language of the job says, as in today's tests: `slow`, `crash`, `hang`. New:
+  `load-slow`.
 - **Must stay the same:** today's tests, and text and word times with the real model.
 
 ## Part B. Home folder, lock, one service
@@ -68,16 +69,17 @@ that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers
 
 ## Part D. Models
 
-- **Name:** `owner/repo@<40 hex>/<file>#sha256:<64 hex>`. Allow only letters, digits, `.`, `_` and `-` in each part, and no
-  part that is only dots. A file in a subfolder is refused in this draft.
-- **Search in all three places:** `HF_HUB_CACHE`, `HF_HOME/hub`, and `.cache/huggingface/hub` in the user's home folder. There:
-  `models--owner--repo/snapshots/<commit>/<file>`. That name can be a symbolic link: find the real file first.
-- **Own name for the file:** a hard link in `models/`. A copy when the file is outside the user's home folder (another user could
-  change it later), or when Windows refuses the link. First with a random name, then the check, then rename it to
-  `models/<sha256>`. Open it with `GENERIC_READ` and share `READ | DELETE`, and keep it open while the service lives: nobody can
-  write to it, and the other app can still delete its own name.
-- **Check:** SHA-256 through this open file before the first load. Save size, change time and file number in `models/<sha256>.json`. When all
-  three are the same at the next start, do not read the file again. When the check fails, delete the own name and search once more.
+- **Name:** `owner/repo@<40 hex>/<file>#sha256:<64 hex>`. Allow only letters, digits, `.`, `_` and `-` in each part, and
+  no part that is only dots. A file in a subfolder is refused in this draft.
+- **Search in all three places:** `HF_HUB_CACHE`, `HF_HOME/hub`, and `.cache/huggingface/hub` in the user's home folder.
+  There: `models--owner--repo/snapshots/<commit>/<file>`. That name can be a symbolic link: find the real file first.
+- **Own name for the file:** a hard link in `models/`. A copy when the file is outside the user's home folder (another
+  user could change it later), or when Windows refuses the link. First with a random name, then the check, then rename
+  it to `models/<sha256>`. Open it with `GENERIC_READ` and share `READ | DELETE`, and keep it open while the service
+  lives: nobody can write to it, and the other app can still delete its own name.
+- **Check:** SHA-256 through this open file before the first load. Save size, change time and file number in
+  `models/<sha256>.json`. When all three are the same at the next start, do not read the file again. When the check
+  fails, delete the own name and search once more.
 - **Never** set rights or the read-only flag: they belong to the file, so also to the other app.
 - Remove own names that no job used for 30 days.
 
@@ -95,8 +97,9 @@ that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers
 
 ## Part E. Order of jobs
 
-One loop runs one job at a time, as today. New: the state of one model (`card_`, `processor_`, `index_`, failures) moves into a struct, and
-the loop has a list of them. So a dictation for model A also stops saved work for model B, and A works while B loads.
+One loop runs one job at a time, as today. New: the state of one model (`card_`, `processor_`, `index_`, failures) moves
+into a struct, and the loop has a list of them. So a dictation for model A also stops saved work for model B, and A
+works while B loads.
 
 | Behaviour | Test (with the fake worker) | Turn off to prove it |
 |---|---|---|
@@ -112,18 +115,24 @@ the loop has a list of them. So a dictation for model A also stops saved work fo
 
 ## Part F. Worker
 
-- **Word list** (`hotwords`). There are two ways: `cohere_v2_set_hotwords` (simple, also in the main version of CrispASR), and
-  `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). Measure both first, with 10, 100, 1,000 and
-  10,000 words: how many words get right, how many get wrong, and the time. Take the simple one if it is as good. Remove the
-  list after the job. No limit for the number of words except the 2 MB body. If a long list is slow, say so before you build a
-  way around it.
+- **Word list** (`hotwords`). There are two ways: `cohere_v2_set_hotwords` (simple, also in the main version of
+  CrispASR), and `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). Measure both first,
+  with 10, 100, 1,000 and 10,000 words: how many words get right, how many get wrong, and the time. Take the simple one
+  if it is as good. Remove the list after the job. No limit for the number of words except the 2 MB body. If a long list
+  is slow, say so before you build a way around it.
 - **Strict check** (`strict_check`): `cohere_v2_set_verified_preset` per job. `suspect` in the answer.
 - Both go to the worker in one JSON line after the job line, never in the command line (other programs can read that).
-- **Settings from outside:** the front removes every variable that starts with `CRISPASR_`, `GGML_`, `OMP_`, `KMP_`, `CUDA_` or `VK_` before
-  the first worker starts, then sets its own. (Not `VK_DRIVER_FILES` and `VK_ICD_FILENAMES`: some Linux systems need them. On
-  Windows, small and capital letters are the same.) A list of what to keep would be stricter, but it can break a driver that we
-  cannot test.
-- **Slow card check:** see [decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception).
+- **Settings from outside:** the front removes every variable that starts with `CRISPASR_`, `GGML_`, `OMP_`, `KMP_`,
+  `CUDA_` or `VK_` before the first worker starts, then sets its own. (Not `VK_DRIVER_FILES` and `VK_ICD_FILENAMES`:
+  some Linux systems need them. On Windows, small and capital letters are the same.) A list of what to keep would be
+  stricter, but it can break a driver that we cannot test.
+- **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The front
+  sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. After the load the worker asks Windows for its memory outside the card
+  (`IDXGIAdapter3::QueryVideoMemoryInfo`, group `NON_LOCAL`, field `CurrentUsage`, adapter found by its LUID). More than
+  half of the size of the model file: the line `ready` says `"slow":true`. The service goes on with this worker. When no
+  job waits, 1,536 MiB are free and 5 minutes are over, it starts a new one. The old one works until the new one is
+  ready, if both fit. **Check first** that this value shows the 400 MiB of a slow start. Only the Windows counter was
+  measured so far. If it does not, read the counter.
 
 | Test | Turn off to prove it |
 |---|---|
@@ -131,19 +140,22 @@ the loop has a list of them. So a dictation for model A also stops saved work fo
 | A public clip with a rare name, 5 times with and without the list, on the card and on the processor | The list |
 | Start with one name of each group in the environment, for example `CRISPASR_COHERE_V2_CHUNK_SECONDS=5`, `GGML_VK_DISABLE_F16=1` and `vk_instance_layers=none`: the worker does not see them, same text, same speed | The removal |
 | Search the command line, the log and the home folder for a word of the list: nothing | - |
+| Real card, other programs leave 1.05 to 1.65 GB: 20 starts. No slow one is in use after the card is free again for 6 minutes. The value of the worker is the same as in the Windows counter "GPU Process Memory, Shared Usage" | The switch and the check: slow starts stay slow |
+| Fake worker that says `"slow":true` once: the service starts a new one after 5 minutes without a job, and no job is lost | The new start: it stays |
 | All clips of the comparison: same text and word times as before the change, on the card and on the processor | - |
 
 ## Part G. A test: can a stop work inside the longest card job?
 
-**Known limit.** A stop waits for the running card job, 0.13 to 0.3 s. The longest one is the encoder (`cohere_v2.cpp:816`).
+**Known limit.** A stop waits for the running card job, 0.13 to 0.3 s. The longest one is the encoder
+(`cohere_v2.cpp:816`).
 
-- **Idea:** `ggml_backend_sched_set_eval_callback`. It cuts a graph into parts and asks between them (`ggml-backend.cpp:2395-2430`).
-  Two traps: after a stop the function still says "success", so check `hooks::stop` and throw the result away. And only the
-  current part of the graph ends, a next split would still run.
-- **First write down the rule, then measure:** keep it only when the longest stop on a free card gets at least half as long, and a
-  job without a stop gets at most 2% slower.
-- **Measure:** 30 s of sound (not measured yet), 100 stops at random moments, free card and card with a render, cuts at every 1/4,
-  1/8 and 1/16 of the graph. Save each stop, not only the middle one.
+- **Idea:** `ggml_backend_sched_set_eval_callback`. It cuts a graph into parts and asks between them
+  (`ggml-backend.cpp:2395-2430`). Two traps: after a stop the function still says "success", so check `hooks::stop` and
+  throw the result away. And only the current part of the graph ends, a next split would still run.
+- **First write down the rule, then measure:** keep it only when the longest stop on a free card gets at least half as
+  long, and a job without a stop gets at most 2% slower.
+- **Measure:** 30 s of sound (not measured yet), 100 stops at random moments, free card and card with a render, cuts at
+  every 1/4, 1/8 and 1/16 of the graph. Save each stop, not only the middle one.
 - If it does not pass: do not build it, and write the numbers into decision 7.
 
 ## Part H. Life and versions
@@ -177,25 +189,27 @@ Write each pass line down before the run. Each run saves its raw values. Only on
 
 ## Who can do what at the same time
 
-A is first. Then three lanes with no shared files: **B + C + H** (`home`, `crypto`, `server`, client), **D** (`models`), **E**
-(`jobs`). F and G follow in `engines/`. One person joins the parts in `main.cpp` and runs the eight tests. Then the review rounds: each
-reviewer gets one question (does it do what the contract says; can another program or user hurt it; is it too
-complicated), and works on a fixed commit.
+A is first. Then three lanes with no shared files: **B + C + H** (`home`, `crypto`, `server`, client), **D** (`models`),
+**E** (`jobs`). F and G follow in `engines/`. One person joins the parts in `main.cpp` and runs the eight tests. Then
+the review rounds: each reviewer gets one question (does it do what the contract says; can another program or user hurt
+it; is it too complicated), and works on a fixed commit.
 
 ## Rules that phase 4 needs: NVIDIA cards
 
-Two apps share a copy only when both use the **service**. The service picks the card library, never the app, and it is the same
-for all apps.
+Two apps share a copy only when both use the **service**. The service picks the card library, never the app, and it is
+the same for all apps.
 
 1. The service comes with Vulkan and the processor. That is the normal case, also on NVIDIA.
-2. An app that already has the CUDA files (1.39 GB) can offer them: a folder `packs/cuda-<version>/` with hard links to its own
-   files. The service uses it only when the SHA-256 of every file is in its own list. So nobody downloads or stores them twice.
+2. An app that already has the CUDA files (1.39 GB) can offer them: a folder `packs/cuda-<version>/` with hard links to
+   its own files. The service uses it only when the SHA-256 of every file is in its own list. So nobody downloads or
+   stores them twice.
 3. With such a folder and 1,536 MiB of free card memory the service takes CUDA first, else Vulkan, else the processor.
-4. Before a dictation app gives up its own CUDA copy, tests 3 and 5 run in both ways on its computer. Until then it keeps
-   its own copy, and **nothing is saved**.
+4. Before a dictation app gives up its own CUDA copy, tests 3 and 5 run in both ways on its computer. Until then it
+   keeps its own copy, and **nothing is saved**.
 
 ## Open points
 
-- The CUDA files have NVIDIA's own terms. Links to files that an app already has are not a new copy, but nobody asked a lawyer.
+- The CUDA files have NVIDIA's own terms. Links to files that an app already has are not a new copy, but nobody asked a
+  lawyer.
 - A signature for the Windows program. Without one, Smart App Control can block it.
 - How a store app or a sandboxed app reaches the folder. Not in draft 0.1.

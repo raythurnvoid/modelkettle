@@ -4,9 +4,9 @@ For people and coding agents who change this repo. Use simple English and short 
 
 ## What this is
 
-One small background service per user. It holds one loaded copy of an AI model, and several apps use it over a local
-web address. Read first: `README.md`, `docs/contract.md` (what apps can count on), `docs/decisions.md` (why it is built
-like this), `docs/plan-phase-2.md` (the next work).
+One small background service per user. It holds one loaded copy of an AI model, and several apps use it over a local web
+address. Read first: `README.md`, `docs/contract.md` (what apps can count on), `docs/decisions.md` (why it is built like
+this), `docs/plan-phase-2.md` (the next work).
 
 ## Folders
 

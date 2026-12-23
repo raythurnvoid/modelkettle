@@ -6,7 +6,7 @@
 sharing is not built yet.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model
-> again. Each copy takes 430 to 890 MiB, and after a few apps the card is full.
+> again. Each copy takes 430 to 980 MiB. With a game or other models next to it, the card gets full.
 
 **The idea.** One small service per user loads the model once. All apps send their sound to it over a local web address.
 
@@ -18,7 +18,8 @@ sharing is not built yet.
    your app        ── model ─┘               your app        ─┘      (one per user)
 ```
 
-Nothing leaves the computer. The apps do not know each other, and no app needs an engine or card files of its own.
+Nothing leaves the computer. The apps do not know each other. Every app brings the same program, but only one copy is
+installed and runs.
 
 ## What works today, and what does not
 
@@ -26,7 +27,7 @@ Nothing leaves the computer. The apps do not know each other, and no app needs a
 |---|---|
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works** |
+| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works** (after two failures of a card only after a new start) |
 | Several apps find and start the one service by themselves | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
 | Model named by commit and SHA-256, word lists, strict check | **not built yet** |
 | Download packs, installers, macOS, Linux | **not built yet** |
@@ -45,8 +46,8 @@ $env:MODELKETTLE_KEY = '<16 characters or more>'
 {"event":"listening","port":50123}
 ```
 
-It takes WAV files with 16 kHz, one channel, 16 bit and at most 30 seconds. A client for the OpenAI speech route works, if it
-sends such a file. In Node:
+It takes WAV files with 16 kHz, one channel, 16 bit and at most 30 seconds. A client for the OpenAI speech route should
+work, if it sends such a file. We tested only this, in Node:
 
 ```js
 const form = new FormData()
@@ -74,25 +75,26 @@ The [contract](docs/contract.md) has the full rules on two pages.
 
 ## How it works
 
-- **Two processes.** The *front* has the web address and the order of the jobs. It touches no graphics card. The *worker*
-  holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job runs again on the
-  processor.
-- **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live captions.
-  `background`: nobody waits. A higher job stops a lower one, which runs again later.
-- **One card library for all cards.** Vulkan is made for NVIDIA, AMD and Intel cards. We tested one NVIDIA card. CUDA is the
-  exception, not the rule.
-- **The way back.** While the card has no room, the processor does the work, and the card is tried again every 30 seconds.
+- **Two processes.** The *front* has the web address and the order of the jobs. It touches no graphics card. The
+  *worker* holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job runs again
+  on the processor.
+- **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
+  captions. `background`: nobody waits. A higher job stops a lower one, which runs again later.
+- **One card library for all cards.** Vulkan is made for NVIDIA, AMD and Intel cards. We tested one NVIDIA card. CUDA is
+  the exception, not the rule.
+- **The way back.** While the card has no room, the processor does the work, and the card is tried again every 30
+  seconds.
 
 Why it is built like this, with numbers and the other ways we looked at: [decisions](docs/decisions.md).
 
 ## Limits
 
-- **Only worth it when two apps use the same model at the same time.** For two of our own apps that saves 433 to 603 MiB
-  of card memory while both use it, and nothing in the rest of the day.
+- **Only worth it when two apps use the same model at the same time.** For two of our own apps we expect 433 to 603 MiB
+  less card memory while both use it, and nothing in the rest of the day. This is not measured yet.
 - **A full card has no promise.** While a game or a render fills the card, a dictation can come half a second later, in
   rare cases more than a second.
-- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower until it starts again.
-  [Decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and the plan.
+- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower until it starts again. [Decision
+  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and the plan.
 - Any program of the same user can read the key and use the service. Other users cannot.
 - One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
 
@@ -119,5 +121,5 @@ The program is then in `build/install`. [AGENTS.md](AGENTS.md) has the working r
 
 ## License
 
-[Apache-2.0](LICENSE). A build holds parts of other projects, see [NOTICE](NOTICE). The model is not part of it and has its
-own license.
+[Apache-2.0](LICENSE). A build holds parts of other projects, see [NOTICE](NOTICE). The model is not part of it and has
+its own license.
