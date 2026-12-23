@@ -1,40 +1,23 @@
-// A local speech server for one model. See README.md.
+// modelkettle connect finds or starts the shared service. See docs/contract.md.
+#include "connect.h"
 #include "engine.h"
 #include "json.h"
+#include "system.h"
 #include "worker.h"
 #include <httplib.h>
 #include <algorithm>
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
+#include <cctype>
+#include <ctime>
+#include <fstream>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 
+#ifndef UNUSED_SECONDS
+#define UNUSED_SECONDS 900
+#endif
+
 namespace {
-struct Options {
-  std::string model, processor;
-  std::vector<std::string> cards;
-  int port = 0, threads = 4;
-};
-
-Options read_options(const std::vector<std::string>& args) {
-  Options options;
-  const auto folder = std::filesystem::path(std::u8string(args.at(0).begin(), args.at(0).end())).parent_path().u8string();
-  options.processor.assign(folder.begin(), folder.end());
-  for (std::size_t i = 1; i + 1 < args.size(); i += 2) {
-    const auto& value = args[i + 1];
-    if (args[i] == "--model") options.model = value;
-    else if (args[i] == "--card") options.cards.push_back(value);
-    else if (args[i] == "--processor") options.processor = value;
-    else if (args[i] == "--port") options.port = std::stoi(value);
-    else if (args[i] == "--threads") options.threads = std::stoi(value);
-    else throw std::invalid_argument("Unknown option " + args[i]);
-  }
-  if (args.size() % 2 == 0 || options.model.empty())
-    throw std::invalid_argument("Usage: modelkettle --model <file> [--card <folder>]... [--processor <folder>] [--threads <n>] [--port <n>]");
-  return options;
-}
-
 // The samples of a WAV file. Only the format that the model takes: 16 kHz, mono, PCM16.
 std::string read_wav(const std::string& file) {
   const auto number = [&](std::size_t at, int bytes) {
@@ -62,41 +45,74 @@ void fail(httplib::Response& response, int status, const std::string& message) {
   response.set_content("{\"error\":{\"message\":" + quote(message) + "}}", "application/json");
 }
 
-int serve(const std::vector<std::string>& args) {
-  const auto options = read_options(args);
-  const char* key = std::getenv("MODELKETTLE_KEY");
-  if (!key || std::strlen(key) < 16) throw std::invalid_argument("Set MODELKETTLE_KEY to a secret of 16 characters or more.");
-  const auto bearer = std::string("Bearer ") + key;
-  const auto file = std::filesystem::path(std::u8string(options.model.begin(), options.model.end())).filename().u8string();
-  const std::string name(file.begin(), file.end());
+// One line of JSON for each start, failure and end, in log.txt. Never sound, text or the name of an app.
+class Log {
+ public:
+  explicit Log(const std::filesystem::path& home) : file_(home / "log.txt") {}
+  void write(const std::string& event) {
+    const std::lock_guard lock(mutex_);
+    const auto now = std::time(nullptr);
+    char at[32];
+    std::strftime(at, sizeof(at), "%FT%TZ", std::gmtime(&now));
+    file_ << "{\"at\":\"" << at << "\"," << event.substr(1) << std::endl;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::ofstream file_;
+};
+
+void set_environment(const char* name, const char* value) {
+#ifdef _WIN32
+  _putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+void serve(const std::string& program, ServiceFile& address, Log& log) {
+  // Until models have full names: the file comes from the first app.
+  const auto model = environment("MODELKETTLE_MODEL");
+  const auto text = [](const std::filesystem::path& path) {
+    const auto name = path.u8string();
+    return std::string(name.begin(), name.end());
+  };
+  const auto name = text(std::filesystem::path(std::u8string(model.begin(), model.end())).filename());
+  if (name.empty()) throw std::invalid_argument("MODELKETTLE_MODEL is not set.");
 
   httplib::Server server;
-  server.set_payload_max_length(25 << 20);
+  server.set_payload_max_length(2 << 20);
   server.set_tcp_nodelay(true);
-  const int port = options.port ? (server.bind_to_port("127.0.0.1", options.port) ? options.port : -1) : server.bind_to_any_port("127.0.0.1");
-  if (port < 0) throw std::runtime_error("The port could not be opened.");
-  std::cout << "{\"event\":\"listening\",\"port\":" << port << "}" << std::endl;
-
-  // The workers get this. For its own matrix programs the NVIDIA driver keeps up to 600 MiB more. They are not faster here.
 #ifdef _WIN32
-  _putenv_s("GGML_VK_DISABLE_COOPMAT2", "1");
+  // Else another program can open the same port, and get the sound.
+  bool alone = false;
+  server.set_socket_options([&](socket_t socket) { alone = httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1); });
 #else
-  setenv("GGML_VK_DISABLE_COOPMAT2", "1", 1);
+  const bool alone = true;
+  server.set_socket_options([](socket_t) {});
 #endif
-  std::vector<std::vector<std::string>> workers;
-  auto places = options.cards;
-  places.push_back("");  // the processor
-  for (const auto& card : places)
-    workers.push_back({args.at(0), "worker", options.model, card, options.processor, std::to_string(options.threads)});
-  Engine engine(workers, [](const std::string& line) { std::cout << line << std::endl; });
+  const int port = server.bind_to_any_port("127.0.0.1");
+  if (port < 0 || !alone) throw std::runtime_error("The port could not be opened.");
 
+  // The workers get these. For its own matrix programs the NVIDIA driver keeps up to 600 MiB more. They are not faster here.
+  set_environment("GGML_VK_DISABLE_COOPMAT2", "1");
+  // On a nearly full card Windows can put the model into slow memory. This makes it rare.
+  set_environment("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
+  const auto folder = std::filesystem::path(std::u8string(program.begin(), program.end())).parent_path();
+  std::vector<std::vector<std::string>> workers;
+  if (std::filesystem::exists(folder / "vulkan")) workers.push_back({program, "worker", model, text(folder / "vulkan"), text(folder), "4"});
+  workers.push_back({program, "worker", model, "", text(folder), "4"});
+  Engine engine(workers, [&](const std::string& event) { log.write(event); });
+
+  const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
   server.set_pre_routing_handler([&](const httplib::Request& request, httplib::Response& response) {
-    if (request.get_header_value("Authorization") == bearer) return httplib::Server::HandlerResponse::Unhandled;
+    if (request.path == "/v1/service" || request.get_header_value("Authorization") == bearer) return httplib::Server::HandlerResponse::Unhandled;
     fail(response, 401, "The key is missing or wrong.");
     return httplib::Server::HandlerResponse::Handled;
   });
-  server.Get("/health", [&](const httplib::Request&, httplib::Response& response) {
-    response.set_content("{\"model\":" + quote(name) + ",\"device\":" + engine.device() + "}", "application/json");
+  // Without the key: an app asks this before it sends the key.
+  server.Get("/v1/service", [&](const httplib::Request& request, httplib::Response& response) {
+    response.set_content(proof(proof_key, request.get_param_value("nonce")), "application/json");
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     const auto field = [&](const char* name, const char* other) {
@@ -125,26 +141,46 @@ int serve(const std::vector<std::string>& args) {
     const auto language = job.language;
     const auto answer = engine.run(std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text);
-    response.set_header("X-Speech-Device", answer.device);
-    if (format == "json") return response.set_content("{\"text\":" + answer.text + "}", "application/json");
+    auto device = answer.device == "MTL" ? "metal" : answer.device;
+    std::transform(device.begin(), device.end(), device.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
-    response.set_content("{\"task\":\"transcribe\",\"language\":" + quote(language) + ",\"duration\":" + duration +
-          ",\"text\":" + answer.text + ",\"words\":" + answer.words + "}", "application/json");
+    response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
+        (format == "json" ? "" : ",\"words\":" + answer.words) + ",\"service\":{\"device\":" + quote(device) +
+        ",\"wait_ms\":" + std::to_string(answer.waited.count()) + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
-  // This program lives as long as the one that started it.
-  std::thread([&] {
-    while (std::cin.get() != std::char_traits<char>::eof()) {}
+  address.write("{\"contract\":\"0.1\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
+      "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\"}\n");
+  std::thread end([&] {
+    engine.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS));
     server.stop();
-  }).detach();
+  });
   server.listen_after_bind();
+  end.join();
+}
+
+int serve(const std::string& program) {
+  const auto home = home_folder();
+  ServiceFile address(home);
+  if (!address.held()) return another_service;
+  Log log(home);
+  log.write("{\"event\":\"start\",\"version\":\"" MODELKETTLE_VERSION "\",\"pid\":" + std::to_string(process_number()) + "}");
+  try {
+    serve(program, address, log);
+  } catch (const std::exception& error) {
+    log.write("{\"event\":\"error\",\"reason\":" + quote(error.what()) + "}");
+    return 2;
+  }
+  log.write("{\"event\":\"end\"}");
   return 0;
 }
 
 int start(const std::vector<std::string>& args) try {
   if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
-  return serve(args);
+  if (args.size() == 2 && args[1] == "serve") return serve(args[0]);
+  if (args.size() == 2 && args[1] == "connect") return connect(args[0]);
+  throw std::invalid_argument("Usage: modelkettle connect");
 } catch (const std::exception& error) {
   std::cerr << error.what() << std::endl;
   return 2;

@@ -13,11 +13,12 @@ add one).
 
 | Folder | What is in it |
 |---|---|
-| `service/` | The front: web address, order of jobs, the way from card to processor. It runs no model and touches no card. |
+| `service/` | `connect`, and the front: web address, order of jobs, the way from card to processor. It runs no model and touches no card. `system_windows.cpp` holds all that is different on each system. |
 | `engines/<name>/` | One folder per engine: the worker that holds the model, its patch, its licenses. |
 | `common/` | Small code that the front and the workers share. |
 | `cmake/` | `downloads.cmake`: every download with version and SHA-256. `ggml.cmake`: the card and processor libraries. |
-| `tests/` | Tests that run without a model and without a card. |
+| `tests/` | Tests that run without a model and without a card. `modelkettle-fake.exe` is the real front with a fake worker. |
+| `examples/` | `client.mjs`: the rules for apps in code. The tests use it too. |
 | `scripts/` | `build.mjs`: configure, build, test, install. |
 | `docs/` | Contract, decisions, plans. |
 

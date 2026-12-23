@@ -33,6 +33,7 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
   job->request = std::move(request);
   Lock lock(mutex_);
   job->id = ++ids_;
+  ++callers_;
   waiting_.push_back(job);
   wake_.notify_all();
   while (!answered_.wait_for(lock, std::chrono::milliseconds(20), [&] { return job->done; })) {
@@ -44,14 +45,14 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
     job->gone = true;
     wake_.notify_all();
   }
+  --callers_;
+  used_ = Clock::now();
   return job->answer;
 }
 
-std::string Engine::device() {
-  const std::lock_guard lock(mutex_);
-  for (const auto* place : {&card_, &processor_})
-    if (*place && !(*place)->ready.empty()) return (*place)->ready;
-  return "null";
+void Engine::wait_until_unused(std::chrono::seconds time) {
+  Lock lock(mutex_);
+  while (callers_ || Clock::now() < used_ + time) answered_.wait_until(lock, (callers_ ? Clock::now() : used_) + time);
 }
 
 void Engine::loop() {
@@ -204,6 +205,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
   const bool processor = &place == &processor_;
   const auto header = "job " + id + (request.priority == Priority::background ? " later " : " now ") + request.mode + ' ' +
       request.language + ' ' + std::to_string(samples) + '\n';
+  const auto begun = Clock::now();
   lock.unlock();
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
   lock.lock();
@@ -238,6 +240,8 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
         std::getline(line, job->answer.text);
       }
       job->answer.device = worker.name;
+      job->answer.waited = std::chrono::duration_cast<std::chrono::milliseconds>(begun - job->asked);
+      job->answer.ran = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begun);
       job->done = true;
       answered_.notify_all();
       return;

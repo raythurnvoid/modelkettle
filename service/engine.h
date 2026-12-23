@@ -25,6 +25,7 @@ struct Answer {
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
+  std::chrono::milliseconds waited{}, ran{};  // until its last start, and after that
 };
 
 // Runs one job at a time in a worker process that holds the loaded model. A worker that ends,
@@ -40,8 +41,8 @@ class Engine {
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
-  // The device that runs now as JSON, or null while a worker starts.
-  std::string device();
+  // Waits until there was no job for this long.
+  void wait_until_unused(std::chrono::seconds time);
 
   // How long a worker can take to start, and to answer a job with this many seconds of audio.
   static constexpr std::chrono::seconds start_limit{60};
@@ -56,6 +57,7 @@ class Engine {
     Request request;
     std::uint64_t id = 0;
     bool gone = false, done = false;
+    Clock::time_point asked = Clock::now();
     Answer answer;
   };
   // A process and its answers that nobody read yet. `ready` is what it told about its device.
@@ -84,6 +86,9 @@ class Engine {
   std::condition_variable wake_, answered_;
   std::list<std::shared_ptr<Job>> waiting_;
   std::uint64_t ids_ = 0;
+  // The callers of run() now, and when the last one left.
+  int callers_ = 0;
+  Clock::time_point used_ = Clock::now();
   bool closing_ = false;
   // The card in use is workers_[index_]. At the end of the list only the processor is left.
   std::size_t index_ = 0;

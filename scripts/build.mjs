@@ -27,7 +27,7 @@ const cmake = tools && tools + 'CMake/bin/cmake.exe'
 // Another folder can hold files of somebody else.
 if (!values.install) fs.rmSync(install, { recursive: true, force: true })
 else if (fs.existsSync(install) && fs.readdirSync(install).length) throw Error('The install folder is not empty: ' + install)
-run(cmake || 'cmake', ['-S', root, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=' + install,
+run(cmake || 'cmake', ['-S', root, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX=' + install, '-DNODE=' + process.execPath,
   ...(tools ? ['-DCMAKE_MAKE_PROGRAM=' + tools + 'Ninja/ninja.exe', '-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl'] : []),
   ...(values.downloads ? ['-DDOWNLOADS=' + path.resolve(values.downloads)] : [])])
 run(cmake || 'cmake', ['--build', build, '-j', String(Math.max(1, os.availableParallelism() - 4))])
