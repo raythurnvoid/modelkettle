@@ -31,7 +31,7 @@ Options read_options(const std::vector<std::string>& args) {
     else throw std::invalid_argument("Unknown option " + args[i]);
   }
   if (args.size() % 2 == 0 || options.model.empty())
-    throw std::invalid_argument("Usage: speech-engine --model <file> [--card <folder>]... [--processor <folder>] [--threads <n>] [--port <n>]");
+    throw std::invalid_argument("Usage: modelkettle --model <file> [--card <folder>]... [--processor <folder>] [--threads <n>] [--port <n>]");
   return options;
 }
 
@@ -64,8 +64,8 @@ void fail(httplib::Response& response, int status, const std::string& message) {
 
 int serve(const std::vector<std::string>& args) {
   const auto options = read_options(args);
-  const char* key = std::getenv("SPEECH_ENGINE_KEY");
-  if (!key || std::strlen(key) < 16) throw std::invalid_argument("Set SPEECH_ENGINE_KEY to a secret of 16 characters or more.");
+  const char* key = std::getenv("MODELKETTLE_KEY");
+  if (!key || std::strlen(key) < 16) throw std::invalid_argument("Set MODELKETTLE_KEY to a secret of 16 characters or more.");
   const auto bearer = std::string("Bearer ") + key;
   const auto file = std::filesystem::path(std::u8string(options.model.begin(), options.model.end())).filename().u8string();
   const std::string name(file.begin(), file.end());
