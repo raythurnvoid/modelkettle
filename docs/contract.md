@@ -9,59 +9,55 @@ web address. All apps ship the same program, but only one copy is installed and 
 **Words.** *Service*: the program that holds the models. Any program that follows this page can be the service. *Job*:
 one piece of sound to turn into text. *Hard link*: a second name for the same file, it uses no extra space.
 
-## 1. Find it, start it
+## 1. Connect
 
-Everything is in one folder: `.modelkettle` in the user's home folder, on every system, or the folder in
-`MODELKETTLE_HOME`. That one must also be inside the user's home folder: in other places another user can often write,
-and could put a program there. (Not `AppData`: Windows gives Store apps a private copy of it.)
+Your app ships the official program folder (about 23 MB) with its own files and changes nothing in it.
 
-1. Read `service.json`. Only the user may read it. Both keys are new at each start. Broken JSON: read again.
-   `{"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:PORT","key":"…","proof_key":"…"}`
-2. **Check that it is the real service, before each request that sends the key.** Make a nonce: 32 random hex
-   characters, new each time. Send `GET /v1/service?nonce=<nonce>` **without any key**. The answer is only
-   `{"proof":"…"}`: the HMAC-SHA256, in lower case hex, of nonce + line break (`\n`) + `url`. Its key is the text of
-   `proof_key`. Use the `url` from the file, never one from an answer. **Never send `proof_key`.** A wrong answer, or
-   none in 1 second: send nothing more and start again at step 1.
-3. No service after two tries: start `modelkettle` (Windows: `modelkettle.exe`) from the newest folder
-   `versions/<x.y.z>/`, with no arguments. Then repeat steps 1 and 2 every 200 ms for up to 15 seconds. Only one service
-   runs per folder: a second one ends by itself with code 0.
-4. No program there, or your app ships a newer version that you tested: unpack your official ZIP to
-   `versions/new-<random>/`. Check each file against the list `files.json` in it (name, size, SHA-256). Write all to the
-   disk (flush), then rename the folder to `versions/<x.y.z>/`. If that one is there already, check its files. Replace
-   it only when one is wrong or missing. Another build than the official one needs another `MODELKETTLE_HOME`.
+1. **Run `modelkettle connect` from your copy** (Windows: `modelkettle.exe connect`). It finds the service of this user,
+   or starts it. Then it prints one line and ends:
 
-**Turn off two things in your web library:** sending again by itself (OpenAI libraries: `maxRetries: 0`), because each
-try needs a new step 2, and any proxy for this address. Else the sound can reach another program.
+   ```json
+   {"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…"}
+   ```
 
-Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`, nonce =
-`00112233445566778899aabbccddeeff` and `url` = `http://127.0.0.1:50123`, the proof is
-`6e00d8cfe1205e910996088254167ddff106b1ee525be0a561ec8bed16ac2ad0`.
+   Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
+   can take up to 60 seconds. An exit code other than 0 means an error, see part 6.
+2. **Before each request that sends the key, check that it is still the real service.** Make a nonce: 32 random hex
+   characters, new each time. Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is only
+   `{"proof":"…"}`: the HMAC-SHA256 of the nonce, in lower case hex. Its key is the text of `proof_key`. **Never send
+   `proof_key`.** A wrong answer, or none in 1 second: send nothing more and run step 1 again.
+3. **Turn off two things in your web library:** sending again by itself (OpenAI libraries: `maxRetries: 0`), because
+   each try needs a new step 2, and any proxy for this address. Else the sound can reach another program.
 
-**How to start it.** Detached, with no connected input or output, outside your job object (Windows) or service (Linux).
-If it ends with your app anyway, nothing is lost: the next app starts it again.
+Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` and nonce =
+`00112233445566778899aabbccddeeff`, the proof is `49917e774f6e84abe2716754d2e548790a4b5db4ed356ab83b65ec923ec23fa0`.
 
-**An app that runs as administrator or root never starts it and never writes in this folder.** Every program of the user
-can change files there, and would get these rights. Such an app uses a running service, or lets Windows Explorer start
-the program, or tells the user.
+**What `connect` does, so that no app has to:**
 
-**How long it lives.** An app never stops the service. It ends when no model is loaded for 5 minutes. When a newer
-version folder appears, it ends after 10 minutes without speech work, and the next start uses the new version. Only the
-service deletes old version folders. It keeps the two newest and the one it runs from.
+- It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when that version is missing
+  or damaged. (`MODELKETTLE_HOME` names another folder, for an app that wants its own service. Not in `AppData`: Windows
+  gives Store apps a private copy of it.)
+- It starts the newest version that works. A version that crashed three times in 10 minutes is left out for 24 hours,
+  and the next older one is used. A service that no longer answers is ended first.
+- It refuses when that folder is not really inside the home folder, also behind a link. In other places another user can
+  often write, and could put a program there.
+- It starts the service outside of your app, so the service goes on when your app ends.
+- With administrator or root rights it only finds a running service. It starts nothing and writes nothing, because every
+  program of the user can change files in that folder and would get these rights. **For the same reason, such an app
+  removes line breaks and control characters from a text before it types it.**
 
-**A bad version.** *Lost* means: the service ended during your job, or a started program ended with an error or gave no
-right proof in 15 seconds. After three losses of one version in 10 minutes, write the empty file `versions/<x.y.z>.bad`.
-For 24 hours all apps and the service act as if this version is not there. If all are bad, take the newest.
+**How long the service lives.** An app never stops it. It ends when no model is loaded for 5 minutes. When a newer
+version is there, it ends after 10 minutes without speech work, and the next `connect` starts the new one.
 
 ## 2. Safety
 
 - The service listens on `127.0.0.1` only and shares its port with no program. Each request needs `Authorization: Bearer
-  <key>`, except step 2 above.
+  <key>` and `X-App-Id`: a random ID, new at each start of your app. Only step 2 above needs none of them.
 - It refuses requests with an `Origin` header (web pages) and with another `Host` than its own. So an Electron app calls
   it from its main process, not from a window.
 - It never writes sound, text or word lists to a file or a log. An answer goes only to the connection that asked. There
   is no list of past jobs.
 - It ignores engine settings from the environment, because they come from the app that started it.
-- It ends at once when it has more rights than the user normally has ("Run as administrator", `sudo`).
 - **Limits.** Another program of the same user can read the keys and use the service, and a bad one can pose as the
   service. On macOS this can give it sound that it may not record itself. Another user who is signed in can make the
   service slow or block it. They can get one job only when the service ends just between your step 2 and your job, and
@@ -81,19 +77,18 @@ For 24 hours all apps and the service act as if this version is not there. If al
   user's home folder.) It removes it when no app asked for the model for 30 days. It never changes the rights of the
   file: they belong to all names of the file, so also to yours.
 - One loaded copy per SHA-256. A job loads the model by itself.
-- A model stays loaded for 15 minutes after the last job or `prepare`. When the card is full, the model that was unused
-  the longest goes first, never a working one.
+- A model stays loaded for 15 minutes after the last job or `prepare`. When the card has no room for a second model,
+  that one runs on the processor.
 
-`POST /v1/models/prepare` with `{"model":"…","priority":"live"}` says: a job comes soon. The answer comes at once:
-`{"state":"loading"}`, `ready`, `missing` or `failed`. With `live` it also stops background work for 30 seconds. A
-dictation app sends it when the key goes **down**, and again every 20 seconds while the key is held. (After 5 minutes
-without a `live` job it no longer stops the background work of others.) To keep a model ready all day, send it without
-`priority` every 10 minutes.
+`POST /v1/models/prepare` with the form fields `model` and `priority` says: a job comes soon. The answer comes at once:
+`{"state":"loading"}`, `ready`, `missing` or `failed` (send the job anyway, it gives the reason). With `live` it also
+stops background work for 30 seconds. A dictation app sends it when the key goes **down**, and again every 20 seconds
+while the key is held. (After 5 minutes without a `live` job it no longer stops the background work of others.) To keep
+a model ready all day, send it without `priority` every 10 minutes.
 
 ## 4. Speech to text
 
-`POST /v1/audio/transcriptions`, the same form as the OpenAI route. Also send the header `X-App-Id`: a random ID, new at
-each start of your app.
+`POST /v1/audio/transcriptions`, the same form as the OpenAI route.
 
 | Field | Meaning |
 |---|---|
@@ -105,7 +100,6 @@ each start of your app.
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
 | `hotwords` | Names and rare words to prefer, with commas |
-| `strict_check` | `true`: the engine checks the text against the sound |
 
 A field that is not in this table, or a setting that the model cannot do, gives error 400. **It is never ignored in
 silence.** A setting changes nothing for other jobs.
@@ -113,12 +107,12 @@ silence.** A setting changes nothing for other jobs.
 ```json
 {"text":"Hello world.","language":"en","duration":1.4,
  "words":[{"word":"Hello","start":0.21,"end":0.52},{"word":"world.","start":0.60,"end":1.02}],
- "service":{"device":"vulkan","engine":"…","wait_ms":3,"run_ms":84}}
+ "service":{"device":"vulkan","suspect":false,"wait_ms":3,"run_ms":84}}
 ```
 
 `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you asked for, or `auto`: some models do not say
-which language they heard. With `strict_check` there is also `"suspect":true` or `false` in `service`. True means: the
-text can be wrong or **empty**, also when someone spoke.
+which language they heard. `suspect` true means: the text repeats itself or has no end. It can be wrong or empty, also
+when someone spoke. `wait_ms` is the time until the job started, `run_ms` the time after that.
 
 ## 5. Order of jobs
 
@@ -134,8 +128,8 @@ text can be wrong or **empty**, also when someone spoke.
   because lower jobs wait.
 - **To stop your own job, close the connection.**
 - A `background` job can wait for many minutes. Turn off the time limit of your web library (`fetch` in Node gives up
-  after 5 minutes). While you wait, do step 2 of part 1 every 10 seconds. Two bad answers in a row: the connection is
-  lost.
+  after 5 minutes, so use `node:http` there). While you wait, do step 2 of part 1 every 10 seconds. Two bad answers in a
+  row: the connection is lost.
 - Goal: in 19 of 20 cases, a running job delays a `live` job by at most 50 ms. **No promise while another program, such
   as a game or a render, fills the card.**
 
@@ -145,19 +139,22 @@ The service picks the engine and the card, the same for all apps. If the card is
 **the same model** runs on the processor, and `device` says so. The service tries the card again later. The first use of
 a card, or of a new driver, can take up to a minute. Until the card is ready, jobs run on the processor.
 
-**Keep the sound until you have its text, whatever the error.** An empty text with `suspect` is not a text. Your app may
-have its own backup engine. It does not need one.
+**Keep the sound until you have its text, whatever the error.** An empty text with `suspect` false means that the model
+heard nobody. An empty text with `suspect` true is no text: keep the sound and tell the user. Do not send it again, the
+answer would be the same. Your app may have its own backup engine. It does not need one.
 
-Errors look like `{"error":{"code":"…","message":"…"}}`.
+Errors look like `{"error":{"code":"…","message":"…"}}`, from the service and from `connect`.
 
 | Error | The app |
 |---|---|
-| 400 `unsupported`, 413 `too_long` | Fixes the request |
-| 401 | Does part 1 again, once. A second 401 counts as no service |
+| Wrong proof, 401, 503, no connection, or connection lost | Runs `connect` and sends again **at once**, then after 2, 10 and 30 seconds, then each minute. Tells the user after 10 seconds. **After four losses with the same sound: leaves this sound, tells the user, and waits a minute before the next one** |
+| `connect`: `elevated` (your app has administrator rights and no service runs) | Tells the user. Tries again each minute |
+| `connect`: `failed`, or the command does not start | Tells the user. Tries again each minute |
+| 400 `unsupported` (`message` names the field) | Sends once more without the optional fields. An older version can run |
+| 413 `too_long` | Cuts the sound |
 | 409 `missing` (no file, or another SHA-256) | Gets the model file. Asks the user before a download. Still `missing`: stops and tells the user |
 | 429 `too_many` | Waits for its own jobs, or 2 seconds |
-| 500 `engine_failed` (card and processor failed on this sound), or any other error | Tries once more, then stops and tells the user |
-| 503, no service, or connection lost | Does part 1 and sends again **at once**, then after 2, 10 and 30 seconds, then each minute. Tells the user after 10 seconds. **After four losses with the same sound: stops** |
+| 500 `engine_failed` (card and processor failed on this sound), or any other error | Tries once more, then leaves this sound and tells the user |
 
 ## 7. Versions
 

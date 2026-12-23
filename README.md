@@ -27,9 +27,9 @@ installed and runs.
 |---|---|
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works** (after two failures of a card only after a new start) |
-| Several apps find and start the one service by themselves | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
-| Model named by commit and SHA-256, word lists, strict check | **not built yet** |
+| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works**. After two failures the card stays off until the program starts again |
+| `connect`: one command finds or starts the one service for all apps | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
+| Model named by commit and SHA-256, word lists, a sign for suspect text | **not built yet** |
 | Download packs, installers, macOS, Linux | **not built yet** |
 
 So today it is one program that one app starts. Sharing between apps comes next.
@@ -37,14 +37,14 @@ So today it is one program that one app starts. Sharing between apps comes next.
 ## Use it from an app
 
 **Today:** build it (below), get the [model file](https://huggingface.co/cattworks/kiita-nano-gguf)
-`kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf` (367 MB), and start the program with a secret of your choice. It prints
-its port.
+`kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf` (367 MB), and start the program with a secret of your choice.
 
 ```powershell
 $env:MODELKETTLE_KEY = '<16 characters or more>'
 .\modelkettle.exe --model <file.gguf> --card <folder of the program>\vulkan
-{"event":"listening","port":50123}
 ```
+
+It prints `{"event":"listening","port":50123}`.
 
 It takes WAV files with 16 kHz, one channel, 16 bit and at most 30 seconds. A client for the OpenAI speech route should
 work, if it sends such a file. We tested only this, in Node:
@@ -52,7 +52,7 @@ work, if it sends such a file. We tested only this, in Node:
 ```js
 const form = new FormData()
 form.set('file', new Blob([await readFile('speech.wav')]), 'speech.wav')
-form.set('model', 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf')
+form.set('model', 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf') // later: the full name from the contract
 form.set('response_format', 'verbose_json')
 form.set('priority', 'live')
 const answer = await fetch('http://127.0.0.1:50123/v1/audio/transcriptions', {
@@ -61,14 +61,15 @@ const answer = await fetch('http://127.0.0.1:50123/v1/audio/transcriptions', {
 const { text, words } = await answer.json()
 ```
 
-**Later** (*not built yet*) an app starts nothing by hand. It reads the address and the key from a file, and checks that
-it talks to the real service:
+**Later** (*not built yet*) no app starts or finds anything by hand. One command does it, and a short check makes sure
+that the app talks to the real service:
 
 ```js
-const { url, key, proof_key } = JSON.parse(await readFile(homedir() + '/.modelkettle/service.json'))
+const line = execFileSync('<your app>/modelkettle/modelkettle.exe', ['connect'])
+const { url, key, proof_key } = JSON.parse(line)
 const nonce = randomBytes(16).toString('hex')
 const { proof } = await (await fetch(`${url}/v1/service?nonce=${nonce}`)).json()
-const real = proof === createHmac('sha256', proof_key).update(`${nonce}\n${url}`).digest('hex')
+const real = proof === createHmac('sha256', proof_key).update(nonce).digest('hex')
 ```
 
 The [contract](docs/contract.md) has the full rules on two pages.
@@ -90,12 +91,13 @@ Why it is built like this, with numbers and the other ways we looked at: [decisi
 ## Limits
 
 - **Only worth it when two apps use the same model at the same time.** For two of our own apps we expect 433 to 603 MiB
-  less card memory while both use it, and nothing in the rest of the day. This is not measured yet.
+  less card memory while both use it, and nothing in the rest of the day. This is not measured yet, and it starts only
+  when both apps use the service.
 - **A full card has no promise.** While a game or a render fills the card, a dictation can come half a second later, in
   rare cases more than a second.
-- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower until it starts again. [Decision
+- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower. [Decision
   8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and the plan.
-- Any program of the same user can read the key and use the service. Other users cannot.
+- Any program of the same user can read the key and use the service. Other users cannot read it.
 - One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
 
 ## What is tested

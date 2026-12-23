@@ -1,73 +1,121 @@
 # Plan for phase 2: the shared service
 
 **Goal.** Two programs on one Windows computer use one loaded model by the rules of [contract.md](contract.md), and
-tests 1 to 8 below pass. No downloads by the service, no installer, no other system. Those come in phase 3.
+tests 1 to 8 below pass. No downloads by the service, no ZIP, no installer, no other system. Those come in phase 3.
 
 **For the builder.** Read `AGENTS.md`, the contract and `decisions.md` first. Start point: the program works for one app
 that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers), `service/main.cpp` (web address) and
-`engines/crispasr/worker.cpp` (the model). Do the parts in this order. Each part ends with its tests and one commit.
+`engines/crispasr/worker.cpp` (the model). One builder does the parts in this order. Each part ends with its tests and
+one commit. New system code is for Windows only. The Linux build stops working until phase 3, and the README says so.
+
+**First result, before any new code.** Test 3 ran with today's program, on a calm card, with background pieces of 30 s.
+37 of 40 dictations waited at most 50 ms, the worst 105 ms. The pass line is 38, so it **did not pass**. The captions
+half is not measured yet. So part G comes right after part A. If part G does not help, the goal of 50 ms needs shorter
+background pieces, and that is a decision for the owner.
 
 ## Shape after phase 2
 
 | File | Holds |
 |---|---|
-| `service/main.cpp` | Start order and end order. No options: the program finds everything in its home folder |
-| `service/home.*` | Home folder, file rights, lock, `service.json`, old versions, log of events |
-| `service/crypto.*` | Random bytes, HMAC-SHA256, SHA-256 of a file |
+| `service/main.cpp` | `connect`, `serve` or `worker`: start order and end order |
+| `service/connect.*` | The command `connect`: find, copy, repair, start, choose the version |
+| `service/home.*` | Home folder, file rights, locks, `service.txt`, `crashes.txt`, log of events |
+| `service/crypto.*` | Random bytes, HMAC-SHA256, SHA-256 of a file (`bcrypt.lib`) |
 | `service/server.*` | Web address, checks, limits, routes, JSON answers |
 | `service/models.*` | Model names, search for the file, own hard link, list of checked files |
 | `service/jobs.*` | Today's `engine.*`, class `Jobs`. (`engines/` is something else, so the old name confuses) |
-| `common/clock.*` | Time that stands still while the computer sleeps |
-| `engines/crispasr/worker.*` | As today, plus word list, strict check, memory check |
+| `engines/crispasr/worker.*` | As today, plus word list, `suspect`, memory check |
 | `tests/jobs_tests.cpp` | Today's tests of the order of jobs |
 | `tests/fake_worker.cpp`, `tests/service_tests.mjs` | The real front with a fake worker, tested over HTTP |
-| `examples/client.mjs` | The rules for apps in about 60 lines. All tests use it, so it is tested too |
+| `examples/client.mjs` | The rules for apps, about 100 lines (estimate), with `node:http`. All tests use it |
 
-**One mode only.** Today's `--model` and `MODELKETTLE_KEY` go away. An app that wants a private copy sets its own
+**No JSON reader.** The front only writes JSON. Its own files are lines of text, and `prepare` takes form fields.
+
+**One mode only.** `--model` and `MODELKETTLE_KEY` go away after part C. An app that wants a private copy sets its own
 `MODELKETTLE_HOME`.
 
 ## Part A. A test program without a model
 
 - CMake builds the files of `service/` once as a library. `modelkettle` = library + CrispASR worker. `modelkettle-fake`
-  = library + `fake_worker.cpp` + a clock that runs 100 times faster. It is never installed.
-- The fake worker does what the language of the job says, as in today's tests: `slow`, `crash`, `hang`. New:
-  `load-slow`.
-- **Must stay the same:** today's tests, and text and word times with the real model.
+  = library + `fake_worker.cpp`. It is never installed.
+- **What a job does** comes from its language, as in today's tests: `slow`, `crash`, `hang`, `suspect`.
+- **How a worker starts** comes from the model file. In a test that is a small text file with words such as `load-slow`,
+  `full`, `broken`, `never-reads`, `slow-card`. The test makes the file and its SHA-256.
+- **Long times** (hold, wait after a failure, slow card, model idle, service idle, new version) are one struct `Times`.
+  `Jobs` gets it as it gets `again` today. Only the fake program divides them by the number in `MODELKETTLE_TEST_SPEED`.
+  The time limits of a job and of a worker start always stay real.
+- **Version:** the program reads it from the file `VERSION` in its own folder. So a test can make two versions by
+  copying the folder.
+- **Must stay the same:** today's tests until part D, and text and word times with the real model.
 
-## Part B. Home folder, lock, one service
+## Part B. Home folder, connect, web address
 
-| Behaviour | Test | Turn off to prove it |
+All of B is one commit, because the parts test each other.
+
+**Files in the home folder.** `lock` holds the process number of the service, which keeps it locked. `connect.lock`: one
+`connect` at a time. `service.txt`: contract, version, url, key, proof key, one per line. `crashes.txt`: time and
+version of each crash. `versions/<x.y.z>/`, `models/`, `log.txt`.
+
+**What `connect` does:**
+
+1. Take the real path of the home folder, after all links. Not inside the real home folder of the user: error `failed`.
+2. Read `service.txt` and ask for the proof (1 second, two tries). Right: print the line, end. This way needs no lock.
+3. Administrator rights (`TokenElevationType` is `Full`): error `elevated`. Nothing is started or written.
+4. Take `connect.lock`, wait up to 60 seconds, then do step 2 again.
+5. `service.txt` is still there: the last service crashed, hangs, or the computer is very busy. When `lock` is held, ask
+   for the proof for 10 more seconds. Still not right, and the program of that number runs from `versions/`: end it.
+   Then write one line into `crashes.txt` and delete `service.txt`.
+6. Compare the own folder with `versions/<own version>/`, file by file. Missing or different: copy to
+   `versions/new-<random>/`, flush, rename. An old folder is first renamed to `versions/old-<random>`. When Windows
+   refuses that, a program runs from it: change nothing. Remove the crash lines of a version that was repaired.
+7. Go through the versions, the newest first. Leave out those with three crashes in 10 minutes in the last 24 hours. If
+   none is left, take all. Start `modelkettle serve` and wait up to 15 seconds for the right proof. Not right, or ended:
+   end it, write a crash line, take the next version.
+8. Start means: no connected input or output, normal priority, the version folder as working folder, outside the job
+   object of the app when that is allowed (`CREATE_BREAKAWAY_FROM_JOB`, else without).
+
+| Behaviour of `connect` | Test | Turn off to prove it |
 |---|---|---|
-| Folder is `MODELKETTLE_HOME`, else `.modelkettle` in the user's home folder. The service ends when it is not inside the home folder, or when another user can write in it | A folder with a write right for all users. A folder in the root of the drive | The check: it starts |
-| `service.json` has rights for SYSTEM, Administrators and the user ID (SID) only: rights text `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<SID>)`, set when the file is created | Give the folder a read right for all users that files inherit. The file has exactly three entries | The whole rights text: five entries (measured) |
-| Lock with `LockFileEx` on `lock`, kept until the end. Start: lock, delete the old `service.json`, listen, write the new one to a temporary file, rename it with `MoveFileExW`. Delete a temporary file from yesterday first, then `CREATE_NEW` | Start 10 at once: one stays, nine end with code 0, all ten clients get an answer from the same process | The lock: more than one stays |
-| When a program keeps `service.json` open, the rename is refused. Try for 1 second, then write into the old file | A program holds the file open without sharing the delete right | The second way: no new service |
-| A second service waits up to 10 seconds for the lock. It ends early when `service.json` answers the proof | The old one needs 3 seconds to end. A client that starts a new one in that time gets an answer in 10 seconds | The wait: no answer |
-| End: delete `service.json`, refuse new jobs with 503, end the workers, free the lock | A client never finds a file of a service that ended by itself | The delete: it does |
-| It ends at once when it has more rights than the user normally has. Windows: `TokenElevationType` is `Full`. (`Default` is fine: that is a computer without the admin question.) Linux, macOS: the home folder belongs to another user | The fake program takes the value from the test and must end. By hand, once: "Run as administrator". This stops accidents only: an attacker would replace the program itself | The call of the check: it starts |
-| The working folder is its own program folder | Delete the folder from which the client started it | The change of folder: Windows refuses |
-| No end when the standard input closes | Client starts it with `stdio: 'ignore'` | Today's thread in `main.cpp`: it ends at once |
-| A watch thread ends the program hard when the loop of the jobs is 30 seconds over its own time limit, or the end takes more than 30 seconds. The time limit of a job starts before it is written to the worker: a long word list does not fit into the pipe (1 MiB) | A fake worker that never reads its input, and a word list of 1.5 MB. The next client gets its text | The watch: no text, forever |
-| No crash reports of Windows with sound in them: the front calls `SetErrorMode`, as the worker does | Test 8 also looks in `%LOCALAPPDATA%\CrashDumps` | - |
-| `log.txt`: start, ready, failed, end, with time. No names of files or apps. A new file at each start, one old file kept, no more lines after 1 MB | Test 8 | - |
+| Only one service | Start 10 `connect` at once: ten times the same key, one service | `connect.lock` and `lock`: more than one |
+| A crash counts once | 4 clients with a job each, end the service. One line in `crashes.txt`, all four get their text | Count in each `connect`: 4 lines |
+| A damaged folder is repaired | Delete one DLL in `versions/<x>/`. The next `connect` works | Step 6: it never works again |
+| A folder in use is not broken by a repair | Change a file in the folder while a service runs from it, and make it hang. No file is lost | The rename first: files are gone |
+| A broken new version | The newest ends at once. The same `connect` returns the older one | The loop in step 7: error |
+| A version that breaks at each job | It gives the right proof and ends at each job. After three crashes the older one does the job | `crashes.txt`: never |
+| A version whose engine does not start | A `serve` whose processor worker does not start with a checked model ends without deleting `service.txt`. That is a crash. After three the older version does the job | That end: 500 for each job |
+| A service that hangs | The fake front stops answering. `connect` works in 30 seconds | Step 5: never |
+| A slow service is not ended | The fake front answers the proof after 4 seconds, for 8 seconds. It is still the same service after that | The 10 seconds: it is ended |
+| Never ends a wrong program | Write the number of another program into a free `lock` | The check of path and lock: that program ends |
+| Folder behind a link | A junction to a folder outside, with a program in it | Step 1: the program starts |
+| Administrator | The fake program takes the value from the test: nothing starts, a running service is found. By hand, once: "Run as administrator" | Step 3: it starts |
+| It does not hold the folder of the app | Delete the folder from which the test started it | The working folder: Windows refuses |
+| Priority and processors are normal | Start `connect` from a program with idle priority and one processor | The front sets both back: it keeps them |
 
-## Part C. Proof, web rules, limits
+| Behaviour of the service | Test | Turn off to prove it |
+|---|---|---|
+| `service.txt` has rights for SYSTEM, Administrators and the user ID (SID) only: `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<SID>)`, set when the file is created | Give the folder a read right for all users that files inherit. The file has exactly three entries | The rights text: five entries (measured) |
+| Start: lock, listen, write a temporary file with `CREATE_NEW`, rename it to `service.txt`. When a reader keeps the old one open, try again every 200 ms: rename, else write into it | Hold the file with .NET `File.OpenRead` for 3 seconds. The service is found after that | The new tries: never found |
+| End: delete `service.txt`, close `Jobs` (new jobs get 503 at once), `server.stop()`, end the workers, free the lock | End while 5 jobs wait and one comes: all get an answer in 2 seconds, the program is gone, no crash line | Today's order: it hangs |
+| A watch thread ends the program hard when the loop of the jobs is 30 seconds over its limit, or the end takes more than 30 seconds. The limit of a job starts before it is written to the worker | A worker of the kind `never-reads` | The watch: no text, forever |
+| No crash report with sound in it. Front and worker call `SetErrorMode`, `_set_abort_behavior(0, _CALL_REPORTFAULT)` and `WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)`. The worker also gives `ggml_set_abort_callback` a function that ends the program | Crash once by a wrong address and once by `abort()`: no new file in `%LOCALAPPDATA%\CrashDumps` | The calls: a new file. No file then: this computer cannot show it, say so |
+| `log.txt`: start, ready, failed, end, with time. No names of files or apps. One old file kept, at most 1 MB | Test 8 | - |
+| At its start it deletes what is older than a day and has no name from this plan | An old `versions/new-1` and a random name in `models/` | - |
 
-| Behaviour | Test | Turn off to prove it |
+| Web rules | Test | Turn off to prove it |
 |---|---|---|
 | `key` and `proof_key`: 32 random bytes each as hex text, new at each start (`BCryptGenRandom`) | Two starts, four different values | - |
 | Proof as in the contract. The key of the HMAC is the **text** of `proof_key` | The example in the contract, and the known answers of RFC 4231 | One wrong byte |
-| The address is part of the proof | A fake service on another port passes the question on to the real one. The client refuses | The address in the HMAC: the client accepts |
-| `SO_EXCLUSIVEADDRUSE` on Windows, in `set_socket_options`. End when it fails | A second program sets `SO_REUSEADDR` and binds the same address: refused | The option: it works |
+| `SO_EXCLUSIVEADDRUSE` in `set_socket_options`. That function returns nothing, so keep the result in a variable. End when it fails | A second program sets `SO_REUSEADDR` and binds the same address: refused | The option: it works |
 | Before the body is read, for every route: no `Origin` header, also not `null`, and `Host` is exactly `127.0.0.1:<port>`. Then the key, except for the proof | The right key with `Origin: null`; with `Host: evil.example`; the proof with a wrong `Host`. All 403 | Each check alone: 200 |
-| Limits: body 2 MB, `ThreadPool(16, 64, 64)`, `set_keep_alive_parking(true)`, `set_read_timeout(2)`, 48 jobs of all apps, 8 of one `X-App-Id`. More: 429. `live` jobs have 8 places of their own | 80 slow jobs of 10 app IDs, 40 idle connections and 60 that send one letter. The proof comes in less than 1 second, and a `live` job gets a place | The 48: the proof does not come |
-| Count in a handler that reads the body itself (`HandlerWithContentReader`), before it reads. An object gives the place back on every way out | 60 uploads that break in the middle, then one good job: 200 | The object: 429 forever |
+| Limits: body 2 MB, `ThreadPool(16, 128, 128)`, `set_keep_alive_parking(true)`, `set_read_timeout(2)` | 160 slow jobs of 20 app IDs, 40 idle connections and 60 that send one letter. The proof comes in less than 1 second | 64 threads: 5.9 s (measured). Without parking. Without the 48 |
+| `Jobs::run` counts under its lock, after the body is read: 8 lower jobs of one `X-App-Id`, 48 of all apps, 8 `live` jobs of all apps. More: 429. The lists of jobs are the count, so nothing has to be given back. No `X-App-Id`: 400 | The ninth job of one app: 429, and another app gets its text. A `live` job gets a place while 48 wait | Each number alone |
 | The client sends a job once per proof, with no proxy | The service ends during a job, and a fake one takes the port. It gets no key and no sound. Again with `HTTP_PROXY` set | The rule: it gets both (measured) |
-| A field that is not in the contract, or a value that the model cannot do: 400 with the name of the field | `temperature=0.5`, `language=xx` | The check: 200, and the app never knows |
-| Errors have a code: `{"error":{"code":"too_many","message":"…"}}` | One request per row of the error table in the contract | - |
-| `GET /v1/service` with the key: `contract`, `version`, `max_seconds`, `device`, loaded models. Without the key: only the proof | Read both answers | - |
+| A field that is not in the contract, or a value that the model cannot do: 400 `unsupported` with the name of the field | `temperature=0.5`, `language=xx` | The check: 200, and the app never knows |
+| Answers as in the contract. Both formats have `text`, `language`, `duration` and `service`, only `verbose_json` has `words`. `device`: `Vulkan` is `vulkan`, `CUDA` is `cuda`, `MTL` is `metal`, `CPU` is `cpu`. `wait_ms`: from the full request to the last start of the job. `/health` and `X-Speech-Device` go | Read both. A `live` job behind a slow one has `wait_ms` over 0 | - |
+| Errors have a code. A model that does not start: 500 `engine_failed`. (Today 503, and the app would try forever) | One request per row of the error table | - |
+| Broken requests | 1,000 with a fixed start number: cut forms, wrong WAV sizes, random bytes. The proof still comes, and a good job works | - |
 
-## Part D. Models
+## Part C. Models
 
 - **Name:** `owner/repo@<40 hex>/<file>#sha256:<64 hex>`. Allow only letters, digits, `.`, `_` and `-` in each part, and
   no part that is only dots. A file in a subfolder is refused in this draft.
@@ -77,15 +125,18 @@ that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers
   user could change it later), or when Windows refuses the link. First with a random name, then the check, then rename
   it to `models/<sha256>`. Open it with `GENERIC_READ` and share `READ | DELETE`, and keep it open while the service
   lives: nobody can write to it, and the other app can still delete its own name.
-- **Check:** SHA-256 through this open file before the first load. Save size, change time and file number in
-  `models/<sha256>.json`. When all three are the same at the next start, do not read the file again. When the check
-  fails, delete the own name and search once more.
+- **Check:** SHA-256 through this open file before the first load. Link, copy and check run with `std::async`, so other
+  jobs go on. Until then `prepare` says `loading`. A wrong file: its waiting jobs get 409.
+- **Do not check again** when size, change time and file number are the same as in `models/<sha256>.txt`. The service
+  writes that file only when it ends in the normal way. After a power cut it checks again.
+- When the check fails, delete the own name and search once more.
 - **Never** set rights or the read-only flag: they belong to the file, so also to the other app.
-- Remove own names that no job used for 30 days.
+- Remove own names that no job and no `prepare` used for 30 days. Close the open file first.
 
 | Test | Turn off to prove it |
 |---|---|
-| One changed byte in the file: 409, no load | The hash check: it loads |
+| One changed byte in the file: 409, no load. Again after a restart of the service | The hash check: it loads |
+| End the service hard, change one byte, put size and times back: 409 | Writing the `.txt` at once: it loads |
 | Half a file with the name `models/<sha256>`, and a good one in the Hugging Face folder: the job works | The second search: 409 forever |
 | The service was started with another `HF_HOME` than the app has: the job works | The search in all places: 409 |
 | A file outside the home folder: the service has a copy (one name, not two) | The rule: a link |
@@ -93,82 +144,89 @@ that starts it. The code to grow is `service/engine.cpp` (order of jobs, workers
 | `../` and a full path in each part of the name: 400 | The letter check: it leaves the folder |
 | After the check, open the first name for writing: refused by Windows | The open file: it works |
 | Delete the first name while the model is loaded, on the card and on the processor: works, and jobs go on | - |
-| The first name is a symbolic link | The search for the real file: the link points to nothing |
+| The first name is a symbolic link (needs the developer mode of Windows, else say "not tested") | The search for the real file: the link points to nothing |
+| A job for model A while a 2 GB file for model B is checked: no delay | The check in the loop: it waits |
 
-## Part E. Order of jobs
+## Part D. Order of jobs
 
 One loop runs one job at a time, as today. New: the state of one model (`card_`, `processor_`, `index_`, failures) moves
-into a struct, and the loop has a list of them. So a dictation for model A also stops saved work for model B, and A
-works while B loads.
+into a struct, and the loop has a list of them. When the card has no room for a second model, that one runs on the
+processor, as today's code does.
 
 | Behaviour | Test (with the fake worker) | Turn off to prove it |
 |---|---|---|
 | Two apps ask for the same SHA-256: one worker | Count the workers | - |
+| Models do not block each other | A dictation for A stops background work for B. A works while B loads | One state for all: A waits |
 | Same priority: the app whose last job started the longest ago is next | App 1 sends 8 jobs, then app 2 sends one. It is second | The turns: it is ninth |
 | After two stops a job is stopped only by `live` | Captions every 50 ms and one background job of 1 second. It gets done in 5 seconds | The rule: never done |
-| `prepare` loads the model. With `live` no background job runs for 30 seconds | Background work stops in 50 ms and starts again after 30 seconds. An app that repeats it for 5 minutes without a `live` job stops nothing more | The hold: it goes on |
+| `prepare` loads the model. With `live` no background job runs for 30 seconds. This hold counts as a `live` job, so it stops every background job | Background work stops in 50 ms and starts again after the hold. An app that repeats it for 5 minutes without a `live` job stops nothing more | The hold: it goes on. The 5 minutes alone: it never starts |
 | A closed connection stops the job, waiting or running | The worker gets `stop`. The next job starts in 50 ms | The check: 2 seconds |
-| A model ends 15 minutes after its last job or `prepare`. When a new one has no room, the one that waited the longest goes | Fast clock | - |
-| All limits of time use the clock without sleep (`QueryUnbiasedInterruptTime`), checked every 200 ms | The test clock jumps an hour in the real time while a job runs: the card gets no failure | The old clock: "did not answer in time" |
-| After a failure the card is tried again after 30 seconds, then after 1, 2, 4 … up to 60 minutes. Ten good jobs in a row start this at 30 seconds again. (Today a card is out for good after two failures.) A full card is no failure: always 30 seconds | Two crashes, then a good worker: the card works again | Today's rule: only the processor is left |
-| Time limit of a `live` job on a card: 2 s + 0.1 s for each second of sound. (Today 5 s + 0.2 s for all) | A worker that hangs, 10 s of sound: the answer of the processor comes in 4 s | Today's limit: 8 s |
+| A model ends 15 minutes after its last job or `prepare` | Fast `Times` | - |
+| Sleep does not count. Every 200 ms the loop adds the time since its last look to the used time of a job, at most 1 second | Freeze the front and its worker for 90 seconds while a job runs (`NtSuspendProcess`), then let them go: no failure. By hand, once: real sleep | Today's clock: "did not answer in time", the card has a failure |
+| After a failure the card is tried again after 30 seconds, then after 1, 2, 4 … up to 60 minutes. Ten good jobs in a row start this at 30 seconds again. (Today a card is out for good after two failures.) A full card is no failure: always 30 seconds. A job that also fails on the processor is no failure of the card | Two crashes, then a good worker: the card works again. One bad sound: the card stays | Today's rule: only the processor is left |
+| Time limit of a `live` job on a card: 2 s + 0.1 s for each second of sound. (Today 5 s + 0.2 s for all, and that stays for a job with a word list) | A worker that hangs, 10 s of sound: the answer of the processor comes in 4 s | Today's limit: 8 s |
 
-## Part F. Worker
+## Part E. Worker
 
 - **Word list** (`hotwords`). There are two ways: `cohere_v2_set_hotwords` (simple, also in the main version of
   CrispASR), and `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). Measure both first,
-  with 10, 100, 1,000 and 10,000 words: how many words get right, how many get wrong, and the time. Take the simple one
-  if it is as good. Remove the list after the job. No limit for the number of words except the 2 MB body. If a long list
-  is slow, say so before you build a way around it.
-- **Strict check** (`strict_check`): `cohere_v2_set_verified_preset` per job. `suspect` in the answer.
-- Both go to the worker in one JSON line after the job line, never in the command line (other programs can read that).
+  with 10, 100, 1,000 and 10,000 words: how many names get right, how many other words get wrong, and the time. **Rule,
+  written down before the run:** the simple way wins when it gets at least as many names right and at most one more word
+  wrong. No limit for the number of words except the 2 MB body. If a long list is slow, say so before you build a way
+  around it.
+- The list goes to the worker after the job line, before the sound. The job line has its size in bytes. Never in the
+  command line: other programs can read that. **Set the list at the start of every job, also an empty one**, because a
+  stop leaves the job early.
+- **`suspect`.** The patch sets `hooks::suspect` in two places in `cohere_v2.cpp`: the text reached its limit without an
+  end, or `excessive_repetition` is true at the end. The worker clears it before each job and sends it with `done`.
+  (`cohere_v2_set_verified_preset` is something else: how strictly the word list changes a text.)
 - **Settings from outside:** the front removes every variable that starts with `CRISPASR_`, `GGML_`, `OMP_`, `KMP_`,
   `CUDA_` or `VK_` before the first worker starts, then sets its own. (Not `VK_DRIVER_FILES` and `VK_ICD_FILENAMES`:
   some Linux systems need them. On Windows, small and capital letters are the same.) A list of what to keep would be
   stricter, but it can break a driver that we cannot test.
-- **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The front
-  sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. After the load the worker asks Windows for its memory outside the card
-  (`IDXGIAdapter3::QueryVideoMemoryInfo`, group `NON_LOCAL`, field `CurrentUsage`, adapter found by its LUID). More than
-  half of the size of the model file: the line `ready` says `"slow":true`. The service goes on with this worker. When no
-  job waits, 1,536 MiB are free and 5 minutes are over, it starts a new one. The old one works until the new one is
-  ready, if both fit. **Check first** that this value shows the 400 MiB of a slow start. Only the Windows counter was
-  measured so far. If it does not, read the counter.
+- **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)):
+  1. The front sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`.
+  2. After the load the worker asks Windows for its memory outside the card: `IDXGIAdapter3::QueryVideoMemoryInfo`,
+     group `NON_LOCAL`, field `CurrentUsage`, the sum of all adapters. (It uses only one. GGML does not tell which
+     adapter that is.) More than half of the size of the model file: the line `ready` says `"slow":true`. Checked on a
+     good start: it says 45 MiB, the Windows counter says 44. A slow start is not checked yet.
+  3. The service goes on with a slow worker. This worker looks once a minute while it has no job: 5 minutes old and
+     2,000 MiB free, then it writes `again`. The front ends it when no job waits, and starts a new one. The processor
+     works meanwhile, as at each start. This is no failure of the card. When the new one is slow too, the wait doubles,
+     up to an hour.
 
 | Test | Turn off to prove it |
 |---|---|
-| Job with a list, then the same job without one: the second text is the same as in a new worker | The removal: the word stays |
+| Job with a list, then the same job without one: the second text is the same as in a new worker. Again with a stop in the middle of the first job | The empty list: the word stays |
 | A public clip with a rare name, 5 times with and without the list, on the card and on the processor | The list |
 | Start with one name of each group in the environment, for example `CRISPASR_COHERE_V2_CHUNK_SECONDS=5`, `GGML_VK_DISABLE_F16=1` and `vk_instance_layers=none`: the worker does not see them, same text, same speed | The removal |
 | Search the command line, the log and the home folder for a word of the list: nothing | - |
-| Real card, other programs leave 1.05 to 1.65 GB: 20 starts. No slow one is in use after the card is free again for 6 minutes. The value of the worker is the same as in the Windows counter "GPU Process Memory, Shared Usage" | The switch and the check: slow starts stay slow |
-| Fake worker that says `"slow":true` once: the service starts a new one after 5 minutes without a job, and no job is lost | The new start: it stays |
+| **The check finds a slow start.** Real card, other programs leave 1,050 to 1,550 MiB, a build without the switch: start until 3 starts are slow. Each says `"slow":true`, and no good start says it. The value is within 50 MiB of the Windows counter "GPU Process Memory, Shared Usage" | The check: no `slow`, the test fails |
+| **A slow start does not stay.** The fake worker `slow-card` says `"slow":true` once: a new worker after the wait, no job lost. Once with the real card: free it, and after 6 minutes 30 s of sound take less than 0.6 s | The new start: it stays slow |
+| **The switch works.** Same card, real build: 12 starts, none slow | The switch: 7 of 15 were slow (measured) |
 | All clips of the comparison: same text and word times as before the change, on the card and on the processor | - |
+
+## Part F. Life of the service
+
+| Behaviour | Test (fast `Times`) | Turn off to prove it |
+|---|---|---|
+| No model for 5 minutes: end | Ends, and `service.txt` is gone | - |
+| A newer version folder that did not crash three times: end after 10 minutes without speech work. The next `connect` starts the new one | Two folders, two versions | The look at the folder: the old one stays |
+| Only the service deletes old version folders, and only after it has given ten texts. It keeps the two newest and its own | Five folders become three. A new version that ends at each job deletes nothing | The ten texts: the last good version is gone |
 
 ## Part G. A test: can a stop work inside the longest card job?
 
-**Known limit.** A stop waits for the running card job, 0.13 to 0.3 s. The longest one is the encoder
-(`cohere_v2.cpp:816`).
+**Known limit.** A stop waits for the running card job. The longest one is the encoder (`cohere_v2.cpp:816`). With
+pieces of 30 s on a calm card, 3 of 40 dictations waited 51, 87 and 105 ms.
 
 - **Idea:** `ggml_backend_sched_set_eval_callback`. It cuts a graph into parts and asks between them
   (`ggml-backend.cpp:2395-2430`). Two traps: after a stop the function still says "success", so check `hooks::stop` and
   throw the result away. And only the current part of the graph ends, a next split would still run.
-- **First write down the rule, then measure:** keep it only when the longest stop on a free card gets at least half as
-  long, and a job without a stop gets at most 2% slower.
-- **Measure:** 30 s of sound (not measured yet), 100 stops at random moments, free card and card with a render, cuts at
-  every 1/4, 1/8 and 1/16 of the graph. Save each stop, not only the middle one.
+- **First write down the rule, then measure:** keep it only when the longest stop gets at least half as long, and a job
+  without a stop gets at most 2% slower.
+- **Measure:** 30 s of sound, 100 stops at random moments, free card and card with a render, cuts at every 1/4, 1/8 and
+  1/16 of the graph. Save each stop, not only the middle one.
 - If it does not pass: do not build it, and write the numbers into decision 7.
-
-## Part H. Life and versions
-
-| Behaviour | Test (fast clock) | Turn off to prove it |
-|---|---|---|
-| No model for 5 minutes: end | Ends, and `service.json` is gone | - |
-| A newer version folder: end after 10 minutes without speech work. The next client starts the new one | Two folders, two version numbers | The check: the old one stays |
-| Only the service deletes old version folders. It keeps the two newest and its own | Five folders become three | - |
-| Client: after 3 losses in 10 minutes it writes `versions/<x.y.z>.bad`. For 24 hours all clients and the service act as if this version is not there | (a) The newest version ends at once. (b) It answers the proof and ends at each job. The older one does the job, also for a second client that never saw a loss, and the service does not end for the newer folder | The file: the second client starts the bad one |
-| Client: after 4 losses with the same sound it stops and keeps the sound | A fake front that ends when it gets this sound. The next sound works | The rule: it never stops |
-| The client unpacks to a random folder name, checks each SHA-256, flushes, then renames. A folder with a wrong or missing file is replaced | Two clients unpack at once. One stops in the middle. Then delete one DLL of the good folder | The random name: a broken folder. The replace: no service |
-| A client with administrator rights starts nothing and writes nothing | The client takes the value from the test | The rule: it starts the program |
 
 ## The eight tests of the whole, with the real model
 
@@ -177,39 +235,36 @@ Write each pass line down before the run. Each run saves its raw values. Only on
 | # | Test | Pass | How to measure |
 |---|---|---|---|
 | 1 | Two clients use one loaded copy | Card memory at most 100 MiB more than with one client | Windows counter "GPU Process Memory" of all our processes, after 60 s of work. Also: the same for two private copies |
-| 2 | Two clients start it at the same moment. The first closes. The newest version is broken | One service, it lives on, the older version works | 20 rounds. Also from a program inside a job object that ends its children, once with and once without the right to leave it |
+| 2 | Two clients start it at the same moment. The first closes. The newest version is broken | One service, it lives on, the older version works. From a program inside a job object that does not let it leave: the service may end with that client, and the next client gets its text in 15 seconds | 20 rounds |
 | 3 | A dictation during background work and during captions of two speakers | 38 of 40 wait at most 50 ms, on a free card. With a render: write down, no promise | `wait_ms` and the clock of the client. 40 each, clips of 4 and 10 s. Background pieces of 30 s |
 | 4 | End the worker in the middle of a piece | Status 200 from the processor, same text as the processor alone | 10 moments in the piece |
-| 5 | Fill the card before the load, and after it. Then free it | The processor takes over in 5 s, the card is back in 60 s, and no slow card stays in use | Other copies of the model fill the card |
+| 5 | Fill the card before the load. Then free it. Then fill it after the load | Before: the processor answers in 5 s, and the card is back in 60 s. After: jobs go on, at any speed. No slow card stays in use | Other copies of the model fill the card |
 | 6 | Wrong file, wrong key, web page, foreign program on the old port | Refused, and the foreign program got no sound and no key | The foreign program saves all it gets |
-| 7 | Text and word times | The same as from the program before phase 2, also after a stop, and with word list and strict check on Vulkan | All public clips, card and processor |
+| 7 | Text and word times | The same as from the program before phase 2, also after a stop, and with a word list on Vulkan | All public clips, card and processor |
 | 8 | Search for the spoken words | Nothing | All files that the service wrote, also after a crash of the worker and of the front |
 
 **Stop rule.** Test 3 fails on a free card, or one of 4 to 8 fails: no app uses the service. Say so at once.
 
-## Who can do what at the same time
-
-A is first. Then three lanes with no shared files: **B + C + H** (`home`, `crypto`, `server`, client), **D** (`models`),
-**E** (`jobs`). F and G follow in `engines/`. One person joins the parts in `main.cpp` and runs the eight tests. Then
-the review rounds: each reviewer gets one question (does it do what the contract says; can another program or user hurt
-it; is it too complicated), and works on a fixed commit.
+**Reviews.** After part F: each reviewer gets one question (does it do what the contract says; can another program or
+user hurt it; is it too complicated), and works on a fixed commit.
 
 ## Rules that phase 4 needs: NVIDIA cards
 
 Two apps share a copy only when both use the **service**. The service picks the card library, never the app, and it is
-the same for all apps.
+the same for all apps on this computer.
 
 1. The service comes with Vulkan and the processor. That is the normal case, also on NVIDIA.
-2. An app that already has the CUDA files (1.39 GB) can offer them: a folder `packs/cuda-<version>/` with hard links to
-   its own files. The service uses it only when the SHA-256 of every file is in its own list. So nobody downloads or
-   stores them twice.
-3. With such a folder and 1,536 MiB of free card memory the service takes CUDA first, else Vulkan, else the processor.
-4. Before a dictation app gives up its own CUDA copy, tests 3 and 5 run in both ways on its computer. Until then it
-   keeps its own copy, and **nothing is saved**.
+2. A dictation app that runs its own copy with CUDA today keeps it until tests 3 and 5 pass with the service on its
+   computer. Until then **nothing is saved**, and both copies are on the card.
+3. Then it gives up its own copy for this model. It can go on using its CUDA files for other models.
+4. When a test shows a card that needs CUDA, that card gets a line in the table of the service, and the CUDA files
+   become an extra download for this card (phase 3). All apps then get CUDA from the service. The copy needs about 330
+   MiB more than with Vulkan.
 
 ## Open points
 
-- The CUDA files have NVIDIA's own terms. Links to files that an app already has are not a new copy, but nobody asked a
-  lawyer.
+- NVIDIA has its own terms for the CUDA files. This matters only with point 4 above.
 - A signature for the Windows program. Without one, Smart App Control can block it.
 - How a store app or a sandboxed app reaches the folder. Not in draft 0.1.
+- Nobody has asked the owner of CrispASR if they want our stop ([decision
+  1](decisions.md#1-build-our-own-small-service-for-speech-only)).
