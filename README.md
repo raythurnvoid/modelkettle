@@ -29,7 +29,7 @@ installed and runs.
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
 | The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works**. After two failures the card stays off until the program starts again |
 | `connect`: one command finds or starts the one service for all apps | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
-| Model named by commit and SHA-256, word lists, a sign for suspect text | **not built yet** |
+| Model named by commit and SHA-256, word lists, a sign for suspect text, error codes | **not built yet** |
 | Download packs, installers, macOS, Linux | **not built yet** |
 
 So today it is one program that one app starts. Sharing between apps comes next.
@@ -65,11 +65,12 @@ const { text, words } = await answer.json()
 that the app talks to the real service:
 
 ```js
-const line = execFileSync('<your app>/modelkettle/modelkettle.exe', ['connect'])
-const { url, key, proof_key } = JSON.parse(line)
+const { stdout } = await promisify(execFile)('<your app>/modelkettle/modelkettle.exe', ['connect'])
+const { url, key, proof_key } = JSON.parse(stdout)
 const nonce = randomBytes(16).toString('hex')
-const { proof } = await (await fetch(`${url}/v1/service?nonce=${nonce}`)).json()
+const { proof } = await (await fetch(`${url}/v1/service?nonce=${nonce}`, { signal: AbortSignal.timeout(1000) })).json()
 const real = proof === createHmac('sha256', proof_key).update(nonce).digest('hex')
+// not real, or no answer: send nothing, run connect again
 ```
 
 The [contract](docs/contract.md) has the full rules on two pages.
@@ -95,7 +96,7 @@ Why it is built like this, with numbers and the other ways we looked at: [decisi
   when both apps use the service.
 - **A full card has no promise.** While a game or a render fills the card, a dictation can come half a second later, in
   rare cases more than a second.
-- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower. [Decision
+- On Windows a worker that starts on a nearly full card can run 3 to 9 times slower. [Decision
   8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and the plan.
 - Any program of the same user can read the key and use the service. Other users cannot read it.
 - One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.

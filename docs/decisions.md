@@ -10,10 +10,10 @@ card.
 
 **First: is it worth it?** Not for the memory of two apps alone. We expect 433 to 603 MiB less card memory while both
 use the model, and nothing in the rest of the day. The saving starts only when the second app gives up its own copy
-(phase 4). That is the measured size of one app's own copy. The saving itself is not measured yet. Both copies fit on
-this card while nothing else fills it (about 6,100 of 8,188 MiB). A reviewer would not build it for the memory of two
-apps. We build it because it shall be an open project for many apps. It pays off with the third app, or with a bigger
-model.
+(phase 4). That is the measured size of one app's own copy. In a first test with two copies of this program, the second
+copy took 505 MiB (1,136 MiB for two, 631 for one). Both copies fit on this card while nothing else fills it (about
+6,100 of 8,188 MiB). A reviewer would not build it for the memory of two apps. We build it because it shall be an open
+project for many apps. It pays off with the third app, or with a bigger model.
 
 | # | Choice |
 |---|---|
@@ -186,18 +186,23 @@ priorities are not enough: captions must stop saved work, and a dictation must s
 Or no stop, and saved sound in pieces of 10 s. A dictation then waits about 0.14 s on the card (0.25 s in 1 of 10
 cases), but up to 1 s on the processor. That needs no change in the engine.
 
-**First test of this program** (23 December, Vulkan, calm card, saved sound in pieces of 30 s): 37 of 40 dictations
-waited at most 50 ms, half of them 7 ms or less, the worst 105 ms. The pass line was 38 of 40, so it **did not pass**.
-The test with captions is not done yet.
+**First test of this program** (23 December, Vulkan, 40 dictations per row, the time until the dictation started):
+
+| Other work | Card | At most 50 ms | Middle | Worst |
+|---|---|---|---|---|
+| Saved sound, pieces of 30 s | calm | **37 of 40** | 7 ms | 105 ms |
+| Saved sound, pieces of 30 s | with a render | **37 of 40** | 11 ms | 76 ms |
+| Captions of two speakers, pieces of 1 to 12 s | with a render | 40 of 40 | 0 ms | 39 ms |
+
+The pass line was 38 of 40. So next to saved sound in long pieces the test **did not pass**, two times.
 
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.
 
 **Known limit:** a stop waits for the running step of the card. In that other program, with clips of 11 to 19 s, the
 longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a busy one (worst 0.3 s). With pieces of 30
-s it is longer, as the first test shows. So the goal of 50 ms is not safe, and on a busy card it is not reached. Two
-ways can help: GGML has a call-back that can stop inside a step (phase 2 tests it first), or saved sound in shorter
-pieces.
+s it is longer, as the first test shows. Two ways can help: GGML has a call-back that can stop inside a step (phase 2
+tests it first), or saved sound in shorter pieces.
 
 **Costs:** a stopped job starts from zero. In a test of one minute with captions, 15 saved pieces were stopped 117
 times. Phase 2 adds a rule: after two stops only `live` can stop a job.
@@ -234,23 +239,23 @@ speakers for a minute, in a test program with the same engine:
 
 So both are about the same in the middle, and the slow answers are slower on Vulkan. The first caption run on Vulkan was
 worse (4.0 to 4.3 s): one piece took 4.6 s, most likely because the driver built its programs. The engine does that at
-its start. Jobs of the priority `background` run at normal Windows priority. In a first test they were as fast as the
-others.
+its start. In a first run, background jobs were as fast as others. The full run is still open.
 
 **The problem of Vulkan on Windows: slow starts.** When the card is nearly full while the model loads, Windows can put
-the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 7 times
+the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 9 times
 slower. It stayed slow as long as we watched (up to 11 seconds), also with 1,500 MiB free. A longer time is not tested.
 
 | Free card memory just before the start | Vulkan as it is | Vulkan with the switch of point 1 |
 |---|---|---|
 | 3,000 MiB or more | 0 of 27 slow | 0 of 5 slow |
 | 1,650 to 3,000 MiB | 0 of 2 slow | not tested |
-| 1,050 to 1,650 MiB | **7 of 17 slow** (0.9 to 2.0 s for 30 s of sound) | **0 of 14 slow** |
+| 1,050 to 1,650 MiB | **9 of 19 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 16 slow** |
 
-- In the test runs that had both kinds in turns, on the nearly full card: 3 of 13 slow without the switch, 0 of 14 with
+- In the test runs that had both kinds in turns, on the nearly full card: 5 of 15 slow without the switch, 0 of 16 with
   it.
-- In each slow start 400 MiB of the program were in the memory of the computer, in each good start about 50 MiB. The
-  difference is the size of the model file (350 MiB).
+- *Slow* means at least three times the normal time. In the slow starts 400 MiB of the program were in the memory of the
+  computer, in each good start about 50 MiB. The difference is the size of the model file (350 MiB). In 1 of the slow
+  starts the model was on the card, and the render alone made it slow.
 - We do not know why some starts with the same free memory are slow and others not. A render ran, and it takes and frees
   card memory within a second.
 - A model that started well stayed fast when another program took the card down to 740 MiB (one test).
@@ -261,12 +266,12 @@ slower. It stayed slow as long as we watched (up to 11 seconds), also with 1,500
 **What we do about it** *(not built yet)*:
 
 1. Set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It
-   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The test is still small, so
-   point 2 stays.
+   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. So far no start with it was
+   slow, and the text stayed the same: 34 clips, 789 words, no difference.
 2. Check after each start. The worker asks Windows how much of its card memory is in the memory of the computer
    ([`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
    part "non-local"; not tried on a slow start yet). More than half of the model size means a slow start.
-3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.0 s, and the processor takes 1.3 to 4.2 s for 27 s. Short
+3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.4 s, and the processor takes 1.3 to 4.2 s for 27 s. Short
    sound is not measured. When 2,000 MiB are free and no job waits, the service starts a new one, at most every 5
    minutes.
 
@@ -331,10 +336,10 @@ and starts it there. The service belongs to no app. The newest version wins.
 | The first app owns it | It ends when the user removes that app |
 | The service updates itself | Needs a server, a signature and a secure download from day one |
 
-**Costs:** about 23 MB in each installer. A security fix reaches the user only when one of the apps brings a new
-version. And one app can bring a version that breaks another app. So the service keeps the two newest versions, and
-`connect` goes back to the older one for a day when the newest crashes three times. A new version deletes older ones
-only after it has given ten texts.
+**Costs:** about 23 MB in each installer, and 70 MB on the disk for each app and for each version. A security fix
+reaches the user only when one of the apps brings a new version. And one app can bring a version that breaks another
+app. So the service keeps the two newest versions, and `connect` goes back to the older one for a day when the newest
+crashes three times without a text in between. A new version deletes older ones only after it has given ten texts.
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the
