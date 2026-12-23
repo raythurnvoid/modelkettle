@@ -83,7 +83,8 @@ after 60 seconds, wherever it is.
 
 1. Take the real paths of the home folder, `versions/` and `models/`, after all links. One of them is not inside the
    real home folder of the user (`GetUserProfileDirectory`, never `USERPROFILE`, because the app sets that): error
-   `failed`. Check a version folder in the same way before its start.
+   `failed`. Check a version folder in the same way before its start. No home folder yet: do step 3 first, then make the
+   folder.
 2. When `lock` is held, read `service.txt` and ask for the proof: two tries, at most 1 second each for the complete
    answer (`set_max_timeout`, and `set_connection_timeout`, because the first one does not limit the connection). Right:
    print the line. Then, only when the own version is newer than the running one and not in `versions/`, there are no
@@ -249,13 +250,16 @@ as today's code does.
   stricter, but it can break a driver that we cannot test.
 - **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)):
   1. The front sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`.
-  2. After the load the worker asks Windows for its memory outside the card: `IDXGIAdapter3::QueryVideoMemoryInfo`,
-     group `NON_LOCAL`, field `CurrentUsage`, the sum of all adapters. (It uses only one. GGML does not tell which
-     adapter that is.) More than half of the size of the model file: the line `ready` says `"slow":true`. Checked on a
-     good start: it says 45 MiB, the Windows counter says 44. A slow start is not checked yet.
-  3. The service goes on with a slow worker, and writes a line `slow` into the log. After 5 minutes, when 2,000 MiB of
-     the card are free and no job waits, the front ends it and starts a new one, as after a failure today. The processor
-     works meanwhile. This is no failure of the card.
+  2. The worker reads the Windows counter `\GPU Process Memory(pid_<own number>_*)\Shared Usage` with PDH (`pdh.lib`:
+     `PdhAddEnglishCounterW`, `PdhCollectQueryData`, `PdhGetFormattedCounterArrayW` with `PDH_FMT_LARGE`, then the sum).
+     It does this before the line `ready` and after each job. More than half of the size of the model file: the line
+     `ready` or `done` says `"slow":true`. The first reading takes up to 0.5 s, so do it during the load. The others
+     take less than 1 ms (measured). **Do not use `QueryVideoMemoryInfo`**: it said 54 MiB in a slow start where the
+     counter said 404. No counter on this computer: not slow, and one line in the log.
+  3. The service goes on with a slow worker, and writes a line `slow` into the log. Windows can move the model back to
+     the card by itself (seen two times), and the next job then says that it is no longer slow. Still slow after 5
+     minutes, 2,000 MiB of the card free and no job waits: the front ends the worker and starts a new one, as after a
+     failure today. The processor works meanwhile. This is no failure of the card.
 
 | Test | Turn off to prove it |
 |---|---|
@@ -264,9 +268,9 @@ as today's code does.
 | Start with one name of each group in the environment, for example `CRISPASR_COHERE_V2_CHUNK_SECONDS=5`, `GGML_VK_DISABLE_F16=1` and `vk_instance_layers=none`: the worker does not see them, same text, same speed | The removal |
 | Search the command line, the log and the home folder for a word of the list: nothing. First the test writes the word into `log.txt` itself, and the search must find it | - |
 | A worker `never-reads`, 30 s of sound and a list of 200 KB: the job comes back from the processor | A pipe of 1 MiB: the write waits forever (measured) |
-| **The check finds a slow start.** Real card, other programs leave 1,050 to 1,550 MiB, a build without the switch: start until 3 starts are slow. Slow means here: the Windows counter "GPU Process Memory, Shared Usage" is more than half of the size of the model file. (Not the time: a render alone can make a good start slow.) Each says `"slow":true`, and no good start says it. The value is within 50 MiB of that counter | The check: no `slow`, the test fails |
-| **A slow start does not stay.** The fake worker `slow-card` says `"slow":true` once: a new worker after the wait, no job lost. Once with the real card: free it, and after 6 minutes 30 s of sound take less than 0.6 s | The new start: it stays slow |
-| **The switch works.** Same card, real build: 12 starts, none slow | The switch: 9 of 22 were slow (measured) |
+| **The check finds a slow start.** Real card, other programs leave 1,050 to 1,550 MiB, a build without the switch: start until 3 starts are slow. Slow means here: the Windows counter "GPU Process Memory, Shared Usage" is more than half of the size of the model file. (Not the time: a render alone can make a good start slow.) Each says `"slow":true` in the line `ready`, and no good start says it. The test reads the counter from outside, at the same moment | The check: no `slow`, the test fails |
+| **A slow start does not stay.** The fake worker `slow-card` says `"slow":true` once: a new worker after the wait, no job lost. Once with the real card: free it, and after 6 minutes 30 s of sound take less than 0.6 s, with or without a new start | The new start: it stays slow |
+| **The switch works.** Same card, real build: 12 starts, none slow | The switch: 15 of 38 were slow (measured) |
 | All clips of the comparison: same text and word times as before the change, on the card and on the processor | - |
 
 ## Part F. Life of the service

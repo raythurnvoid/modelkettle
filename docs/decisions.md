@@ -250,7 +250,7 @@ speakers for a minute, in a test program with the same engine:
 
 So both are about the same in the middle, and the slow answers are slower on Vulkan. The first caption run on Vulkan was
 worse (4.0 to 4.3 s): one piece took 4.6 s, most likely because the driver built its programs. The engine does that at
-its start. In a first run, background jobs were as fast as others. The full run is still open.
+its start. Background jobs were as fast as others in a short run (24 pieces).
 
 **Two smaller tests say something else.** CUDA was about twice as fast there: 255 against 436 ms for 10 s of sound (an
 older test program with normal priority, 24 pieces), and 334 against 692 ms for 30 s (12 pieces). A render or the
@@ -259,19 +259,22 @@ priority can be the reason. In the second test a new Vulkan worker had the same 
 
 **The problem of Vulkan on Windows: slow starts.** When the card is nearly full while the model loads, Windows can put
 the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 9 times
-slower. It stayed slow as long as we watched (about 10 seconds), also with 1,500 MiB free. A longer time is not tested.
+slower. It stays slow while the card is nearly full (23 seconds in the longest test, with 1,090 MiB free). When the
+other programs ended, Windows moved the model back to the card within 5 seconds, and it was fast again. We saw such a
+way back two times.
 
 | Free card memory just before the start | Vulkan as it is | Vulkan with the switch (point 1 below) |
 |---|---|---|
 | 3,000 MiB or more | 0 of 27 slow | 0 of 5 slow |
 | 1,650 to 3,000 MiB | 0 of 2 slow | not tested |
-| 1,050 to 1,650 MiB | **9 of 22 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 17 slow** |
+| 1,050 to 1,650 MiB | **15 of 38 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 19 slow** |
 
-- In the test runs that had both kinds in turns, on the nearly full card: 5 of 18 slow without the switch, 0 of 17 with
+- In the test runs that had both kinds in turns, on the nearly full card: 8 of 25 slow without the switch, 0 of 19 with
   it.
-- *Slow* means at least three times the normal time. In the slow starts 400 MiB of the program were in the memory of the
-  computer, in each good start about 50 MiB. The difference is the size of the model file (350 MiB). In 1 of the slow
-  starts the model was on the card, and the render alone made it slow.
+- *Slow* means at least three times the normal time. In 12 of the slow starts 400 to 520 MiB of the program were in the
+  memory of the computer at the end, in each good start about 50 MiB. The model file has 350 MiB. In the other 3 the
+  model was on the card at the end: one had come back during the test, and for the other two a render or the same way
+  back can be the reason.
 - We do not know why some starts with the same free memory are slow and others not. A render ran, and it takes and frees
   card memory within a second.
 - A model that started well stayed fast when another program took the card down to 740 MiB (one test).
@@ -282,15 +285,17 @@ slower. It stayed slow as long as we watched (about 10 seconds), also with 1,500
 **What we do about it** *(not built yet)*:
 
 1. Set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It
-   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. With it, 0 of 12 starts on a
-   nearly full card were slow, without it 5 of 16 in the same test runs. The slowest start with it took 771 ms, with a
-   render on the card. The text stayed the same: 34 clips, 789 words, no difference.
-2. Check after each start. The worker asks Windows how much of its card memory is in the memory of the computer
-   ([`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
-   part "non-local"; not tried on a slow start yet). More than half of the model size means a slow start.
+   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The slowest start with it took
+   771 ms, with a render on the card. The text stayed the same: 34 clips, 789 words, no difference.
+2. Check after each start and after each job. The worker reads the Windows counter "GPU Process Memory, Shared Usage" of
+   itself. More than half of the model size means that it is slow. In a test copy it saw 3 of 3 slow starts about a
+   second before the program was ready, and gave no false alarm in 6 good starts. One reading takes less than 1 ms. (The
+   function made for this,
+   [`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
+   does not see it: it said 54 MiB when the counter said 404.)
 3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.4 s, and the processor takes 1.3 to 4.2 s for 27 s. Short
-   sound is not measured. When 2,000 MiB are free and no job waits, the service starts a new one, at most every 5
-   minutes.
+   sound is not measured. Most likely Windows moves it back when the card has room. If it is still slow after 5 minutes
+   with 2,000 MiB free, and no job waits, the service starts a new one.
 
 **Or** a higher limit for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the
 processor then works more often: on a normal evening this computer has about 1,300 MiB free.
