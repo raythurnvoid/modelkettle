@@ -1,62 +1,117 @@
-# speech-engine
+# modelkettle
 
-A small local speech-to-text server for [Kiita Nano](https://huggingface.co/cattworks/kiita-nano-gguf) GGUF files.
-Audio in, text with word times out. Nothing leaves the computer.
+**One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text only. Not ready for real use.
 
-- One program, one loaded model, one job at a time.
-- Three priorities. A higher job stops a running lower one, which runs again after it.
-- The model runs in a second process. When a card is missing, full, slow or broken, the same job goes to the next
-  card library in the list, and at the end to the processor.
-- While only the processor works, the cards are tried again every 30 seconds. A card that failed twice is left out.
-  A full card is not a failure.
-- It needs up to 680 MiB of card memory, and starts on a card only when 1 GB is free. With CUDA it needs 980 MiB or
-  more, so 1.5 GB must be free.
-- The first start on a card can take a minute, also after a driver update: the driver builds its programs. A job that
-  waits longer than 5 seconds for that runs on the processor.
+> **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model
+> again. Each copy takes about 500 to 900 MiB, and after a few apps the card is full.
 
-## Start
+**The idea.** One small service per user loads the model once. All apps send their sound to it over a local web address.
 
 ```
-SPEECH_ENGINE_KEY=<16 characters or more> speech-engine --model <file.gguf> --card <folder> --card <folder>
+   without                                   with modelkettle
+
+   dictation app   ── model ─┐               dictation app   ─┐
+   meeting recorder ─ model ─┼─ card         meeting recorder ┼─ modelkettle ── model ── card
+   your app        ── model ─┘               your app        ─┘      (one per user)
 ```
 
-| Option | Meaning |
+Nothing leaves the computer. The apps do not know each other, and no app needs an engine or card files of its own.
+
+## What works today, and what does not
+
+| Part | State |
 |---|---|
-| `--model` | the GGUF file |
-| `--card` | a folder with one GGML card library and the files it needs. Best first. The `vulkan` (Windows, Linux) or `metal` (macOS) folder is next to the program. A folder with the CUDA files of llama.cpp release b13146 works too. |
-| `--processor` | the folder of the processor libraries. Default: next to the program |
-| `--threads` | processor threads. Default: 4 |
-| `--port` | default: a free port |
+| Speech to text with word times, on the card or on the processor | **works** (Windows) |
+| Three priorities. A dictation stops a running lower job inside its piece of sound | **works** |
+| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works** |
+| Several apps find and start the one service by themselves | **not built yet** ([contract](docs/contract.md), [plan](docs/plan-phase-2.md)) |
+| Model named by commit and SHA-256, word lists, strict check | **not built yet** |
+| Download packs, installers, macOS, Linux | **not built yet** |
 
-It listens on 127.0.0.1 only and prints one line of JSON for each event: `listening` with the port, `ready` with the
-device, and `failed` with the reason. It ends when its standard input closes, so it never outlives the program that
-started it.
+So today it is one program that one app starts. Sharing between apps comes next.
 
-## Use
+## Use it from an app
 
-`POST /v1/audio/transcriptions` takes the same form as the OpenAI API, with `Authorization: Bearer <key>`.
+**Today:** build it (below), get the [model file](https://huggingface.co/cattworks/kiita-nano-gguf)
+`kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf` (367 MB), and start the program with a secret of your choice. It prints
+its port.
 
-| Field | Value |
+```
+MODELKETTLE_KEY=<16 characters or more> modelkettle --model <file.gguf> --card <folder of the program>/vulkan
+{"event":"listening","port":50123}
+```
+
+Then any client for the OpenAI speech route works. In Node, for a WAV file with 16 kHz, one channel and at most 30 seconds:
+
+```js
+const form = new FormData()
+form.set('file', new Blob([await readFile('speech.wav')]), 'speech.wav')
+form.set('model', 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf')
+form.set('response_format', 'verbose_json')
+form.set('priority', 'live')
+const answer = await fetch('http://127.0.0.1:50123/v1/audio/transcriptions', {
+  method: 'POST', body: form, headers: { Authorization: 'Bearer ' + key }
+})
+const { text, words } = await answer.json()
+```
+
+**Later** (*not built yet*) an app starts nothing by hand. It reads the address and the key from a file, and checks that
+it talks to the real service:
+
+```js
+const { url, key, proof_key } = JSON.parse(await readFile(homedir() + '/.modelkettle/service.json'))
+const nonce = randomBytes(16).toString('hex')
+const { proof } = await (await fetch(`${url}/v1/service?nonce=${nonce}`)).json()
+const real = proof === createHmac('sha256', proof_key).update(`${nonce}\n${url}`).digest('hex')
+```
+
+The [contract](docs/contract.md) has the full rules on two pages.
+
+## How it works
+
+- **Two processes.** The *front* has the web address and the order of the jobs. It touches no graphics card. The *worker*
+  holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job runs again on the
+  processor.
+- **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live captions.
+  `background`: nobody waits. A higher job stops a lower one, which runs again later.
+- **One card library for all cards.** Vulkan runs on NVIDIA, AMD and Intel cards. CUDA is the exception, not the rule.
+- **The way back.** While the card has no room, the processor does the work, and the card is tried again every 30 seconds.
+
+Why it is built like this, with numbers and the other ways we looked at: [decisions](docs/decisions.md).
+
+## Limits
+
+- **Only worth it when two apps use the same model at the same time.** For two of our own apps that saves 433 to 603 MiB
+  of card memory while both use it, and nothing in the rest of the day.
+- **A full card has no promise.** While a game or a render fills the card, a dictation can come half a second later, in
+  rare cases more than a second.
+- On Windows a worker that starts on a nearly full card can run 3 to 7 times slower until it starts again.
+  [Decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and the plan.
+- Any program of the same user can read the key and use the service. Other users cannot.
+- One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
+
+## What is tested
+
+| Tested | On |
 |---|---|
-| `file` | WAV, 16 kHz, mono, PCM16. Cut long audio in pauses, at most 30 s for each piece. Longer audio is refused. |
-| `model` | the name of the GGUF file. Another name is refused. |
-| `language` | a code such as `en`, or `auto` (default) |
-| `response_format` | `json` (default) or `verbose_json`, which adds `words` with `start` and `end` in seconds |
-| `priority` | `live`: a person waits for this answer. `interactive` (default): a person watches, for example live captions. `background`: nobody waits. Only this work decodes text that repeats itself again, and only on a card, because that is slow |
-| `transcript_mode` | `verbatim` (default) or `clean` |
+| Text and word times, speed, memory, full card, crash of the worker | One laptop: Windows 11, NVIDIA RTX 4060 (8 GB), driver 621.24 |
+| The same text on a graphics unit inside an Intel processor | The same laptop. The program does not use such units yet |
+| The engine code compiles, and the tests without a model pass | Linux (WSL), without a card |
 
-Close the connection to stop a job. The answer header `X-Speech-Device` names what ran it: `CUDA`, `Vulkan`, `MTL` or `CPU`.
-`GET /health` gives the model and the device that is ready, or null.
+**Not tested:** AMD and Intel cards, other NVIDIA cards, any card on Linux, and everything on macOS.
 
 ## Build
 
-CMake 3.26, Ninja and a C++20 compiler. CMake downloads pinned files and checks their SHA-256.
+Windows: Visual Studio 2022 build tools with C++ and CMake. Linux and macOS: CMake 3.26, Ninja and a C++20 compiler.
+Node 22 runs the script. It downloads about 115 MB of fixed versions and checks their SHA-256.
 
 ```
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=<folder>
-cmake --build build && ctest --test-dir build && cmake --install build
+node scripts/build.mjs
 ```
 
-The model code is [CrispASR](https://github.com/cattworks-studio/CrispASR) with `patches/crispasr.patch`. The GGML
-libraries are the files of the llama.cpp release. Start the build in a new folder after a change of the patch.
-Licenses are in the `licenses` folder of the installed program.
+The program is then in `build/install`. [AGENTS.md](AGENTS.md) has the working rules of this repo.
+
+## License
+
+[Apache-2.0](LICENSE). A build holds parts of other projects, see [NOTICE](NOTICE). The model is not part of it and has its
+own license.
