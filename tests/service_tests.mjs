@@ -151,8 +151,11 @@ const tests = {
     await slow
     await assert.rejects(client.transcribe(wav, { ...fields, model: 'other.gguf' }), { status: 400 })
   },
-  async 'it ends after some time without a job, but not during one'() {
-    assert.equal((await new Client(program).transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
+  async 'it ends after some time without a job'() {
+    const client = new Client(program)
+    // This job takes longer than that time, and gets its text.
+    assert.equal((await client.transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
+    await client.transcribe(wav, fields)
     const begun = Date.now()
     await service_ends()
     assert(Date.now() - begun > 2000 && Date.now() - begun < 10_000 && !fs.existsSync(file))
@@ -179,4 +182,12 @@ if (names.length === 1) {
   })))
   process.exitCode = names.length && results.every(Boolean) ? 0 : 1
 }
-fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
+// Windows keeps the folder until the last program in it is gone.
+await until('the folder is free', () => {
+  try {
+    fs.rmSync(folder, { recursive: true, force: true })
+    return true
+  } catch {
+    return false
+  }
+})

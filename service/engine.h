@@ -41,7 +41,7 @@ class Engine {
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
-  // Waits until there was no job for this long.
+  // Waits until no job came or ended for this long.
   void wait_until_unused(std::chrono::seconds time);
 
   // How long a worker can take to start, and to answer a job with this many seconds of audio.
@@ -86,8 +86,7 @@ class Engine {
   std::condition_variable wake_, answered_;
   std::list<std::shared_ptr<Job>> waiting_;
   std::uint64_t ids_ = 0;
-  // The callers of run() now, and when the last one left.
-  int callers_ = 0;
+  // When the last job came or ended.
   Clock::time_point used_ = Clock::now();
   bool closing_ = false;
   // The card in use is workers_[index_]. At the end of the list only the processor is left.

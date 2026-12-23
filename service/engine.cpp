@@ -33,7 +33,7 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
   job->request = std::move(request);
   Lock lock(mutex_);
   job->id = ++ids_;
-  ++callers_;
+  used_ = Clock::now();
   waiting_.push_back(job);
   wake_.notify_all();
   while (!answered_.wait_for(lock, std::chrono::milliseconds(20), [&] { return job->done; })) {
@@ -45,14 +45,13 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
     job->gone = true;
     wake_.notify_all();
   }
-  --callers_;
   used_ = Clock::now();
   return job->answer;
 }
 
 void Engine::wait_until_unused(std::chrono::seconds time) {
   Lock lock(mutex_);
-  while (callers_ || Clock::now() < used_ + time) answered_.wait_until(lock, (callers_ ? Clock::now() : used_) + time);
+  while (Clock::now() < used_ + time) answered_.wait_until(lock, used_ + time);
 }
 
 void Engine::loop() {
