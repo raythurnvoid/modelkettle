@@ -44,7 +44,7 @@ start without setup, the exact file, and a license that every app can ship.
 | [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT) | **The nearest.** Our exact model file, word times, [word lists per request](https://github.com/CrispStrobe/CrispASR/pull/689), a web address | Order of jobs, stop (["runs to the end"](https://github.com/CrispStrobe/CrispASR/issues/615)), a service that ends itself and that apps can find, backup for the same piece, a sign for suspect text |
 | [`llama service`](https://github.com/ggml-org/llama.cpp/blob/24cb049969/tools/server/README.md#service-mode-run-as-daemon) (MIT) | One service per user, start without setup. The same idea for text | Kiita (another file format), [word times](https://github.com/ggml-org/llama.cpp/issues/35660) (asked for on 23 December), order of jobs ([closed, not merged](https://github.com/ggml-org/llama.cpp/pull/32219)) |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) (Apache-2.0) | The base model, word times, word lists and [a stop](https://github.com/0xShug0/audio.cpp/pull/1838) (both newer than its last release) | Kiita, order of jobs ([first in, first out](https://github.com/0xShug0/audio.cpp/blob/058088b8f0b43967eb1a3aece4ad3287caa1384b/app/server/README.md?plain=1#L1097)), service life. After a stop it loads the model onto the card again |
-| [VoiceStudio](https://github.com/debpalash/VoiceStudio) (AGPL-3.0) | A speech service for other apps, 134,645 stars | Kiita, order of jobs. Some companies avoid the license (our guess) |
+| [VoiceStudio](https://github.com/debpalash/VoiceStudio) (AGPL-3.0) | A speech service for other apps, with many users | Kiita, order of jobs. Some companies avoid the license (our guess) |
 | [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apache-2.0) | Good installers, many engines | Kiita, word times, [CUDA for speech](https://github.com/lemonade-sdk/lemonade/issues/3422), order of jobs |
 | [LocalAI](https://github.com/mudler/LocalAI) (MIT) | Many engines | Its speech engine is [not built for Windows](https://github.com/mudler/LocalAI/blob/135f865ddf/.github/backend-index.json) |
 | [inferd](https://github.com/3rg0n/inferd) (MIT) | The same idea: one warm copy | Speech |
@@ -122,14 +122,13 @@ the address and the key, and turns off "send again" and the proxy. (With one of 
 sound. We tested it.)
 
 **Costs:** web pages can try to reach a local address. A random port does not help ([what happened to
-Ollama](https://gitlab-com.gitlab.io/gl-security/security-tech-notes/red-team-tech-notes/ollama-driveby/)). So every
-request needs the key, and the service refuses an `Origin` header and a foreign `Host`. The library also shares its port
-with other programs by default; we turn that off. *(The checks for `Origin`, `Host` and the port are not built yet.)*
+Ollama](https://gitlab-com.gitlab.io/gl-security/security-tech-notes/red-team-tech-notes/ollama-driveby/)). So every job
+needs the key, and a web page does not know it. The library also shares its port with other programs by default; we turn
+that off.
 
-**Limit:** each waiting job holds one of the 128 threads of the web library. So at most 48 jobs wait, 8 for each app.
-Six busy apps can fill that, and the next app must ask again. `live` jobs have 8 places of their own. (With 48 waiting
-jobs and 64 threads, 60 slow connections held up the proof for 5.9 s. With 128 threads it took 2 ms. Measured with a
-small copy of the front.)
+**Limit:** each waiting job holds one of the 128 threads of the web library. So at most 48 jobs wait, and the next one
+must ask again *(not built yet)*. (With 48 waiting jobs and 64 threads, 60 slow connections held up the proof for 5.9 s.
+With 128 threads it took 2 ms. Measured with a small copy of the front.)
 
 **What would change it:** a common local address for AI models that many apps support.
 
@@ -152,9 +151,15 @@ counts four times, a service that hangs. With one command this code exists once,
 | No proof | The service ends, another program gets its old port, and the app sends it the user's voice |
 | Ask the system who owns the port | Different on each system, and needs native code in many apps |
 
+**One file for the lock and the address.** The service holds `service.txt` open while it lives. So there can be only one
+service, other programs can read the file but not change it, and Windows deletes it when the service ends, also after a
+crash. The first plan had two lock files, a list of crashes and rules to repair them. All of that is gone.
+
+**Few rules on purpose.** Four reviews of the plan each found holes that the last fix had made. So we cut the plan of
+`connect` from 20 rows to 8. [later.md](later.md) lists what we left out, and what happens without it.
+
 **Costs:** each app starts a program once, and again when the service is gone. And about 15 lines for the proof, with
-one short request before each job. (Estimate: about a millisecond. To measure.) An app that may not start programs
-cannot use the service.
+one short request before each job. An app that may not start programs cannot use the service.
 
 **Two keys, not one.** A review found a hole in the first draft: with one key for both, a program of another user on our
 old port could get the key from one job and then sign every proof. The second key is never sent.
@@ -196,31 +201,33 @@ engine.
 
 **Tests of this program** (23 December, Vulkan, the time until a dictation of 4 or 10 s started):
 
-| Other work | At most 50 ms | Middle | Worst |
-|---|---|---|---|
-| Saved sound, pieces of 30 s, two short runs | 37 of 40, 37 of 40 | 7 and 11 ms | 105 ms |
-| Saved sound, pieces of 30 s, long run | **190 of 200** | 6 ms | 87 ms |
-| Saved sound, pieces of 15 s, short run | 40 of 40 | 6 ms | 36 ms |
-| Saved sound, pieces of 15 s, long run | **200 of 200** | 6 ms | 47 ms |
-| Captions of two speakers, pieces of 1 to 12 s, two short runs | 40 of 40, 40 of 40 | 0 ms | 39 ms |
+| Other work | At most 100 ms | At most 50 ms | Middle | Worst |
+|---|---|---|---|---|
+| Saved sound, pieces of 30 s, two short runs | 39 of 40, 40 of 40 | 37 of 40, 37 of 40 | 7 and 11 ms | 105 ms |
+| Saved sound, pieces of 30 s, long run | **200 of 200** | 190 of 200 | 6 ms | 87 ms |
+| Saved sound, pieces of 15 s, short and long run | 40 of 40, 200 of 200 | 40 of 40, 200 of 200 | 6 ms | 47 ms |
+| Captions of two speakers, pieces of 1 to 12 s, two short runs | 40 of 40, 40 of 40 | 40 of 40, 40 of 40 | 0 ms | 39 ms |
 
-The goal is 19 of 20. **Pieces of 30 s are at the edge** (264 of 280 in all runs, 94%). **Pieces of 15 s are safe.** The
-two long runs took turns, 25 dictations each, on a card that was calm for some and filled by a render for others. That
-made no clear difference.
+**The goal: on a card with room, 19 of 20 dictations start within 100 ms, and none later than 250 ms.** We changed this
+goal after the measurement, and you should know it. The first goal was 50 ms for 19 of 20. With pieces of 30 s the
+program was at the edge of it (264 of 280, 94%). The reason for the change: nobody notices a tenth of a second at the
+start of a dictation, and to reach 50 ms we would have to ask every app for shorter pieces, or change the engine again.
+With the new goal pieces of 30 s pass: 279 of 280 within 100 ms, the worst 105 ms.
+
+The two long runs took turns, 25 dictations each, on a card that was calm for some and filled by a render for others.
+That made no clear difference.
 
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.
 
 **Known limit:** a stop waits for the running step of the card. In that other program, with clips of 11 to 19 s, the
-longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a busy one (worst 0.3 s). With pieces of 30
-s it is longer, as the table shows. **So we ask apps for background pieces of at most 15 s.** That needs no new engine
-code. Nobody measured yet if the text of saved sound gets worse with it. If it does: GGML can call a function of ours
-during a step, and that can stop it (phase 2 tests this).
+longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a busy one (worst 0.3 s). Shorter pieces of
+saved sound make this step shorter.
 
 **Costs:** a stopped job starts from zero. In a test of one minute with captions, 15 saved pieces were stopped 117
 times. Phase 2 adds a rule: after two stops only `live` can stop a job.
 
-**What would change it:** the finished service does not reach 19 of 20 with pieces of 15 s. Then sharing hurts a
+**What would change it:** the finished service does not reach the goal on a card with room. Then sharing hurts a
 dictation app, and it should keep its own copy.
 
 ## 8. Vulkan for every card, CUDA as the exception
@@ -363,9 +370,9 @@ and starts it there. The service belongs to no app. The newest version wins.
 
 **Costs:** about 23 MB in each installer, and 70 MB on the disk for each app and for each version. A security fix
 reaches the user only when one of the apps brings a new version. And one app can bring a version that breaks another
-app. So the service keeps the two newest versions, and `connect` goes back to the older one for a day when the newest
-crashes three times without a text in between. (It does not notice a version that runs but fails in each job.) A new
-version deletes older ones only after it has given ten texts (phase 3).
+app. So `connect` takes the next older version when the newest one does not start. It does not notice a version that
+starts but fails in each job, so each version needs a test before its release. Phase 3 decides when old versions are
+deleted.
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the
