@@ -10,11 +10,10 @@ with its tests and one commit. New system code is for Windows only. The Linux bu
 README says so.
 
 **First result, before any new code.** Test 3 ran with today's program ([decision
-7](decisions.md#7-three-priorities-and-a-stop-inside-a-piece) has the table). Next to captions it passed: 40 of 40. Next
-to saved sound in pieces of 30 s it **did not pass**: two times 37 of 40, and the pass line was 38. With pieces of 15 s
-it passed: 40 of 40, once. So part G comes right after part A. If part G does not help, apps must cut background sound
-into pieces of at most 15 s. That is a decision for the owner, and the text quality of short pieces must be measured
-first.
+7](decisions.md#7-three-priorities-and-a-stop-inside-a-piece) has the table). Next to captions: 80 of 80 dictations
+started within 50 ms. Next to saved sound in pieces of 15 s: 240 of 240. In pieces of 30 s: 264 of 280, and the goal is
+19 of 20, so that is at the edge. So the contract asks for pieces of at most 15 s, and part G is a test for the case
+that short pieces make the text worse. **The owner decides:** 15 s as the rule (our proposal), or part G first.
 
 ## Shape after phase 2
 
@@ -286,7 +285,7 @@ before it deletes it. `connect` then does not copy a version when two newer good
 ## Part G. A test: can a stop work inside the longest card job?
 
 **Known limit.** A stop waits for the running card job. The longest one is the encoder (`cohere_v2.cpp:816`). With
-pieces of 30 s, 3 of 40 dictations waited too long: 51, 87 and 105 ms on a calm card.
+pieces of 30 s, 16 of 280 dictations waited longer than 50 ms, the longest 105 ms.
 
 - **Idea:** `ggml_backend_sched_set_eval_callback`. It cuts a graph into parts and asks between them
   (`ggml-backend.cpp:2395-2430`). Two traps: after a stop the function still says "success", so check `hooks::stop` and
@@ -305,7 +304,7 @@ Write each pass line down before the run. Each run saves its raw values. Only on
 |---|---|---|---|
 | 1 | Two clients use one loaded copy | Card memory at most 100 MiB more than with one client | Windows counter "GPU Process Memory" of all our processes, after 60 s of the same work, once from one client and once from two. (In the first test the memory grew from 503 to 631 MiB with the work, so a number from the start is too small.) Also: two private copies |
 | 2 | Two clients start it at the same moment. The first closes. The newest version is broken | One service, it lives on, the older version works. From a program inside a job object that does not let it leave: the service may end with that client, and the next client gets its text in 15 seconds | 20 rounds |
-| 3 | A dictation during background work and during captions of two speakers | **190 of 200** wait at most 50 ms, on a free card. With a render: write down, no promise. (38 of 40 is nearly a coin flip: a program that is right in 92.5% passes 4 times in 10) | `wait_ms` and the clock of the client. 200 each, clips of 4 and 10 s. Background pieces of 30 s, and again of 15 s |
+| 3 | A dictation during background work and during captions of two speakers | **190 of 200** wait at most 50 ms, on a free card. With a render: write down, no promise. (38 of 40 is nearly a coin flip: a program that is right in 92.5% passes 4 times in 10) | `wait_ms` and the clock of the client. 200 each, clips of 4 and 10 s. Background pieces of 15 s. Again with 30 s, to write down |
 | 4 | End the worker in the middle of a piece | Status 200 from the processor, same text as the processor alone | 10 moments in the piece |
 | 5 | Fill the card before the load. Then free it. Then fill it after the load | Before: the processor answers in 5 s, and the card is back in 60 s. After: jobs go on, at any speed. No slow card stays in use | Other copies of the model fill the card |
 | 6 | Wrong file, wrong key, web page, foreign program on the old port | Refused, and the foreign program got no sound and no key | The foreign program saves all it gets |

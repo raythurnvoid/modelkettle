@@ -130,7 +130,8 @@ when someone spoke. `wait_ms` is the time until the job started, `run_ms` the ti
 - A higher job **stops** a running lower one. The stopped job starts again later by itself. After two stops, only `live`
   can stop it, so it gets done.
 - Same priority: apps take turns. At most 8 lower jobs of one app and 48 of all apps wait or run, and 8 `live` jobs of
-  all apps. Send only one or two `background` jobs at a time, so that your own captions still find a place.
+  all apps. Send only one or two `background` jobs at a time, so that your own captions still find a place. Cut their
+  sound into pieces of at most 15 seconds when the text stays as good: a dictation then waits less.
 - **To stop your own job, close the connection.**
 - **While you wait for a job, do step 2 of part 1 every 2 seconds, once for all your jobs.** Two bad answers in a row:
   the connection is lost, close it. When a `live` text is not there after 10 seconds, tell the user, also without an

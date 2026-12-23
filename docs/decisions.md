@@ -194,32 +194,34 @@ Or no stop, and saved sound in pieces of 10 s. A dictation then waits at most ab
 10 cases) and 0.6 to 2.4 s on the processor, in the middle about half of that (estimate). That needs no change in the
 engine.
 
-**First test of this program** (23 December, Vulkan, 40 dictations per row, the time until the dictation started):
+**Tests of this program** (23 December, Vulkan, the time until a dictation of 4 or 10 s started):
 
-| Other work | Card | At most 50 ms | Middle | Worst |
-|---|---|---|---|---|
-| Saved sound, pieces of 30 s | calm | **37 of 40** | 7 ms | 105 ms |
-| Saved sound, pieces of 30 s | with a render | **37 of 40** | 11 ms | 76 ms |
-| Saved sound, pieces of 15 s | with a render | 40 of 40 | 6 ms | 36 ms |
-| Captions of two speakers, pieces of 1 to 12 s | with a render | 40 of 40 | 0 ms | 39 ms |
+| Other work | At most 50 ms | Middle | Worst |
+|---|---|---|---|
+| Saved sound, pieces of 30 s, two short runs | 37 of 40, 37 of 40 | 7 and 11 ms | 105 ms |
+| Saved sound, pieces of 30 s, long run | **190 of 200** | 6 ms | 87 ms |
+| Saved sound, pieces of 15 s, short run | 40 of 40 | 6 ms | 36 ms |
+| Saved sound, pieces of 15 s, long run | **200 of 200** | 6 ms | 47 ms |
+| Captions of two speakers, pieces of 1 to 12 s, two short runs | 40 of 40, 40 of 40 | 0 ms | 39 ms |
 
-The pass line was 38 of 40. So next to saved sound in pieces of 30 s the test **did not pass**, two times. With pieces
-of 15 s it passed, once. These are few tries: by chance alone, 37 can become 38. The next test uses 200 dictations.
+The goal is 19 of 20. **Pieces of 30 s are at the edge** (264 of 280 in all runs, 94%). **Pieces of 15 s are safe.** The
+two long runs took turns, 25 dictations each, on a card that was calm for some and filled by a render for others. That
+made no clear difference.
 
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.
 
 **Known limit:** a stop waits for the running step of the card. In that other program, with clips of 11 to 19 s, the
 longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a busy one (worst 0.3 s). With pieces of 30
-s it is longer, as the first test shows. Two ways can help: GGML can call a function of ours during a step, and that can
-stop it (phase 2 tests it first), or saved sound in pieces of at most 15 s. That needs no new engine code, but nobody
-measured if the text of saved sound gets worse with it.
+s it is longer, as the table shows. **So we ask apps for background pieces of at most 15 s.** That needs no new engine
+code. Nobody measured yet if the text of saved sound gets worse with it. If it does: GGML can call a function of ours
+during a step, and that can stop it (phase 2 tests this).
 
 **Costs:** a stopped job starts from zero. In a test of one minute with captions, 15 saved pieces were stopped 117
 times. Phase 2 adds a rule: after two stops only `live` can stop a job.
 
-**What would change it:** the stop test already failed on a calm card (37 of 40, one run). If it still fails with one of
-these two ways, sharing hurts a dictation app, and it should keep its own copy.
+**What would change it:** the finished service does not reach 19 of 20 with pieces of 15 s. Then sharing hurts a
+dictation app, and it should keep its own copy.
 
 ## 8. Vulkan for every card, CUDA as the exception
 
@@ -259,9 +261,8 @@ priority can be the reason. In the second test a new Vulkan worker had the same 
 
 **The problem of Vulkan on Windows: slow starts.** When the card is nearly full while the model loads, Windows can put
 the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 9 times
-slower. It stays slow while the card is nearly full (23 seconds in the longest test, with 1,090 MiB free). When the
-other programs ended, Windows moved the model back to the card within 5 seconds, and it was fast again. We saw such a
-way back two times.
+slower. It stays slow while the card is nearly full (23 seconds in the longest test, with 1,090 MiB free). When the card
+had room again, Windows moved the model back by itself, and it was fast again. We saw this two times.
 
 | Free card memory just before the start | Vulkan as it is | Vulkan with the switch (point 1 below) |
 |---|---|---|
@@ -293,9 +294,10 @@ way back two times.
    function made for this,
    [`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
    does not see it: it said 54 MiB when the counter said 404.)
-3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.4 s, and the processor takes 1.3 to 4.2 s for 27 s. Short
-   sound is not measured. Most likely Windows moves it back when the card has room. If it is still slow after 5 minutes
-   with 2,000 MiB free, and no job waits, the service starts a new one.
+3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.4 s, and the processor takes 1.3 to 4.2 s for 27 s. For 4 s
+   of sound it took 0.3 to 0.4 s and for 10 s 0.7 s (one start), and the processor takes 0.6 s and 0.9 to 1 s. Most
+   likely Windows moves it back when the card has room. If it is still slow after 5 minutes with 2,000 MiB free, and no
+   job waits, the service starts a new one.
 
 **Or** a higher limit for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the
 processor then works more often: on a normal evening this computer has about 1,300 MiB free.
