@@ -1,0 +1,98 @@
+#pragma once
+#include "child.h"
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+// A person waits for exactly this answer, a person watches, or nobody waits.
+enum class Priority { background, interactive, live };
+struct Request {
+  // A higher job goes first. It stops a running lower one, which runs again after it.
+  Priority priority = Priority::interactive;
+  std::string mode = "verbatim", language = "auto";
+  std::string pcm;  // 16 kHz mono PCM16
+};
+struct Answer {
+  int status = 500;            // as in HTTP
+  std::string text;            // JSON string, or the reason when the status is not 200
+  std::string words = "[]";    // JSON array
+  std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
+};
+
+// Runs one job at a time in a worker process that holds the loaded model. A worker that ends,
+// stands still or answers too late is ended, and the same job goes to the next worker in the list.
+// The last one is the processor. It also works while a card needs long to start. While only the
+// processor works, the cards are tried again from time to time. A card that failed twice is left
+// out: it is broken. A card without free memory is not broken.
+class Engine {
+ public:
+  // The command line of each worker, best first. `report` gets one line of JSON for each start and failure.
+  Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report,
+         std::chrono::milliseconds again = std::chrono::seconds(30));
+  ~Engine();
+  // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
+  Answer run(Request request, const std::function<bool()>& gone);
+  // The device that runs now as JSON, or null while a worker starts.
+  std::string device();
+
+  // How long a worker can take to start, and to answer a job with this many seconds of audio.
+  static constexpr std::chrono::seconds start_limit{60};
+  static std::chrono::milliseconds limit(double seconds, bool slow);
+  // After this time a job does not wait longer for a card that starts.
+  static constexpr std::chrono::seconds patience{5};
+
+ private:
+  using Clock = std::chrono::steady_clock;
+  using Lock = std::unique_lock<std::mutex>;
+  struct Job {
+    Request request;
+    std::uint64_t id = 0;
+    bool gone = false, done = false;
+    Answer answer;
+  };
+  // A process and its answers that nobody read yet. `ready` is what it told about its device.
+  struct Worker {
+    ~Worker();
+    std::unique_ptr<Process> process;
+    std::thread reader;
+    std::deque<std::string> lines;
+    std::string ready, name;
+    Clock::time_point begun;
+    bool full = false, ended = false;
+  };
+  using Place = std::unique_ptr<Worker>;
+  void loop();
+  void start(Lock& lock, Place& place, const std::vector<std::string>& command);
+  void end(Lock& lock, Place& place);
+  void failed(Lock& lock, Place& place, const char* when, const char* reason);
+  bool ready(Lock& lock, Place& place);
+  void work(Lock& lock, Place& place, const std::shared_ptr<Job>& job);
+  void refuse_all(const char* reason);
+
+  std::vector<std::vector<std::string>> workers_;
+  std::function<void(const std::string&)> report_;
+  const std::chrono::milliseconds again_;
+  std::mutex mutex_;
+  std::condition_variable wake_, answered_;
+  std::list<std::shared_ptr<Job>> waiting_;
+  std::uint64_t ids_ = 0;
+  bool closing_ = false;
+  // The card in use is workers_[index_]. At the end of the list only the processor is left.
+  std::size_t index_ = 0;
+  Place card_, processor_;
+  // When the processor starts to help a card that is not ready.
+  Clock::time_point help_at_;
+  // When the cards are tried again, and how often each one failed.
+  Clock::time_point again_at_;
+  std::vector<int> failures_;
+  bool told_full_ = false;
+  std::thread loop_;
+};

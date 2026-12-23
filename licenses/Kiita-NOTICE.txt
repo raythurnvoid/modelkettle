@@ -1,0 +1,45 @@
+Kiita Nano v1.7.0 — Third-Party Attribution & Modification Notice
+================================================================
+
+Model: kiita-nano-gguf (v1.7.0, Context-Gated Zero-Drift GGUF Runtime Weights)
+License: Apache License, Version 2.0 (see LICENSE)
+
+1. Upstream Base Model
+   - Repository: CohereLabs/cohere-transcribe-2.0-nano
+   - Snapshot Revision: d99838e261282b5198596c33d7a106ca66230ff0
+   - Original Author: Cohere Labs
+   - License: Apache License, Version 2.0
+
+2. Modifications (Kiita Nano v1.7.0 — 14-Language Zero-Drift + vp5 Release)
+   - Every GGUF carries UNMODIFIED quantized upstream `CohereLabs/cohere-transcribe-2.0-nano` base weights
+     (915/915 base tensors SHA-256 bit-exact to imatrix-calibrated upstream `v0` GGUFs),
+     preserving all 31 Layer-18 word-boundary (`wb.*`) tensors in F32.
+   - Embedded unmerged F16 decoder-only Context-LoRA soup (`blend_a65`: `0.65 * v5b + 0.35 * v6.1`,
+     rank=32, alpha=64, 44 decoder linear projections, 3,538,944 params,
+     rel_frob_err=0.0178% vs F32) gated at runtime (`cohere_transcribe_v2.lora.*`) so empty-context
+     decoding bypasses LoRA completely (`0.000e+00` raw-logit diff vs upstream `v0` across all 14 languages).
+   - Embedded Layer-18 full-AED-vocab RecognitionCtcHead v3 (`rec_ctc_v3_L18`, Q8_0 weights,
+     RMSNorm(768) + Linear(768, 16385), blank_id=16384,
+     12,600,833 params, trained on 81,392 zero-leakage clips) in the
+     `rec_ctc` variants for single-pass CTC spotting and `vp5` verified precision decoding.
+   - Converted and quantized using CrispASR (Apache-2.0) + ggml (MIT) with 335-layer train-split-only
+     imatrix calibration and quantizer F16 LoRA protection.
+
+3. Fine-Tuning & Calibration Data (Zero-Leakage Audited)
+   - Trained across all 14 Cohere Transcribe 2.0 languages (`ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh`)
+     on train-split-only public datasets:
+       * `google/fleurs` train (CC-BY-4.0)
+       * `openslr/librispeech_asr` train-clean-100 (CC-BY-4.0; 55 overlapping test book 8-grams removed)
+       * `edinburghcstr/ami` train (CC-BY-4.0)
+       * `facebook/voxpopuli` train (CC0)
+       * `espnet/yodas2` spontaneous speech train anchors (5,512 clips across all 14 languages,
+         CC-BY-4.0, pure `v0`-KL anchors only; 88 audio-embedding near-duplicates rejected at
+         mean-centered Layer-18 cosine >= 0.97 against FLEURS test & disjoint YODAS2 eval)
+       * Deduplicated synthetic entity/OOV utterances (`synth_v6`, `v5b`, plus 680 multilingual
+         CJK-homophone & code-switching `synth_v7_multi` clips screened with 108 pre-synthesis
+         leakage rejections) and silence negatives.
+   - Zero overlap with Voice Arena (`MonsoonASR`, `Entity_ASR_Dataset`, `Dictation_Dataset`), CATT
+     evaluation suites, Contextual Earnings-22, Earnings-21 `eval10`, FLEURS test, or LibriSpeech `test-*`.
+
+4. No External LLM Translator
+   - This model is 100% acoustic-only and ships with no external LLM translator or GER pass.

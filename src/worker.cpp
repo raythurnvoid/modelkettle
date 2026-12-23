@@ -1,0 +1,227 @@
+#include "worker.h"
+#include "cohere_v2.h"
+#include "hooks.h"
+#include "json.h"
+#include "child.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace {
+// The program starts with 500 MiB and grows to 680 MiB in the first minute of work. The rest is for the other programs:
+// with a full card the system moves card memory away, and everything gets slow.
+// CUDA grows to 980 MiB and more.
+constexpr std::uint64_t card_memory = 1024ull << 20, cuda_memory = 1536ull << 20;
+constexpr int rate = 16'000;
+
+#ifdef _WIN32
+std::wstring wide(const std::string& text) {
+  std::wstring out(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0)), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), static_cast<int>(out.size()));
+  return out;
+}
+#endif
+
+void prepare_process(const std::string& card) {
+#ifdef _WIN32
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+  // Libraries come only from the program folder, the card folder and Windows. Never from PATH.
+  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+  if (!card.empty()) {
+    auto folder = wide(card);
+    std::replace(folder.begin(), folder.end(), L'/', L'\\');
+    AddDllDirectory(folder.c_str());
+  }
+  // Without this, Windows can run a hidden program on slow cores.
+  PROCESS_POWER_THROTTLING_STATE full{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof(full));
+#else
+  (void)card;
+#endif
+}
+
+// Work that somebody waits for goes before other programs. Other systems do not let a normal user raise a priority.
+void set_priority(bool now) {
+#ifdef _WIN32
+  SetPriorityClass(GetCurrentProcess(), now ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+#else
+  (void)now;
+#endif
+}
+
+// The free memory of an NVIDIA card, from its driver. Without a name: of the only card.
+std::optional<std::uint64_t> nvidia_free(const char* pci) {
+#ifdef _WIN32
+  const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  const auto find = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(library, name)); };
+#else
+  const auto library = dlopen("libnvidia-ml.so.1", RTLD_NOW);
+  const auto find = [&](const char* name) { return dlsym(library, name); };
+#endif
+  if (!library) return std::nullopt;
+  struct Memory {
+    unsigned long long total, free, used;
+  } memory{};
+  const auto start = reinterpret_cast<int (*)()>(find("nvmlInit_v2"));
+  const auto count = reinterpret_cast<int (*)(unsigned*)>(find("nvmlDeviceGetCount_v2"));
+  const auto first = reinterpret_cast<int (*)(unsigned, void**)>(find("nvmlDeviceGetHandleByIndex_v2"));
+  const auto open = reinterpret_cast<int (*)(const char*, void**)>(find("nvmlDeviceGetHandleByPciBusId_v2"));
+  const auto read = reinterpret_cast<int (*)(void*, Memory*)>(find("nvmlDeviceGetMemoryInfo"));
+  void* device = nullptr;
+  unsigned cards = 0;
+  if (!start || !count || !first || !open || !read || start() != 0 || count(&cards) != 0) return std::nullopt;
+  if (pci ? open(pci, &device) != 0 : cards != 1 || first(0, &device) != 0) return std::nullopt;
+  if (read(device, &memory) != 0) return std::nullopt;
+  return memory.free;
+}
+
+
+// The first real graphics card with room. A graphics unit inside the processor is left out.
+ggml_backend_dev_t find_card() {
+  std::string full;
+  for (std::size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+    const auto device = ggml_backend_dev_get(i);
+    if (ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_GPU) continue;
+    ggml_backend_dev_props props{};
+    ggml_backend_dev_get_props(device, &props);
+    // On Windows the card libraries tell what this program may use, not what is free.
+    const auto nvidia = props.device_id ? nvidia_free(props.device_id) : std::nullopt;
+    const auto free = nvidia ? *nvidia : props.memory_free;
+    const bool cuda = std::string(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) == "CUDA";
+    if (free >= (cuda ? cuda_memory : card_memory)) return device;
+    full = "The card has only " + std::to_string(free >> 20) + " MiB of free memory.";
+  }
+  if (full.empty()) throw std::runtime_error("No graphics card found.");
+  // The engine tries the cards again later.
+  std::cout << "full\n" << std::flush;
+  throw std::runtime_error(full);
+}
+
+struct Job {
+  std::string id, order, mode, language;
+  std::vector<float> pcm;
+};
+
+std::string answer(cohere_v2_context* model, const Job& job) {
+  if (job.language != "auto" && !cohere_v2_is_supported_language(model, job.language.c_str()))
+    return "error " + job.id + " 400 The model does not know this language.";
+  // Shorter audio gets silence at its end. The card has other programs for very short audio.
+  auto pcm = job.pcm;
+  pcm.resize(std::max<std::size_t>(pcm.size(), rate));
+  const std::unique_ptr<cohere_v2_result, decltype(&cohere_v2_result_free)> result(
+      cohere_v2_transcribe_ex(model, pcm.data(), static_cast<int>(pcm.size()), job.language.c_str(), job.mode.c_str()), cohere_v2_result_free);
+  if (hooks::stop) return "stopped " + job.id;
+  if (!result || !result->text) throw std::runtime_error("The model gave no answer.");
+  if (result->align_error && *result->align_error) std::cerr << "word times: " << result->align_error << std::endl;
+  const double end = static_cast<double>(job.pcm.size()) / rate;
+  std::string words = "[";
+  for (int i = 0; i < result->n_words; ++i) {
+    const auto& word = result->words[i];
+    if (!std::isfinite(word.t0) || !std::isfinite(word.t1)) continue;
+    const double from = std::clamp<double>(word.t0, 0, end), to = std::clamp<double>(word.t1, from, end);
+    char times[64];
+    std::snprintf(times, sizeof(times), ",\"start\":%.3f,\"end\":%.3f}", from, to);
+    words += (words.size() > 1 ? ",{\"word\":" : "{\"word\":") + quote(word.text) + times;
+  }
+  return "done " + job.id + ' ' + quote(result->text) + '\t' + words + ']';
+}
+}
+
+int run_worker(const std::string& path, const std::string& card, const std::string& processor, int threads) try {
+  const auto begun = std::chrono::steady_clock::now();
+  binary_pipes();
+  std::ios::sync_with_stdio(false);
+  // Only the errors of GGML. Its other lines hide why a worker failed.
+  ggml_log_set([](ggml_log_level level, const char* text, void*) { if (level == GGML_LOG_LEVEL_ERROR) std::cerr << text << std::flush; }, nullptr);
+  prepare_process(card);
+  if (!card.empty()) {
+    // On a busy computer the card library needs 2 s to start. After this quick look the processor starts in that time.
+    // Another card can have room, so the check after it counts.
+    if (const auto free = nvidia_free(nullptr); free && *free < card_memory) std::cout << "looks full\n" << std::flush;
+    ggml_backend_load_all_from_path(card.c_str());
+    hooks::card = find_card();
+  }
+  if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) ggml_backend_load_all_from_path(processor.c_str());
+  if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) throw std::runtime_error("The processor library is missing.");
+  auto params = cohere_v2_context_default_params();
+  params.use_gpu = hooks::card != nullptr;
+  params.n_threads = threads;
+  params.verbosity = 0;
+  params.word_timestamps = true;
+  set_priority(true);
+  const auto model = cohere_v2_init_from_file(path.c_str(), params);
+  if (!model) throw std::runtime_error("The model file did not load.");
+  // The first decode of each size prepares the card, so it must not be a real one. The first start
+  // after a driver update can take a minute: the driver builds its programs then. The card has six
+  // kinds: for up to 32, up to 64 and more steps of 80 ms, each also for a multiple of 32, 64 or 128.
+  // The longest is first, so the card memory does not grow later.
+  if (hooks::card)
+    for (const double seconds : {30.0, 10.2, 5.1, 4.0, 2.5, 1.0})
+      answer(model, {"0", "now", "verbatim", "auto", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
+  const auto device = hooks::card ? hooks::card : ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+  const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begun).count();
+  std::cout << "ready {\"device\":" << quote(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) << ",\"name\":"
+            << quote(ggml_backend_dev_description(device)) << ",\"loadMs\":" << load_ms << "}\n" << std::flush;
+
+  std::mutex mutex;
+  std::condition_variable wake;
+  std::optional<Job> next;
+  std::string running;
+  std::thread([&] {
+    for (std::string line; std::getline(std::cin, line);) {
+      std::istringstream input(line);
+      std::string kind;
+      Job job;
+      std::size_t samples = 0;
+      input >> kind >> job.id;
+      if (kind == "stop") {
+        const std::lock_guard lock(mutex);
+        if (job.id == running) hooks::stop = true;
+        continue;
+      }
+      input >> job.order >> job.mode >> job.language >> samples;
+      std::vector<std::int16_t> pcm(samples);
+      if (kind != "job" || !input || !std::cin.read(reinterpret_cast<char*>(pcm.data()), static_cast<std::streamsize>(samples * 2))) break;
+      job.pcm.resize(samples);
+      std::transform(pcm.begin(), pcm.end(), job.pcm.begin(), [](std::int16_t value) { return static_cast<float>(value) / 32'768.0F; });
+      const std::lock_guard lock(mutex);
+      running = job.id;
+      hooks::stop = false;
+      next = std::move(job);
+      wake.notify_one();
+    }
+    // The program that started this one is gone.
+    std::_Exit(0);
+  }).detach();
+  for (;;) {
+    Job job;
+    {
+      std::unique_lock lock(mutex);
+      wake.wait(lock, [&] { return next.has_value(); });
+      job = std::move(*next);
+      next.reset();
+    }
+    set_priority(job.order == "now");
+    hooks::repair = hooks::card && job.order == "later";
+    std::cout << answer(model, job) + '\n' << std::flush;
+  }
+} catch (const std::exception& error) {
+  std::cerr << error.what() << std::endl;
+  // No clean up: a broken card library can wait forever there.
+  std::_Exit(1);
+}

@@ -1,0 +1,176 @@
+diff --git a/src/align.cpp b/src/align.cpp
+index 8ff928b..35dd94d 100644
+--- a/src/align.cpp
++++ b/src/align.cpp
+@@ -710,11 +710,7 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T,
+     for (int t = 0; t < T; t++) {
+         const float* src = logits + (size_t)t * V;
+-        const float mx = *std::max_element(src, src + V);
+-        double s = 0.0;
+-        for (int i = 0; i < V; i++)
+-            s += std::exp((double)src[i] - mx);
+-        const double ls = mx + std::log(s);
++        // No softmax: its sum is the same for all labels of a frame, so the best path does not change.
+         for (int k = 0; k < C; k++)
+-            lp[(size_t)t * C + k] = (double)src[cols[k]] - ls;
++            lp[(size_t)t * C + k] = (double)src[cols[k]];
+     }
+ 
+diff --git a/src/cohere_v2.cpp b/src/cohere_v2.cpp
+index 2cc296d..a9ee5b1 100644
+--- a/src/cohere_v2.cpp
++++ b/src/cohere_v2.cpp
+@@ -10,4 +10,5 @@
+ 
+ #include "cohere_v2.h"
++#include "hooks.h"
+ #include "cohere_v2_hotwords.h"
+ #include "cohere_v2_spotter.h" // KIITA_CTC_SPOTTER_PATCH_V2
+@@ -799,4 +800,5 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
+                 c->sched, n, wide && ggml_backend_supports_op(c->backend_blas, n) ? c->backend_blas : c->backend_cpu);
+         }
++    hooks::place(c->sched, gf, c->backend);
+     if (!ggml_backend_sched_alloc_graph(c->sched, gf)) {
+         // A failed split can leave source rewrites pending. Discard the scheduler
+@@ -998,5 +1000,5 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
+         h = lin(g, h, L.pw1_w, L.pw1_b); // (2d, T)
+         if (c->fused_glu) {
+-            h = ggml_siglu_swapped(g, h); // first half * sigmoid(second half)
++            GGML_ABORT("the fused GLU needs the GGML of the fork");
+         } else {
+             ggml_tensor* gate = ggml_view_2d(g, h, d, T, h->nb[1], (size_t)d * ggml_element_size(h));
+@@ -1636,4 +1638,5 @@ bool decoder_step_cached(cohere_v2_context* c, int32_t tok, int n_past, std::vec
+         build_decoder(c, dc.g, dc.gf, 1, n_past, lk);
+         ggml_backend_sched_reset(dc.sched);
++        hooks::place(dc.sched, dc.gf, c->backend);
+         if (!ggml_backend_sched_alloc_graph(dc.sched, dc.gf)) {
+             ggml_backend_sched_free(dc.sched);
+@@ -1665,11 +1668,23 @@ bool decoder_step_persistent(cohere_v2_context* c, int32_t tok, int n_past, std:
+             return gf;
+         });
+-    if (!e || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
++    if (!e || hooks::stop || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
+         return false;
+-    set_decoder_inputs(e->graph, {tok}, n_past, e->lk); // every input, every call (gallocr reuses buffers)
+-    if (ggml_backend_graph_compute(c->backend, e->graph) != GGML_STATUS_SUCCESS)
++    // The writes and the read do not wait for the card. Only the end does.
++    std::vector<float> mask((size_t)e->lk, -INFINITY);
++    std::fill(mask.begin(), mask.begin() + n_past + 1, 0.0f);
++    auto put = [&](const char* name, const void* data, size_t size) {
++        ggml_tensor* t = ggml_graph_get_tensor(e->graph, name);
++        GGML_ASSERT(ggml_nbytes(t) == size);
++        ggml_backend_tensor_set_async(c->backend, t, data, 0, size);
++    };
++    put("ids", &tok, sizeof(tok));
++    put("pos", &n_past, sizeof(n_past));
++    put("mask", mask.data(), mask.size() * sizeof(float));
++    if (ggml_backend_graph_compute_async(c->backend, e->graph) != GGML_STATUS_SUCCESS)
+         return false;
+     logits.resize(c->m.hp.vocab);
+-    get(e->graph, "logits", logits.data(), logits.size());
++    ggml_backend_tensor_get_async(c->backend, ggml_graph_get_tensor(e->graph, "logits"), logits.data(), 0,
++                                  logits.size() * sizeof(float));
++    ggml_backend_synchronize(c->backend);
+     auto& sp = c->step_prof;
+     sp.run += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+@@ -3375,7 +3390,14 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
+     c->backend_cpu = core_cpu_backend::init();
+     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
+-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+-    if (!c->backend)
+-        c->backend = c->backend_cpu;
++    // The processor also stops inside a graph.
++    using set_abort = void (*)(ggml_backend_t, ggml_abort_callback, void*);
++    if (auto set = (set_abort)ggml_backend_reg_get_proc_address(
++            ggml_backend_dev_backend_reg(ggml_backend_get_device(c->backend_cpu)), "ggml_backend_set_abort_callback"))
++        set(c->backend_cpu, [](void*) { return hooks::stop.load(); }, nullptr);
++    c->backend = params.use_gpu ? ggml_backend_dev_init(hooks::card, nullptr) : c->backend_cpu;
++    if (!c->backend) {
++        cohere_v2_free(c);
++        return nullptr;
++    }
+     c->compute_meta.resize(ggml_tensor_overhead() * kGraphNodes + ggml_graph_overhead_custom(kGraphNodes, false));
+     auto env_on = [](const char* k) {
+@@ -3403,5 +3425,6 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
+     // (+6..13% on 25 s) and KSTEP (+6..12%) are slower there, so only the batch options are the CUDA default.
+     const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;
+-    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
++    // On Vulkan it is as fast and needs 170 MiB less card memory.
++    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", !cuda);
+     c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal);
+     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
+@@ -3409,8 +3432,10 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
+     c->batch_beam = env_or("CRISPASR_COHERE_V2_BATCH_BEAM", metal || cuda);
+     c->enc_flash = env_or("CRISPASR_COHERE_V2_ENC_FLASH", cpu);
+-    c->fused_glu = env_or("CRISPASR_COHERE_V2_FUSED_GLU", cpu);
++    c->fused_glu = false;
+     // Opt-in. Bit-identical to the ggml path on Arm since it calls ggml's vec_dot (12/12 JSON incl. token p on
+     // Nano F16/Q8_0/Q4_K) but no faster there (M1, 4 threads); x86: +7..9% single-thread, identity unverified.
+-    c->step_cache.enabled = env_or("CRISPASR_COHERE_V2_STEP_CACHE", false);
++    // A card keeps the text step and runs it as one job. 128 fits most texts, so one stored step is enough.
++    c->step_cache.enabled = env_or("CRISPASR_COHERE_V2_STEP_CACHE", !cpu && !metal);
++    c->step_cache.width = 128;
+     c->kstep = metal ? 4 : 0; // Metal: K=4 measured fastest (25 s: -6.5% Q8_0, -8.1% F16; K=8 less)
+     if (const char* v = std::getenv("CRISPASR_COHERE_V2_KSTEP"); v && *v)
+@@ -4233,5 +4258,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+             // output we already have (this also covers batched greedy output),
+             // then in parts. Never truncate repetitions and call that recovery.
+-            if (!excessive_repetition(st.ids)) {
++            if (!hooks::repair || !excessive_repetition(st.ids)) {
+                 done.push_back(std::move(st));
+                 continue;
+diff --git a/src/core/ggml_cpu_backend.h b/src/core/ggml_cpu_backend.h
+index 5b10235..7ac8b71 100644
+--- a/src/core/ggml_cpu_backend.h
++++ b/src/core/ggml_cpu_backend.h
+@@ -158,6 +158,5 @@ inline void threadpool_free(ggml_threadpool_t p) {
+ inline ggml_backend_dev_t cpu_device() {
+     static const bool loaded = [] {
+-        ggml_backend_load_all();
+-        return true;
++        return true; // The program loads the libraries before the model.
+     }();
+     (void)loaded;
+diff --git a/src/core/gguf_loader.cpp b/src/core/gguf_loader.cpp
+index 07f631d..3e5a46d 100644
+--- a/src/core/gguf_loader.cpp
++++ b/src/core/gguf_loader.cpp
+@@ -44,4 +44,6 @@
+ 
+ namespace core_gguf {
++// Only the GGML of the fork reads these hints.
++constexpr int GGML_TENSOR_FLAG_WEIGHT_MATMUL_ONLY = 1 << 24, GGML_TENSOR_FLAG_WEIGHT_GENERAL = 1 << 25;
+ 
+ void apply_weight_usage(ggml_tensor* tensor, WeightUsagePolicy policy) {
+diff --git a/src/core/sched_prof.h b/src/core/sched_prof.h
+index b56e3e5..cf3f7da 100644
+--- a/src/core/sched_prof.h
++++ b/src/core/sched_prof.h
+@@ -3,4 +3,5 @@
+ #include "ggml-backend.h"
+ #include "ggml.h"
++#include "hooks.h"
+ 
+ #include <algorithm>
+@@ -115,4 +116,6 @@ inline bool callback(ggml_tensor* tensor, bool ask, void* user_data) {
+ inline ggml_status compute(ggml_backend_sched_t sched, ggml_cgraph* graph, const char* label,
+                            const char* legacy_env = nullptr) {
++    if (hooks::stop)
++        return GGML_STATUS_ABORTED;
+     if (!enabled(legacy_env))
+         return ggml_backend_sched_graph_compute(sched, graph);
+diff --git a/src/core/step_graph_cache.h b/src/core/step_graph_cache.h
+index 5061c8f..ccb1a4c 100644
+--- a/src/core/step_graph_cache.h
++++ b/src/core/step_graph_cache.h
+@@ -210,10 +210,4 @@ struct Cache {
+             } else {
+                 n_builds++;
+-                // Positive trace. Without it an A/B cannot tell "the cache ran
+-                // and matched" from "the cache silently fell back and the two
+-                // arms were the same code" — which look identical in both the
+-                // transcript and the timing, and the second reads as success.
+-                std::fprintf(stderr, "%s: step-graph cache ACTIVE — built bucket Lk=%d (width=%d, %d built)\n", tag, lk,
+-                             width > 0 ? width : kDefaultWidth, n_builds);
+                 entries.push_back(std::move(e));
+                 return &entries.back();
