@@ -36,21 +36,22 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 **What `connect` does, so that no app has to:**
 
 - It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when that version is missing
-  or damaged. (`MODELKETTLE_HOME` names another folder, for an app that wants its own service. Not in `AppData`: Windows
-  gives Store apps a private copy of it.)
+  or damaged. (While a service runs: only a newer one that is missing.) (`MODELKETTLE_HOME` names another folder, for an
+  app that wants its own service. Not in `AppData`: Windows gives Store apps a private copy of it.)
 - It starts the newest version that works. A version that crashed three times without a text in between is left out for
-  24 hours, and the next older one is used. The last version that is left is never left out. A service that no longer
-  answers is ended first.
+  24 hours, and the next older one is used. When all are left out, it takes the one whose last crash is the oldest. A
+  service that gives no answer for about 40 seconds is ended first.
 - It refuses when that folder is not really inside the home folder, also behind a link. In other places another user can
   often write, and could put a program there.
 - It starts the service outside of your app, so the service goes on when your app ends. (When Windows does not allow
   this, it ends with your app, and the next `connect` starts it again.)
-- Started with "Run as administrator" or as root, it only finds a running service. It starts nothing and writes nothing,
-  because every program of the user can change files in that folder and would get these rights. **For the same reason,
-  such an app removes line breaks and control characters from a text before it types it.**
+- Started with "Run as administrator", as root, or with UIAccess (a Windows right to control the windows of
+  administrator programs), it only finds a running service. It starts nothing and writes nothing, because every program
+  of the user can change files in that folder and would get these rights. **For the same reason, such an app removes
+  line breaks and control characters from a text before it types it.**
 
-**How long the service lives.** An app never stops it. It ends when no model is loaded for 5 minutes. When a newer
-version is there, it ends after 10 minutes without speech work, and the next `connect` starts the new one.
+**How long the service lives.** An app never stops it. It ends when no model is loaded for 5 minutes. The next `connect`
+then starts the newest version.
 
 ## 2. Safety
 
@@ -63,8 +64,8 @@ version is there, it ends after 10 minutes without speech work, and the next `co
 - It ignores engine settings from the environment, because they come from the app that started it.
 - **Limits.** Another program of the same user can read the keys and use the service, and a bad one can pose as the
   service. On macOS this can give it sound that it may not record itself. Another user who is signed in can make the
-  service slow or block it. They can get one job only when the service ends just between your step 2 and your job, and
-  their program takes the port in that moment. A tool that records network traffic can also record this sound.
+  service slow or block it. They can get one job only when the service crashes just between your step 2 and your job.
+  (Their program can already wait on the same port.) A tool that records network traffic can also record this sound.
 
 ## 3. Name a model
 
@@ -131,11 +132,12 @@ when someone spoke. `wait_ms` is the time until the job started, `run_ms` the ti
 - Same priority: apps take turns. At most 8 lower jobs of one app and 48 of all apps wait or run, and 8 `live` jobs of
   all apps. Send only one or two `background` jobs at a time, so that your own captions still find a place.
 - **To stop your own job, close the connection.**
-- **While you wait for any job, do step 2 of part 1 every 10 seconds, for a `live` job every 2 seconds.** Two bad
-  answers in a row: the connection is lost, close it. When a `live` text is not there after 10 seconds, tell the user,
-  also without an error, and go on waiting.
+- **While you wait for a job, do step 2 of part 1 every 2 seconds, once for all your jobs.** Two bad answers in a row:
+  the connection is lost, close it. When a `live` text is not there after 10 seconds, tell the user, also without an
+  error, and go on waiting. A text that comes after that: show it, do not type it.
 - A `background` job can wait for many minutes. Turn off the time limit of your web library (`fetch` in Node gives up
-  after 5 minutes, so use `node:http` there).
+  after 5 minutes, so use `node:http` there). Your app needs no limit of its own: the service ends a job that hangs,
+  after at most 3 minutes on the card and 3 on the processor, and then you get 500.
 - Goal: in 19 of 20 cases, a running job delays a `live` job by at most 50 ms. **No promise while another program, such
   as a game or a render, fills the card.**
 
@@ -150,17 +152,21 @@ heard nobody. With `suspect` true, also when the text is not empty: show it with
 user. Do not send it again, the answer would be the same. Your app may have its own backup engine. It does not need one.
 
 Errors look like `{"error":{"code":"…","message":"…"}}`, from the service and from `connect` (on its standard output).
+With `unsupported` there is also `field`, for example `"field":"hotwords"`.
+
+**"Leaves the sound" means:** keeps it, tells the user, and saves this with the sound, so that a restart of the app does
+not send it again. The user can send it again with a click.
 
 | Error | The app |
 |---|---|
-| Wrong proof, 401, 503 or no connection | Runs `connect` once for all its jobs and tries again **at once**, then after 2, 10 and 30 seconds, then each minute. Tells the user after 10 seconds. A dictation text that comes after that: shows it, does not type it |
-| Connection lost after the sound was sent | The same, but sends one sound at a time until one has its text. **The same sound was lost two times: leaves it, tells the user, and saves this with the sound**, so that a restart of the app does not send it again |
-| `connect`: `elevated` (your app runs as administrator and no service runs) or `failed`. Or the command does not start, or does not end in 60 seconds | Tells the user. Tries again each minute |
-| 400 `unsupported` (`message` names the field) | Sends once more without this field: an older version can run. `priority` and `response_format` work in every version. Still 400: leaves this sound and tells the user |
-| 413 `too_long` | Cuts the sound to `max_seconds` (part 7) |
+| Wrong proof, 401, 503 or no connection | Runs `connect` before each new try, one run for all its jobs. Tries **at once**, then after 2, 10 and 30 seconds, then each minute. Tells the user after 10 seconds |
+| Connection lost after the sound was sent | The same, but sends one sound at a time until one has its text, and a sound that was lost once always alone. A `live` sound goes first: the app closes its own lower job for it, and this does not count as lost. **The same sound was lost two times: leaves it.** A lost caption is not sent again. Two lost captions in a row: no captions for one minute |
+| `connect`: `elevated` (your app has too many rights and no service answers) or `failed`. Or the command does not start, or does not end in 60 seconds | Tells the user. Tries again each minute |
+| 400 `unsupported` | Sends again without the `field` and leaves the field out from then on: an older version can run. Does this for each field. `file`, `model`, `priority` and `response_format` work in every version: for these it leaves the sound |
+| 413 `too_long` or `too_large` | Cuts the sound to `max_seconds` (part 7) |
 | 409 `missing` (no file, or another SHA-256) | Gets the model file. Asks the user before a download. Still `missing`: stops and tells the user |
 | 429 `too_many` | Waits 2 seconds |
-| 500 `engine_failed` (card and processor failed on this sound), or any other error | Tries once more, then leaves this sound and tells the user |
+| 500 `engine_failed` (card and processor failed on this sound), or any other error | Tries once more, then leaves the sound |
 
 ## 7. Versions
 
@@ -168,7 +174,8 @@ Errors look like `{"error":{"code":"…","message":"…"}}`, from the service an
 `{"contract":"0.1","version":"0.2.0","max_seconds":30,"models":[{"model":"<full name>","device":"vulkan"}]}`. `models`
 has only the loaded ones. New versions only add fields. An app ignores answer fields that it does not know. A change
 that breaks apps gets a new name for the home folder, so old and new apps never meet. The same is true for the files in
-that folder: an old `connect` must be able to start a new service. All timers count only while the computer is awake.
+that folder: an old `connect` must be able to start a new service. All timers of the service count only while the
+computer is awake.
 
 **Not in draft 0.1:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers, a home folder on a network drive. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the

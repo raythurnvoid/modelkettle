@@ -11,9 +11,10 @@ README says so.
 
 **First result, before any new code.** Test 3 ran with today's program ([decision
 7](decisions.md#7-three-priorities-and-a-stop-inside-a-piece) has the table). Next to captions it passed: 40 of 40. Next
-to saved sound in pieces of 30 s it **did not pass**: two times 37 of 40, and the pass line is 38. So part G comes right
-after part A. If part G does not help, the goal of 50 ms needs shorter background pieces, and that is a decision for the
-owner.
+to saved sound in pieces of 30 s it **did not pass**: two times 37 of 40, and the pass line was 38. With pieces of 15 s
+it passed: 40 of 40, once. So part G comes right after part A. If part G does not help, apps must cut background sound
+into pieces of at most 15 s. That is a decision for the owner, and the text quality of short pieces must be measured
+first.
 
 ## Shape after phase 2
 
@@ -44,18 +45,21 @@ the field `model` is the name of this file, as today. An app that wants a privat
   installed.
 - **What a job does** comes from its language, as in today's tests: `slow`, `crash`, `hang`, `suspect`.
 - **How a worker starts** comes from the model file. In a test that is a small text file with words such as `load-slow`,
-  `full`, `broken`, `never-reads`, `slow-card`. The test makes the file and its SHA-256.
+  `full`, `broken`, `never-reads`, `keeps-pipe`, `slow-card`. The test makes the file and its SHA-256.
 - **What the front does**, only in the fake program. From the file `TEST` in its version folder, read at the start:
-  `ends-at-once`, `ends-at-job`, `no-engine`. So each version has its own, and `connect` copies it. While it runs, from
-  the language of a job: `front-hangs`, `front-slow` (the proof after 4 s, for 8 s), `front-ends` (the normal end),
-  `front-crash`, `front-abort`. `MODELKETTLE_TEST_ELEVATED=1` says: administrator.
-- **A test folder** is `modelkettle-fake.exe` with the name `modelkettle.exe`, plus `VERSION` and `TEST`.
+  `ends-at-once`, `ends-at-job`, `no-engine`, `starts-slow`. So each version has its own, and `connect` copies it. While
+  it runs, from the language of a job: `front-hangs`, `front-slow` (the proof after 4 s, for 8 s), `front-ends` (the
+  normal end), `front-crash`, `front-abort`. `MODELKETTLE_TEST_ELEVATED=1` says: administrator. `MODELKETTLE_TEST_HOME`
+  stands for the home folder of the user. These kinds can only be tested in part B.
+- **A test folder** is `modelkettle-fake.exe` with the name `modelkettle.exe`, plus `VERSION`, `TEST`, an empty folder
+  `vulkan` and `files.txt`. A helper writes `files.txt` again after each change.
 - **Long times** (hold, wait after a failure, slow card, model idle, service idle, new version) are one struct `Times`.
   `Jobs` gets it as it gets `again` today. Only the fake program divides them by the number in `MODELKETTLE_TEST_SPEED`.
   The time limits of a job and of a worker start always stay real.
 - **Version:** the program reads it from the file `VERSION` in its own folder. So a test can make two versions by
   copying the folder.
-- **Must stay the same:** today's tests until part D, and text and word times with the real model.
+- **Must stay the same:** today's tests until part D (only `no worker gives an error` changes from 503 to 500 in part
+  B), and text and word times with the real model.
 
 ## Part B. Home folder, connect, web address
 
@@ -68,89 +72,100 @@ one `connect` at a time. `service.txt`: contract, version, url, key, proof key, 
 version of each crash. `versions/<x.y.z>/`, `models/`, `log.txt`.
 
 **One clock for all.** A thread adds the time since its last look every 200 ms, at most 1 second. `Jobs`, `Times`, the
-start limit of a worker and the watch read only this clock. So no timer counts while the computer sleeps.
+start limit of a worker, the watch, and all waits of `connect` read only this clock. `wait_ms` and `run_ms` use
+`steady_clock`: they are measurements, not limits. So no timer counts while the computer sleeps.
 
 **A good folder.** The build writes `files.txt`: name and SHA-256 of each file. A program folder is *good* when all
-these files are there and right.
+these files are there and right, and `modelkettle.exe` is one of them. Without `files.txt` it is not good.
 
 **What `connect` does.** It calls `SetErrorMode` first (else a missing DLL can open a window), and it ends itself hard
 after 60 seconds, wherever it is.
 
 1. Take the real paths of the home folder, `versions/` and `models/`, after all links. One of them is not inside the
-   real home folder of the user: error `failed`. Check a version folder in the same way before its start.
+   real home folder of the user (`GetUserProfileDirectory`, never `USERPROFILE`, because the app sets that): error
+   `failed`. Check a version folder in the same way before its start.
 2. When `lock` is held, read `service.txt` and ask for the proof: two tries, at most 1 second each for the complete
-   answer (`set_max_timeout`). Right: print the line. Then, only when the own version is newer than the running one and
-   not in `versions/`, there are no administrator rights and `connect.lock` is free: take it and do step 6. An error
-   here changes nothing. End.
-3. Administrator rights (`TokenElevationType` is `Full`): error `elevated`. Nothing is started or written.
-4. Take `connect.lock`. While `lock` is held, read `service.txt` again and ask for the proof again, up to 35 seconds.
-   Right: print the line, end. This covers a service that starts, ends, or is slow because the computer is busy.
+   answer (`set_max_timeout`, and `set_connection_timeout`, because the first one does not limit the connection). Right:
+   print the line. Then, only when the own version is newer than the running one and not in `versions/`, there are no
+   administrator rights and `connect.lock` is free: take it and do step 6. An error here changes nothing. End.
+3. Too many rights: error `elevated`. Nothing is started or written. This is so when `TokenElevationType` is `Full`, or
+   when the integrity level is above medium (`0x2000`). The second case is a program with UIAccess, and dictation apps
+   can have that. Exception: type `Default` and level high (`0x3000`). Then all programs of this user have these rights.
+   While `lock` is held, first ask for the proof for up to 35 seconds, as in step 4 but without `connect.lock`.
+4. Take `connect.lock`. Delete all `versions/new-<random>` and `versions/old-<random>`: only the holder of this lock
+   makes them. While `lock` is held, read `service.txt` again and ask for the proof again, up to 35 seconds. Right:
+   print the line, end. This covers a service that starts, ends, or is slow because the computer is busy.
 5. `lock` is still held: when the program of that number runs from `versions/`, end it and wait until it is gone. When
    `service.txt` is there now, a service crashed or hung: write one line into `crashes.txt` and delete `service.txt`.
 6. Only when `versions/<own version>/` is missing or not good, and the own folder is good: copy to
-   `versions/new-<random>/`, flush, rename. An old folder is first renamed to `versions/old-<random>`. When Windows
-   refuses that for 5 seconds, a program runs from it: change nothing. At the end delete the own `new-` and `old-`
-   folder, also after an error. An error here is no reason to stop.
+   `versions/new-<random>/`, flush, rename. An old folder is first renamed to `versions/old-<random>`. Try each rename
+   again for 5 seconds. The first one is refused: a program runs from the folder, change nothing. The second one is
+   refused: put the old folder back. At the end delete the own `new-` and `old-` folder, also after an error. An error
+   here is no reason to stop.
 7. Go through the versions, the newest first (three numbers, 0.10.0 is newer than 0.9.0). Leave out those with three
-   crash lines, until 24 hours after the last line. If none is left, take all. Start `modelkettle serve` and wait up to
-   15 seconds for the right proof. Not right, or ended: end it, write a crash line, take the next version. A `serve`
-   that does not get the lock ends with code 3. That is no crash.
+   crash lines, until 24 hours after the last line. (A line that cannot be read, or with a time in the future, does not
+   count.) If none is left, take only the one whose last crash is the oldest. Start `modelkettle serve` and wait up to
+   15 seconds for the right proof. Not right, or ended: end it, delete `service.txt`, write a crash line, take the next
+   version. When it still runs and no other version is left to try, do not end it: error `failed`, and the next
+   `connect` finds it in step 4. `serve` tries for 2 seconds to get the lock (a look at it by another `connect` can be
+   in the way), then it ends with code 3. That is no crash: go back to step 4.
 8. Start means: `bInheritHandles` false and `CREATE_NO_WINDOW` (else the app waits for the output until the service
    ends), normal priority, the version folder as working folder, outside the job object of the app when that is allowed
    (`CREATE_BREAKAWAY_FROM_JOB`, else without). The front never changes its working folder: only this makes Windows
    refuse the rename of step 6.
 
 **When is a version broken?** The service removes the crash lines of its version when it gives a text. It ends by itself
-without deleting `service.txt`, so as a crash, in two cases: a processor worker ended before it wrote the line `engine`
-(it writes that when the processor library is loaded, before it opens the model), or three jobs in a row got 500 for a
-model that gave a text on this computer before (the empty file `models/<sha256>.worked`). A file that the engine does
-not know gives 500 only for its own jobs.
+without deleting `service.txt`, so as a crash, in one case: a processor worker ended before it wrote the line `engine`.
+(It writes that when the processor library is loaded, before it opens the model.) Anything else gives 500 only for its
+own jobs. **Known gap:** a new version whose engine starts, but fails in each job, does not go back by itself. A rule
+for this could throw out a good version because of two bad sounds, so we test each version before a release.
 
 | Behaviour of `connect` | Test | Turn off to prove it |
 |---|---|---|
-| Only one service | Start 10 `connect` at once: ten times the same key, one service | `connect.lock`: crash lines or two starts. `lock` alone: see the third row |
-| A newer version arrives while an old service runs | Service 0.1.0 runs. `connect` of 0.2.0 gives the same key, and `versions/0.2.0/` is there. The service ends, the next `connect` starts 0.2.0 | The copy in step 2: 0.1.0 stays forever |
-| No false crash while a service starts or ends | `front-ends` while one connection has sent only one letter (this holds the end for 2 s), and `connect` at once: the same version, no crash line. The same when an app ends its `connect` while a slow service starts | Step 4: a crash line (both seen in a small copy of `connect`) |
-| A crash counts once | 4 clients with a job each, end the service. One line in `crashes.txt`, all four get their text | Count in each `connect`: 4 lines |
+| Only one service | Start 10 `connect` at once: ten times the same key. The fake program writes a line at each start, before it takes the lock: one line | `connect.lock`: more lines. `lock` alone: see the third row |
+| A newer version arrives while an old service runs | Service 0.1.0 runs. `connect` of 0.2.0 gives the same key, and `versions/0.2.0/` is there. The service ends, the next `connect` of 0.1.0 starts 0.2.0 | The copy in step 2: 0.1.0 starts again |
+| No false crash while a service starts or ends | `front-ends` while one connection has sent only one letter (this holds the end for 2 s), and `connect` at once: the same version, no crash line. The same when an app ends its `connect` while a `starts-slow` service starts | Step 4: a crash line (both seen in a small copy of `connect`) |
+| A look at `lock` does not stop a start | The test holds `lock` for 300 ms while `serve` starts: the same version runs, no crash line | The 2 seconds: code 3 |
+| A crash counts once | 4 clients with a slow job each, end the service. When all four `connect` are done and before the first text: one line in `crashes.txt`. Then all four get their text, and the line is gone | Count in each `connect`: 4 lines |
 | A damaged folder is repaired | No service runs. Delete `modelkettle.exe` in `versions/<x>/`, then one other file. After the next `connect` all files are right | Step 6: `failed`, or a file is missing |
-| A damaged copy of an app hurts nobody | One wrong byte in the own folder, and a good `versions/<x>/`: it stays as it is. Two apps with the same version number and different files: no repair, and three crashes still lead to the older version | "The own folder is good": the good version is damaged |
-| Nothing stays after a failed copy | A program holds the folder. Ten `connect`: no `new-` and no `old-` folder | The clean-up: ten folders of 70 MB |
+| A damaged copy of an app hurts nobody | One wrong byte in the own folder. `versions/<x>/` is missing, and an older good version is there: that one starts, and `versions/<x>/` does not appear | "The own folder is good": the damaged copy is there |
+| Nothing stays after a failed copy | A program runs from the folder, and one file in it is changed. Ten `connect`: no `new-` and no `old-` folder | The clean-up: ten folders of 70 MB |
 | A folder in use is not broken by a repair | No service runs. A copy of `ping.exe` runs from `versions/<x>/` with it as working folder (then Windows refuses the rename, measured). Change a file, run `connect`. No file is lost | The rename first: files are gone |
 | A broken new version | The newest ends at once. The same `connect` returns the older one | The loop in step 7: error |
-| A version that breaks at each job | It gives the right proof and ends at each job. After three crashes the older one does the job | `crashes.txt`: never |
-| A version whose engine does not start | `no-engine`: after three crashes the older version does the job | That end: 500 for each job |
+| A version that breaks at each job | It gives the right proof and ends at each job. The client gives the first sound up after two losses. The second sound gets its text from the older version | `crashes.txt`: never |
+| A version whose engine does not start | `no-engine`, two sounds as above: the second one gets its text from the older version | That end: 500 for each job |
 | The output of `connect` closes | It closes while the service lives | The two flags of step 8: it stays open (measured) |
 | A service that hangs | The fake front stops answering. `connect` works in 50 seconds | Step 5: never |
 | A slow service is not ended | `front-slow`: the proof comes after 4 seconds, for 8 seconds. It is still the same service after that | The 35 seconds: it is ended |
 | Never ends a wrong program | The number of another program in a free `lock`. Again while the test holds `lock` | The check of the path: that program ends |
-| Folder behind a link | A junction to a folder outside, with a program in it: first for the home folder, then for `versions/`, then for `models/` | Each of the three checks: the program or the file is used |
-| Administrator | The fake program takes the value from the test: nothing starts, a running service is found. By hand, once: "Run as administrator" | Step 3: it starts |
+| Folder behind a link | A junction to a folder outside, with a program in it: for the home folder, for `versions/`, for `models/` and for `versions/9.0.0` | Each of the four checks: the program or the file is used |
+| Administrator | The fake program takes the value from the test: nothing starts, a running service is found. By hand, once: "Run as administrator", and a program with UIAccess | Step 3: it starts |
 | It does not hold the folder of the app | The test starts `connect` with a folder as working folder, then deletes it | The working folder: Windows refuses |
 | Priority and processors are normal | Start `connect` from a program with idle priority and one processor | The front sets both back: it keeps them |
 
 | Behaviour of the service | Test | Turn off to prove it |
 |---|---|---|
-| `service.txt` has rights for SYSTEM, Administrators and the user ID (SID) only, and no program with low rights of the same user can read it: `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<SID>)S:(ML;;NRNWNX;;;ME)`, set when the file is created. A new home folder gets the same three entries with `OICI` | Give the folder a read right for all users that files inherit. The file has exactly three entries. A program with low integrity cannot read it | The rights text: five entries. The part after `S:`: it can read (both measured) |
-| The service looks every 10 seconds if `service.txt` is still its own, and writes it again | Delete the file while a job runs. `connect` gives the same key | The look: the healthy service is ended |
+| `service.txt` has rights for SYSTEM, Administrators and the user ID (SID) only, and no program with low rights of the same user can read it: `D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<SID>)S:(ML;;NRNWNX;;;ME)`, set when the file is created. A new home folder gets the same text with `OICI` in each part, also after `S:`. Else a program with low rights can hold `lock` | Give the folder a read right for all users that files inherit. The file has exactly three entries. A program with low integrity cannot read it, and cannot open `lock` | The rights text: five entries. The part after `S:`: it can read (both measured) |
+| Nobody can change `service.txt` while the service runs: after the rename the service opens it for reading with share `READ` and keeps it open | Delete it, rename it, write to it, put another file in its place: all refused. Reading works | The open file: all four work (measured) |
 | Start: lock, listen, write a temporary file with `CREATE_NEW`, rename it to `service.txt`. When a reader keeps the old one open, try again every 200 ms: rename, else write into it | Hold the file with .NET `File.OpenRead` for 3 seconds. The service is found after that | The new tries: never found |
-| End: delete `service.txt`, close `Jobs` (new jobs get 503 at once), `server.stop()`, end the workers, free the lock | End while 5 jobs wait and one comes: all get an answer in 2 seconds, the program is gone, no crash line | Today's order: it hangs |
+| End: close and delete `service.txt`, close `Jobs` (new jobs get 503 at once), `server.stop()`, end the workers, free the lock | End while 5 jobs wait and one comes: all get an answer in 2 seconds, the program is gone, no crash line | Today's order: it hangs |
 | A watch thread ends the program hard when the loop of the jobs is 30 seconds over its limit, or the end takes more than 30 seconds. The limit of a job starts before it is written to the worker | A worker of the kind `keeps-pipe`: it starts a child that holds its output, then it hangs. The program ends 30 seconds after the limit, with one crash line, and the next `connect` works | The watch: it hangs forever |
 | No crash report with sound in it. Front and worker call `SetErrorMode`, `_set_abort_behavior(0, _CALL_REPORTFAULT)` and `WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP)`. The worker also gives `ggml_set_abort_callback` a function that ends the program | Crash once by a wrong address and once by `abort()`: no new file in `%LOCALAPPDATA%\CrashDumps` | The calls: a new file. No file then: this computer cannot show it, say so |
 | `log.txt`: start, ready, failed, end, with time. No names of files or apps. One old file kept, at most 1 MB | Test 8 | - |
-| At its start it deletes only these, when they are older than a day: `versions/new-*`, `versions/old-*`, `models/new-*` and `service-*.tmp`. All random names have this form. It never deletes anything else | An old `versions/new-1` and `models/new-1` are gone, an old `notes.txt` and `photos/` are still there | A rule "all unknown names": `notes.txt` is gone |
+| It deletes only names of its own form: `new-`, `old-` or `service-` and 32 hex letters. The service deletes `models/new-<random>` and `service-<random>` when it has taken `lock` | A `models/new-<32 hex>` is gone, `models/new-york.txt` and `photos/` are still there | A rule `new-*`: `new-york.txt` is gone |
 
 | Web rules | Test | Turn off to prove it |
 |---|---|---|
 | `key` and `proof_key`: 32 random bytes each as hex text, new at each start (`BCryptGenRandom`) | Two starts, four different values | - |
 | Proof as in the contract. The key of the HMAC is the **text** of `proof_key` | The example in the contract, and the known answers of RFC 4231 | One wrong byte |
 | `SO_EXCLUSIVEADDRUSE` in `set_socket_options`. That function returns nothing, so keep the result in a variable. End when it fails | A second program sets `SO_REUSEADDR` and binds the same address: refused | The option: it works |
-| Before the body is read, for every route: no `Origin` header, also not `null`, and `Host` is exactly `127.0.0.1:<port>`. Then the key, except for the proof | The right key with `Origin: null`; with `Host: evil.example`; the proof with a wrong `Host`. All 403 | Each check alone: 200 |
+| Before the body is read, for every route: no `Origin` header, also not `null`, and `Host` is exactly `127.0.0.1:<port>`. Then the key and `X-App-Id`, except for the proof. No `X-App-Id`: 400 | The right key with `Origin: null`; with `Host: evil.example`; the proof with a wrong `Host`. All 403 | Each check alone: 200 |
 | Limits: body 2 MB, `ThreadPool(16, 128, 128)`, `set_keep_alive_parking(true)`, `set_read_timeout(2)` | 160 slow jobs of 20 app IDs, 40 idle connections and 60 that send one letter. The proof comes in less than 1 second | 64 threads: 5.9 s (measured). Without parking. Without the 48 |
-| `Jobs::run` counts under its lock, after the body is read: 8 lower jobs of one `X-App-Id` (the running one included), 48 of all apps, 8 `live` jobs of all apps. More: 429. The lists of jobs are the count, so nothing has to be given back. No `X-App-Id`: 400 | The ninth job of one app: 429, and another app gets its text. A `live` job gets a place while 48 wait | Each number alone |
+| `Jobs::run` counts under its lock, after the body is read: 8 lower jobs of one `X-App-Id` (the running one included), 48 of all apps, 8 `live` jobs of all apps. More: 429. The lists of jobs are the count, so nothing has to be given back | The ninth job of one app: 429, and another app gets its text. A `live` job gets a place while 48 wait | Each number alone |
 | The client sends a job once per proof, with no proxy | The service ends during a job, and a fake one takes the port. It gets no key and no sound. Again with `HTTP_PROXY` and `NODE_USE_ENV_PROXY=1` in Node 24.5 or newer. The client uses its own `http.Agent` | The rule: it gets both. The global agent: the proxy gets both (measured) |
-| A field that is not in the contract, or a value that the model cannot do: 400 `unsupported` with the name of the field | `temperature=0.5`, `language=xx` | The check: 200, and the app never knows |
+| A field that is not in the contract, or a value that the model cannot do: 400 `unsupported` with `field` | `temperature=0.5`, `language=xx` | The check: 200, and the app never knows |
 | Answers as in the contract. Both formats have `text`, `language`, `duration` and `service`, only `verbose_json` has `words`. `device`: `Vulkan` is `vulkan`, `CUDA` is `cuda`, `MTL` is `metal`, `CPU` is `cpu`. `wait_ms`: from the full request to the last start of the job. `/health` and `X-Speech-Device` go | Read both. A `live` job behind a slow one has `wait_ms` over 0 | - |
-| Errors have a code. The contract names those that an app must know. Others: 400 `bad_request` (also no `X-App-Id` or a bad WAV), 401 `wrong_key`, 403 `refused`, 404 `not_found`, 413 `too_large` (body over 2 MB), 503 `ending`. httplib answers 400, 404 and 413 without a body: use `set_error_handler`. A model that does not start: 500 `engine_failed`. (Today 503, and the app would try forever) | One request per row. `missing` comes in part C | - |
+| Errors have a code. The contract names those that an app must know. Others: 400 `bad_request` (also no `X-App-Id` or a bad WAV), 401 `wrong_key`, 403 `refused`, 404 `not_found`, 413 `too_large` (body over 2 MB), 503 `ending`. httplib answers 400, 404 and 413 without a body: use `set_error_handler`, only when the body is still empty (it also runs for our own errors). A model that does not start: 500 `engine_failed`. (Today 503, and the app would try forever) | One request per row. `missing` comes in part C | - |
 | `GET /v1/service` with the key and no nonce: the answer of part 7 of the contract. With a nonce: only the proof | Before and after the first job | - |
 | Broken requests | 1,000 with a fixed start number: cut forms, wrong WAV sizes, random bytes. The proof still comes, and a good job works | - |
 
@@ -172,6 +187,9 @@ not know gives 500 only for its own jobs.
   power cut it checks again.
 - When the check fails, delete the own name and take the next of the three places.
 - **Never** set rights or the read-only flag: they belong to the file, so also to the other app.
+- **Two models.** Part C also moves the state of one model (`card_`, `processor_`, `index_`, failures) into a struct,
+  and the loop gets a list of them. The turns, the hold and the times stay in part D.
+- `prepare` says `failed` when the last start of this model gave 500.
 - Phase 2 removes no model file. The 30 days of the contract come in phase 3.
 
 | Test | Turn off to prove it |
@@ -180,20 +198,19 @@ not know gives 500 only for its own jobs.
 | End in the normal way, start, do a job, end it hard, change one byte, put size and times back: 409 | The delete after reading: it loads |
 | Half a file with the name `models/<sha256>`, and a good one in the Hugging Face folder: the job works | The next place: 409 forever |
 | A model file with the word `broken` and the right SHA-256: 500 `engine_failed`. A job for another model gets its text, and there is no crash line | The line `engine` of part B: the service ends |
-| The service was started with another `HF_HOME` than the app has: the job works | The search in all places: 409 |
+| The service was started with another `HF_HOME` than the app has: the job works (the test file is in the folder of `MODELKETTLE_TEST_HOME`) | The search in all places: 409 |
 | A file outside the home folder: the service has a copy (one name, not two) | The rule: a link |
 | Same name, other SHA-256: 409, never the other file | - |
 | `../` and a full path in each part of the name: 400 | The letter check: it leaves the folder |
 | After the check, open the first name for writing: refused by Windows | The open file: it works |
-| Delete the first name while the model is loaded, on the card and on the processor: works, and jobs go on | - |
+| Delete the first name while the model is loaded, on the card and on the processor: works, and jobs go on | Share `READ` only: Windows refuses |
 | The first name is a symbolic link (needs the developer mode of Windows, else say "not tested") | The search for the real file: the link points to nothing |
-| A job for model A while a 2 GB file for model B is checked: no delay | The check in the loop: it waits |
+| A job for model A while a 2 GB file for model B is checked: at most 100 ms more than alone | The check in the loop: it waits |
 
 ## Part D. Order of jobs
 
-One loop runs one job at a time, as today. New: the state of one model (`card_`, `processor_`, `index_`, failures) moves
-into a struct, and the loop has a list of them. When the card has no room for a second model, that one runs on the
-processor, as today's code does.
+One loop runs one job at a time, as today. When the card has no room for a second model, that one runs on the processor,
+as today's code does.
 
 | Behaviour | Test (with the fake worker) | Turn off to prove it |
 |---|---|---|
@@ -212,17 +229,20 @@ processor, as today's code does.
 
 - **Word list** (`hotwords`). There are two ways: `cohere_v2_set_hotwords` (simple, also in the main version of
   CrispASR), and `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). Measure both first,
-  with 10, 100, 1,000 and 10,000 words: how many names get right, how many other words get wrong, and the time. **Rule,
-  written down before the run:** the simple way wins when it gets at least as many names right and at most one more word
-  wrong. No limit for the number of words except the 2 MB body. If a long list is slow, say so before you build a way
-  around it.
+  with 10, 100, 1,000 and 10,000 words: how many names get right, how many other words get wrong, and the time. The
+  second way uses the values of the maker (`examples/cli/crispasr_backend_cohere_v2.cpp:107-139`, with
+  `verified_precision` true) and the preset `strict`. **Rule, written down before the run:** the simple way wins when it
+  gets at least as many names right and at most one more word wrong. No limit for the number of words except the 2 MB
+  body. If a long list is slow, say so before you build a way around it.
 - The list goes to the worker after the job line, before the sound. The job line has its size in bytes. Never in the
   command line: other programs can read that. The pipe in `child.cpp` grows from 1 to 4 MiB, because sound and list
   together can be bigger than 1 MiB and the write then waits for the worker. **Set the list at the start of every job,
   also an empty one**, because a stop leaves the job early.
-- **`suspect`.** The patch sets `hooks::suspect` in two places in `cohere_v2.cpp`: the text reached its limit without an
-  end, or `excessive_repetition` is true at the end. The worker clears it before each job and sends it with `done`.
-  (`cohere_v2_set_verified_preset` is something else: how strictly the word list changes a text.)
+- **`suspect`.** The patch sets `hooks::suspect` in one place in `cohere_v2.cpp`: the loop `for (auto& st : done)` (line
+  4289), where only the text that is kept is left. True when `excessive_repetition(st.ids)`, or when `st.ids` is as long
+  as `greedy()` allows: no end. (Not inside `greedy()`: that runs again for a repair, and a good repair would keep the
+  mark.) The worker clears it before each job and sends it with `done`. (`cohere_v2_set_verified_preset` is something
+  else: how strictly the word list changes a text.)
 - **Settings from outside:** the front removes every variable that starts with `CRISPASR_`, `GGML_`, `OMP_`, `KMP_`,
   `CUDA_` or `VK_` before the first worker starts, then sets its own. (Not `VK_DRIVER_FILES` and `VK_ICD_FILENAMES`:
   some Linux systems need them. On Windows, small and capital letters are the same.) A list of what to keep would be
@@ -233,28 +253,27 @@ processor, as today's code does.
      group `NON_LOCAL`, field `CurrentUsage`, the sum of all adapters. (It uses only one. GGML does not tell which
      adapter that is.) More than half of the size of the model file: the line `ready` says `"slow":true`. Checked on a
      good start: it says 45 MiB, the Windows counter says 44. A slow start is not checked yet.
-  3. The service goes on with a slow worker, and writes a line `slow` into the log. After 5 minutes, when no job waits,
-     the front ends it and starts a new one, as after a failure today. The processor works meanwhile. When the new one
-     is slow too, the wait doubles, up to an hour. This is no failure of the card.
+  3. The service goes on with a slow worker, and writes a line `slow` into the log. After 5 minutes, when 2,000 MiB of
+     the card are free and no job waits, the front ends it and starts a new one, as after a failure today. The processor
+     works meanwhile. This is no failure of the card.
 
 | Test | Turn off to prove it |
 |---|---|
 | Job with a list, then the same job without one: the second text is the same as in a new worker. Again with a stop in the middle of the first job | The empty list: the word stays |
 | A public clip with a rare name, 5 times with and without the list, on the card and on the processor | The list |
 | Start with one name of each group in the environment, for example `CRISPASR_COHERE_V2_CHUNK_SECONDS=5`, `GGML_VK_DISABLE_F16=1` and `vk_instance_layers=none`: the worker does not see them, same text, same speed | The removal |
-| Search the command line, the log and the home folder for a word of the list: nothing | - |
+| Search the command line, the log and the home folder for a word of the list: nothing. First the test writes the word into `log.txt` itself, and the search must find it | - |
 | A worker `never-reads`, 30 s of sound and a list of 200 KB: the job comes back from the processor | A pipe of 1 MiB: the write waits forever (measured) |
-| **The check finds a slow start.** Real card, other programs leave 1,050 to 1,550 MiB, a build without the switch: start until 3 starts are slow. Each says `"slow":true`, and no good start says it. The value is within 50 MiB of the Windows counter "GPU Process Memory, Shared Usage" | The check: no `slow`, the test fails |
+| **The check finds a slow start.** Real card, other programs leave 1,050 to 1,550 MiB, a build without the switch: start until 3 starts are slow. Slow means here: the Windows counter "GPU Process Memory, Shared Usage" is more than half of the size of the model file. (Not the time: a render alone can make a good start slow.) Each says `"slow":true`, and no good start says it. The value is within 50 MiB of that counter | The check: no `slow`, the test fails |
 | **A slow start does not stay.** The fake worker `slow-card` says `"slow":true` once: a new worker after the wait, no job lost. Once with the real card: free it, and after 6 minutes 30 s of sound take less than 0.6 s | The new start: it stays slow |
-| **The switch works.** Same card, real build: 12 starts, none slow | The switch: 7 of 15 were slow (measured) |
+| **The switch works.** Same card, real build: 12 starts, none slow | The switch: 9 of 22 were slow (measured) |
 | All clips of the comparison: same text and word times as before the change, on the card and on the processor | - |
 
 ## Part F. Life of the service
 
 | Behaviour | Test (fast `Times`) | Turn off to prove it |
 |---|---|---|
-| No model for 5 minutes: end | Ends, and `service.txt` is gone | - |
-| A newer version folder that did not crash three times: end after 10 minutes without speech work. The next `connect` starts the new one | Two folders, two versions | The look at the folder: the old one stays |
+| No model for 5 minutes: end. (This is also how a new version gets its turn. No other rule for it) | Ends, and `service.txt` is gone. Not in the 5 seconds after a right proof, because a job can follow | The 5 seconds: the job is lost |
 
 Phase 2 deletes no old version (70 MB each). The rule for phase 3: only the service deletes them, only after it has
 given ten texts, and it keeps its own and the two newest that are not left out. It renames a folder to `old-<random>`
@@ -268,11 +287,11 @@ pieces of 30 s, 3 of 40 dictations waited too long: 51, 87 and 105 ms on a calm 
 - **Idea:** `ggml_backend_sched_set_eval_callback`. It cuts a graph into parts and asks between them
   (`ggml-backend.cpp:2395-2430`). Two traps: after a stop the function still says "success", so check `hooks::stop` and
   throw the result away. And only the current part of the graph ends, a next split would still run.
-- **First write down the rule, then measure:** keep it only when the longest stop gets at least half as long, and a job
-  without a stop gets at most 2% slower.
+- **First write down the rule, then measure:** keep it only when the longest stop is at most half of what it was, a job
+  without a stop gets at most 2% slower, and text and word times stay the same.
 - **Measure:** 30 s of sound, 100 stops at random moments, free card and card with a render, cuts at every 1/4, 1/8 and
   1/16 of the graph. Save each stop, not only the middle one.
-- If it does not pass: do not build it, and write the numbers into decision 7.
+- If it does not pass: do not build it, write the numbers into decision 7 and go on with part B.
 
 ## The eight tests of the whole, with the real model
 
@@ -282,12 +301,12 @@ Write each pass line down before the run. Each run saves its raw values. Only on
 |---|---|---|---|
 | 1 | Two clients use one loaded copy | Card memory at most 100 MiB more than with one client | Windows counter "GPU Process Memory" of all our processes, after 60 s of the same work, once from one client and once from two. (In the first test the memory grew from 503 to 631 MiB with the work, so a number from the start is too small.) Also: two private copies |
 | 2 | Two clients start it at the same moment. The first closes. The newest version is broken | One service, it lives on, the older version works. From a program inside a job object that does not let it leave: the service may end with that client, and the next client gets its text in 15 seconds | 20 rounds |
-| 3 | A dictation during background work and during captions of two speakers | 38 of 40 wait at most 50 ms, on a free card. With a render: write down, no promise | `wait_ms` and the clock of the client. 40 each, clips of 4 and 10 s. Background pieces of 30 s |
+| 3 | A dictation during background work and during captions of two speakers | **190 of 200** wait at most 50 ms, on a free card. With a render: write down, no promise. (38 of 40 is nearly a coin flip: a program that is right in 92.5% passes 4 times in 10) | `wait_ms` and the clock of the client. 200 each, clips of 4 and 10 s. Background pieces of 30 s, and again of 15 s |
 | 4 | End the worker in the middle of a piece | Status 200 from the processor, same text as the processor alone | 10 moments in the piece |
 | 5 | Fill the card before the load. Then free it. Then fill it after the load | Before: the processor answers in 5 s, and the card is back in 60 s. After: jobs go on, at any speed. No slow card stays in use | Other copies of the model fill the card |
 | 6 | Wrong file, wrong key, web page, foreign program on the old port | Refused, and the foreign program got no sound and no key | The foreign program saves all it gets |
-| 7 | Text and word times | The same as from the program before phase 2, also after a stop, and with a word list on Vulkan | All public clips, card and processor |
-| 8 | Search for the spoken words | Nothing | All files that the service wrote, also after a crash of the worker and of the front |
+| 7 | Text and word times | The same as from the program before phase 2, also after a stop, and after a job with a word list | All public clips, card and processor |
+| 8 | Search for the spoken words | Nothing. First the test writes one of the words into `log.txt`, and the search must find it | All files that the service wrote, also after a crash of the worker and of the front |
 
 **Stop rule.** Test 3 fails on a free card, or one of the others fails: no app uses the service. Say so at once.
 

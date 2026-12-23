@@ -9,11 +9,12 @@ seconds of sound, one job. *Front* and *worker*: see part 3. *Render*: a program
 card.
 
 **First: is it worth it?** Not for the memory of two apps alone. We expect 433 to 603 MiB less card memory while both
-use the model, and nothing in the rest of the day. The saving starts only when the second app gives up its own copy
-(phase 4). That is the measured size of one app's own copy. In a first test with two copies of this program, the second
-copy took 505 MiB (1,136 MiB for two, 631 for one). Both copies fit on this card while nothing else fills it (about
-6,100 of 8,188 MiB). A reviewer would not build it for the memory of two apps. We build it because it shall be an open
-project for many apps. It pays off with the third app, or with a bigger model.
+use the model. In the rest of the day it saves nothing, and the shared copy can take up to about 80 MiB more than the
+own copy of the app today (estimate). The saving starts only when the second app gives up its own copy (phase 4). That
+is the measured size of one app's own copy. In a first test with two copies of this program, the second copy took 505
+MiB (1,136 MiB for two, 631 for one). Both copies fit on this card while nothing else fills it (about 6,100 of 8,188
+MiB, with a text model of another app). For the memory of two apps alone we would not build it. We build it as an open
+project for many apps. A third app or a bigger model saves more.
 
 | # | Choice |
 |---|---|
@@ -43,7 +44,7 @@ start without setup, the exact file, and a license that every app can ship.
 | [CrispASR](https://github.com/CrispStrobe/CrispASR) (MIT) | **The nearest.** Our exact model file, word times, [word lists per request](https://github.com/CrispStrobe/CrispASR/pull/689), a web address | Order of jobs, stop (["runs to the end"](https://github.com/CrispStrobe/CrispASR/issues/615)), a service that ends itself and that apps can find, backup for the same piece, a sign for suspect text |
 | [`llama service`](https://github.com/ggml-org/llama.cpp/blob/24cb049969/tools/server/README.md#service-mode-run-as-daemon) (MIT) | One service per user, start without setup. The same idea for text | Kiita (another file format), [word times](https://github.com/ggml-org/llama.cpp/issues/35660) (asked for on 23 December), order of jobs ([closed, not merged](https://github.com/ggml-org/llama.cpp/pull/32219)) |
 | [audio.cpp](https://github.com/0xShug0/audio.cpp) (Apache-2.0) | The base model, word times, word lists and [a stop](https://github.com/0xShug0/audio.cpp/pull/1838) (both newer than its last release) | Kiita, order of jobs ([first in, first out](https://github.com/0xShug0/audio.cpp/blob/058088b8f0b43967eb1a3aece4ad3287caa1384b/app/server/README.md?plain=1#L1097)), service life. After a stop it loads the model onto the card again |
-| [VoiceStudio](https://github.com/debpalash/VoiceStudio) (AGPL-3.0) | A speech service for other apps, 134,645 stars | Order of jobs. Some companies avoid the license (our guess) |
+| [VoiceStudio](https://github.com/debpalash/VoiceStudio) (AGPL-3.0) | A speech service for other apps, 134,645 stars | Kiita, order of jobs. Some companies avoid the license (our guess) |
 | [Lemonade](https://github.com/lemonade-sdk/lemonade) (Apache-2.0) | Good installers, many engines | Kiita, word times, [CUDA for speech](https://github.com/lemonade-sdk/lemonade/issues/3422), order of jobs |
 | [LocalAI](https://github.com/mudler/LocalAI) (MIT) | Many engines | Its speech engine is [not built for Windows](https://github.com/mudler/LocalAI/blob/135f865ddf/.github/backend-index.json) |
 | [inferd](https://github.com/3rg0n/inferd) (MIT) | The same idea: one warm copy | Speech |
@@ -53,8 +54,9 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 **We tried CrispASR** (version 0.8.61, processor, one public clip of 9 seconds). It gave the same text as our engine,
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
-1,650 new lines, and its owner decides. Our own front takes about 1,000 to 1,500 more lines (both estimates). The work
-is about the same, but we decide.
+1,650 new lines, and its owner decides. Our own front takes about 1,000 to 1,500 more lines (both estimates). Our
+estimate covers only Windows, and it is from before `connect` and its repair were planned. So our own way is most likely
+not less work. We choose it because we decide.
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
 our patch gets small. We have not asked the owner of CrispASR anything.
@@ -62,9 +64,13 @@ our patch gets small. We have not asked the owner of CrispASR anything.
 Today we build an older copy of CrispASR with extra parts for Kiita. Maybe the word list needs them: phase 2 compares
 two ways. Without them we could follow the main version.
 
-**Costs:** 1,000 to 1,500 more lines here, 700 to 1,000 for tests and an example, and 200 to 300 in the first two apps
-(estimates). Then years of care: new versions of the engine, new cards, security. Each change needs the eight tests of
-the plan and a check in each app.
+**Or no service at all:** each app unloads its own copy after some minutes without work. That frees 433 to 603 MiB in
+the rest of the day, when sharing frees nothing. It saves nothing while both apps work, and the first dictation after a
+break waits 1.3 to 3 s for the model, or uses the processor. **For two apps this is the cheapest way.**
+
+**Costs:** 1,000 to 1,500 more lines here, most likely more, 700 to 1,000 for tests and an example, and 200 to 300 in
+the first two apps (estimates). Then years of care: new versions of the engine, new cards, security. Each change needs
+the eight tests of the plan and a check in each app.
 
 **What would change it:** CrispASR gets an order of jobs, a stop and a background mode: then we use it and end this
 project. Or audio.cpp or llama.cpp gets all that and Kiita. Or no second app uses the service three months after phase
@@ -121,8 +127,9 @@ request needs the key, and the service refuses an `Origin` header and a foreign 
 with other programs by default; we turn that off. *(The checks for `Origin`, `Host` and the port are not built yet.)*
 
 **Limit:** each waiting job holds one of the 128 threads of the web library. So at most 48 jobs wait, 8 for each app.
-Six busy apps can fill that, and the next app must ask again. `live` jobs have 8 places of their own. (With 64 threads,
-60 slow connections held up the proof for 5.9 s. With 128 it took 2 ms. Measured with a small copy of the front.)
+Six busy apps can fill that, and the next app must ask again. `live` jobs have 8 places of their own. (With 48 waiting
+jobs and 64 threads, 60 slow connections held up the proof for 5.9 s. With 128 threads it took 2 ms. Measured with a
+small copy of the front.)
 
 **What would change it:** a common local address for AI models that many apps support.
 
@@ -179,12 +186,13 @@ not measured), so the service does it only when the file is new or changed.
 **Chosen:** `live`, `interactive`, `background`. A higher job stops a running lower one before the next step on the
 card.
 
-**Else:** first in, first out, like most servers. Then a dictation waits for a whole piece of saved sound: 0.2 to 0.4 s
-on the card with other programs running (worst 0.6 s), 2.3 to 2.5 s on the processor (measured for 27 s pieces). Two
-priorities are not enough: captions must stop saved work, and a dictation must stop captions.
+**Else:** first in, first out, like most servers. Then a dictation waits for the rest of a piece of saved sound. A whole
+piece of 27 s takes 0.2 to 0.4 s on the card with other programs running (worst 0.6 s), and 1.3 to 4.2 s on the
+processor. Two priorities are not enough: captions must stop saved work, and a dictation must stop captions.
 
-Or no stop, and saved sound in pieces of 10 s. A dictation then waits about 0.14 s on the card (0.25 s in 1 of 10
-cases), but up to 1 s on the processor. That needs no change in the engine.
+Or no stop, and saved sound in pieces of 10 s. A dictation then waits at most about 0.14 s on the card (0.25 s in 1 of
+10 cases) and 0.6 to 2.4 s on the processor, in the middle about half of that (estimate). That needs no change in the
+engine.
 
 **First test of this program** (23 December, Vulkan, 40 dictations per row, the time until the dictation started):
 
@@ -192,28 +200,31 @@ cases), but up to 1 s on the processor. That needs no change in the engine.
 |---|---|---|---|---|
 | Saved sound, pieces of 30 s | calm | **37 of 40** | 7 ms | 105 ms |
 | Saved sound, pieces of 30 s | with a render | **37 of 40** | 11 ms | 76 ms |
+| Saved sound, pieces of 15 s | with a render | 40 of 40 | 6 ms | 36 ms |
 | Captions of two speakers, pieces of 1 to 12 s | with a render | 40 of 40 | 0 ms | 39 ms |
 
-The pass line was 38 of 40. So next to saved sound in long pieces the test **did not pass**, two times.
+The pass line was 38 of 40. So next to saved sound in pieces of 30 s the test **did not pass**, two times. With pieces
+of 15 s it passed, once. These are few tries: by chance alone, 37 can become 38. The next test uses 200 dictations.
 
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.
 
 **Known limit:** a stop waits for the running step of the card. In that other program, with clips of 11 to 19 s, the
 longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a busy one (worst 0.3 s). With pieces of 30
-s it is longer, as the first test shows. Two ways can help: GGML has a call-back that can stop inside a step (phase 2
-tests it first), or saved sound in shorter pieces.
+s it is longer, as the first test shows. Two ways can help: GGML can call a function of ours during a step, and that can
+stop it (phase 2 tests it first), or saved sound in pieces of at most 15 s. That needs no new engine code, but nobody
+measured if the text of saved sound gets worse with it.
 
 **Costs:** a stopped job starts from zero. In a test of one minute with captions, 15 saved pieces were stopped 117
 times. Phase 2 adds a rule: after two stops only `live` can stop a job.
 
-**What would change it:** if the stop test fails also on a free card, sharing hurts a dictation app, and it should keep
-its own copy.
+**What would change it:** the stop test already failed on a calm card (37 of 40, one run). If it still fails with one of
+these two ways, sharing hurts a dictation app, and it should keep its own copy.
 
 ## 8. Vulkan for every card, CUDA as the exception
 
 **Chosen:** one card library for all: Vulkan. It comes with the program. A table lists the cards that need CUDA. It is
-empty today: on the one card that we tested, CUDA is not faster.
+empty today: on the one card that we tested, CUDA was not faster in the two biggest tests.
 
 **Else:**
 
@@ -234,24 +245,29 @@ speakers for a minute, in a test program with the same engine:
 | 27 s of sound | 332 ms | 303 ms |
 | 30 s of sound, 20 fresh starts | 345 ms | 316 ms |
 | Slowest of these 20 starts | 497 ms | 468 ms |
-| Card memory of the program after a start | 837 to 843 MiB | 502 to 527 MiB |
+| Card memory of the program after a start | 835 to 843 MiB | 503 to 527 MiB |
 | Captions, 9 of 10 words under | 1.1 s (card 33% busy) | 1.1 s (card 94% busy) |
 
 So both are about the same in the middle, and the slow answers are slower on Vulkan. The first caption run on Vulkan was
 worse (4.0 to 4.3 s): one piece took 4.6 s, most likely because the driver built its programs. The engine does that at
 its start. In a first run, background jobs were as fast as others. The full run is still open.
 
+**Two smaller tests say something else.** CUDA was about twice as fast there: 255 against 436 ms for 10 s of sound (an
+older test program with normal priority, 24 pieces), and 334 against 692 ms for 30 s (12 pieces). A render or the
+priority can be the reason. In the second test a new Vulkan worker had the same slow times and then went down to 305 to
+380 ms by itself. We do not know more.
+
 **The problem of Vulkan on Windows: slow starts.** When the card is nearly full while the model loads, Windows can put
 the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 9 times
-slower. It stayed slow as long as we watched (up to 11 seconds), also with 1,500 MiB free. A longer time is not tested.
+slower. It stayed slow as long as we watched (about 10 seconds), also with 1,500 MiB free. A longer time is not tested.
 
-| Free card memory just before the start | Vulkan as it is | Vulkan with the switch of point 1 |
+| Free card memory just before the start | Vulkan as it is | Vulkan with the switch (point 1 below) |
 |---|---|---|
 | 3,000 MiB or more | 0 of 27 slow | 0 of 5 slow |
 | 1,650 to 3,000 MiB | 0 of 2 slow | not tested |
-| 1,050 to 1,650 MiB | **9 of 19 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 16 slow** |
+| 1,050 to 1,650 MiB | **9 of 22 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 17 slow** |
 
-- In the test runs that had both kinds in turns, on the nearly full card: 5 of 15 slow without the switch, 0 of 16 with
+- In the test runs that had both kinds in turns, on the nearly full card: 5 of 18 slow without the switch, 0 of 17 with
   it.
 - *Slow* means at least three times the normal time. In the slow starts 400 MiB of the program were in the memory of the
   computer, in each good start about 50 MiB. The difference is the size of the model file (350 MiB). In 1 of the slow
@@ -266,8 +282,9 @@ slower. It stayed slow as long as we watched (up to 11 seconds), also with 1,500
 **What we do about it** *(not built yet)*:
 
 1. Set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It
-   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. So far no start with it was
-   slow, and the text stayed the same: 34 clips, 789 words, no difference.
+   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. With it, 0 of 12 starts on a
+   nearly full card were slow, without it 5 of 16 in the same test runs. The slowest start with it took 771 ms, with a
+   render on the card. The text stayed the same: 34 clips, 789 words, no difference.
 2. Check after each start. The worker asks Windows how much of its card memory is in the memory of the computer
    ([`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
    part "non-local"; not tried on a slow start yet). More than half of the model size means a slow start.
@@ -298,15 +315,16 @@ end. Or the service waits for the card: a game can hold it for hours.
 
 | | Card (Vulkan) | Processor, 4 threads |
 |---|---|---|
-| Ready after | 1.3 to 3 s, on a nearly full card up to 13 s, after an update 2 to 8 s, very first start 20 to 25 s | 0.4 to 0.7 s |
+| Ready after | 1.3 to 3 s, on a nearly full card up to 13 s, after a change of the program 2 to 8 s, very first start 20 to 25 s | 0.4 to 0.7 s |
 | 4 s of sound | 76 ms | 566 to 579 ms |
 | 10 s of sound | 138 ms | 857 to 1,000 ms |
 | 27 s of sound | 303 ms | 2,298 to 2,531 ms |
 
-The card times come from 45 pieces each, the processor times from 2.
+The card times come from 45 pieces each, the processor times from 2. In another test (4 pieces each) the processor took
+0.2 to 1.2 s, 0.6 to 2.4 s and 1.3 to 4.2 s. The high numbers are from a full computer.
 
-- The processor also helps while a card starts. After a driver update the driver builds its programs again. We saw up to
-  25 s, and allow a minute.
+- The processor also helps while a card starts. At the very first start the driver builds its programs. That took up to
+  25 s. After a driver update it does this again (not tested), so we allow a minute.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
 - Today a card is left out after two failures, until the program ends. Phase 2 changes that.
@@ -318,7 +336,7 @@ The card times come from 45 pieces each, the processor times from 2.
 it is 1.8 to 2.9 times faster than the processor, on a free one it is slower for short sound. We must first test that it
 does not slow down the screen.
 
-**Costs:** the words come 6 to 8 times later on the processor. `device` in the answer says so.
+**Costs:** the words come about 2 to 8 times later on the processor. `device` in the answer says so.
 
 **What would change it:** a computer where the processor needs longer than the sound is long. Then captions must wait
 for the card.
@@ -339,7 +357,8 @@ and starts it there. The service belongs to no app. The newest version wins.
 **Costs:** about 23 MB in each installer, and 70 MB on the disk for each app and for each version. A security fix
 reaches the user only when one of the apps brings a new version. And one app can bring a version that breaks another
 app. So the service keeps the two newest versions, and `connect` goes back to the older one for a day when the newest
-crashes three times without a text in between. A new version deletes older ones only after it has given ten texts.
+crashes three times without a text in between. (It does not notice a version that runs but fails in each job.) A new
+version deletes older ones only after it has given ten texts (phase 3).
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the

@@ -67,7 +67,7 @@ that the app talks to the real service:
 ```js
 const { stdout } = await promisify(execFile)('<your app>/modelkettle/modelkettle.exe', ['connect'])
 const { url, key, proof_key } = JSON.parse(stdout)
-const nonce = randomBytes(16).toString('hex')
+const nonce = randomBytes(16).toString('hex') // a random number, used once
 const { proof } = await (await fetch(`${url}/v1/service?nonce=${nonce}`, { signal: AbortSignal.timeout(1000) })).json()
 const real = proof === createHmac('sha256', proof_key).update(nonce).digest('hex')
 // not real, or no answer: send nothing, run connect again
@@ -92,8 +92,8 @@ Why it is built like this, with numbers and the other ways we looked at: [decisi
 ## Limits
 
 - **Only worth it when two apps use the same model at the same time.** For two of our own apps we expect 433 to 603 MiB
-  less card memory while both use it, and nothing in the rest of the day. This is not measured yet, and it starts only
-  when both apps use the service.
+  less card memory while both use it. In the rest of the day it saves nothing, or takes a little more. This is not
+  measured yet, and it starts only when both apps use the service.
 - **A full card has no promise.** While a game or a render fills the card, a dictation can come half a second later, in
   rare cases more than a second.
 - On Windows a worker that starts on a nearly full card can run 3 to 9 times slower. [Decision
@@ -107,7 +107,7 @@ Why it is built like this, with numbers and the other ways we looked at: [decisi
 |---|---|
 | Text and word times, speed, memory, full card, crash of the worker | One laptop: Windows 11, NVIDIA RTX 4060 (8 GB), driver 621.24 |
 | The same text on a graphics unit inside an Intel processor | The same laptop. The program does not use such units yet |
-| The engine code compiles, and the tests without a model pass | Linux (WSL), without a card |
+| The engine code compiled, and the tests without a model passed. That was before the code moved to this repo | Linux (WSL), without a card |
 
 **Not tested:** AMD and Intel cards, other NVIDIA cards, any card on Linux, and everything on macOS.
 
