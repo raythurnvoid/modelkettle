@@ -70,9 +70,9 @@ export class Client {
         if (answer.status === 429) {
           await sleep(2000, undefined, { signal })
           tries = -1
-        } else if (answer.status !== 401 && answer.status !== 503) {
-          throw Object.assign(Error(answer.body.error.message), { status: answer.status })
+          continue
         }
+        if (answer.status !== 401 && answer.status !== 503) throw Object.assign(Error(answer.body.error.message), { status: answer.status })
       } catch (error) {
         // The same sound can be the reason why the service ends. So it is not sent a third time.
         if (error.status || signal?.aborted || (sent && ++lost === 2)) throw error
