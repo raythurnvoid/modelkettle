@@ -141,8 +141,9 @@ out on purpose: [later](docs/later.md).
 ## Limits
 
 - **On a busy computer a dictation can come late.** Next to the work of another app and 3D renders, 20 of 525 dictations
-  came more than 0.25 s later than normal with the shared model, and 18 of 475 with own copies. In another test the
-  worst one of 2,725 started 8 s late ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+  came more than 0.25 s later than normal with the shared model, and 18 of 475 with own copies. In a later test it was
+  none of 400, both ways. In another test the worst one of 2,725 started 8 s late
+  ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
 - After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
   in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
   measure it.)
@@ -164,11 +165,12 @@ December 2026:
 | The worker ends in the middle of a job, at 10 different moments | 10 of 10 jobs got the same text from the processor |
 | The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (2 runs). The card was used again about 31 s after it had room |
 | The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
+| Two apps with two different model files at the same time | 20 of 20 texts right, two loaded models. The second file was the same model with one changed letter in its description |
 | Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
 | Text and word times of 34 pieces of public sound (379 s), next to the program from before the service | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
-**Tested only with a small made-up model:** two model files, two versions of the program, a service that hangs.
+**Tested only with a small made-up model:** two versions of the program, a service that hangs.
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build
