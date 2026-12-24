@@ -6,8 +6,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
-// Seconds before each new try. After these, each minute.
-const pauses = [0, 2, 10, 30]
 
 // node:http and not fetch: fetch gives up after 5 minutes, and an app can turn on a proxy for it.
 // `agent: false` makes a new connection each time, and never uses a proxy.
@@ -27,18 +25,15 @@ export class Client {
   // What `connect` printed. Keep it in memory only.
   service
   #program
-  #connecting
 
   // `program` is modelkettle.exe in the folder of your app.
   constructor(program) {
     this.#program = program
   }
 
-  // Finds or starts the service. All jobs of the app wait for the same run.
-  connect() {
-    return this.#connecting ??= run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })
-      .then(({ stdout }) => { this.service = JSON.parse(stdout) })
-      .finally(() => { this.#connecting = undefined })
+  // Finds or starts the service.
+  async connect() {
+    this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
   }
 
   // True when the program at this address is still the service. It gets no key and no sound before that.
@@ -57,7 +52,7 @@ export class Client {
     const message = new Response(form)
     const type = message.headers.get('content-type'), body = Buffer.from(await message.arrayBuffer())
     for (let tries = 0, lost = 0; ; tries++) {
-      if (tries) await sleep(1000 * (pauses[tries - 1] ?? 60), undefined, { signal })
+      if (tries > 1) await sleep(10_000, undefined, { signal })
       let sent = false
       try {
         if (!this.service) await this.connect()

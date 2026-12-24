@@ -44,9 +44,9 @@ if(BUILD_TESTING)
   add_test(NAME engine COMMAND engine-tests)
   set_tests_properties(engine PROPERTIES TIMEOUT 60)
 
-  # The real front with the fake worker. It ends after 3 seconds without a job.
+  # The real front with the fake worker. It ends after 4 seconds without a job.
   add_front(modelkettle-fake tests/fake_worker.cpp)
-  target_compile_definitions(modelkettle-fake PRIVATE UNUSED_SECONDS=3)
+  target_compile_definitions(modelkettle-fake PRIVATE UNUSED_SECONDS=4)
   find_program(NODE node REQUIRED)
   add_test(NAME service COMMAND ${NODE} ${CMAKE_SOURCE_DIR}/tests/service_tests.mjs $<TARGET_FILE:modelkettle-fake>)
   set_tests_properties(service PROPERTIES TIMEOUT 120)

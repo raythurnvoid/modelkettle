@@ -25,7 +25,7 @@ struct Answer {
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
-  std::chrono::milliseconds waited{}, ran{};  // until its last start, and after that
+  std::chrono::milliseconds ran{};  // from its last start
 };
 
 // Runs one job at a time in a worker process that holds the loaded model. A worker that ends,
@@ -57,7 +57,6 @@ class Engine {
     Request request;
     std::uint64_t id = 0;
     bool gone = false, done = false;
-    Clock::time_point asked = Clock::now();
     Answer answer;
   };
   // A process and its answers that nobody read yet. `ready` is what it told about its device.

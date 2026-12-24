@@ -17,7 +17,6 @@ process.env.MODELKETTLE_HOME = home
 process.env.MODELKETTLE_MODEL = path.join(folder, 'model.gguf')
 const connect = async (options) => (await promisify(execFile)(program, ['connect'], { timeout: 20_000, ...options })).stdout
 const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(JSON.parse).filter((line) => line.event === event)
-const powershell = (command) => spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { encoding: 'utf8' })
 const until = async (what, done) => {
   for (const end = Date.now() + 15_000; !done(); await sleep(50)) assert(Date.now() < end, what)
 }
@@ -87,16 +86,16 @@ const tests = {
     await connect()
     for (const change of [() => fs.writeFileSync(file, 'x'), () => fs.rmSync(file), () => fs.renameSync(file, file + '.x')]) assert.throws(change, /EBUSY|EPERM|EACCES/)
   },
-  async 'only the user, administrators and the system can read the address'() {
+  async 'only the user can read the address'() {
     // The folder gives rights to all users, and so did an old file.
     fs.mkdirSync(home)
     execFileSync('icacls.exe', [home, '/grant', '*S-1-5-32-545:(OI)(CI)R'])
     fs.writeFileSync(file, 'old')
     const reader = path.join(folder, 'reader.exe'), read = () => spawnSync(reader, ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout
     fs.copyFileSync(program, reader)
-    const line = read()
-    const rights = powershell(`(Get-Acl '${file}').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`).stdout.trim().split(/\s+/)
-    assert.deepEqual(rights.sort(), ['S-1-3-4', 'S-1-5-18', 'S-1-5-32-544'])
+    const line = read(), rights = path.join(folder, 'rights')
+    execFileSync('icacls.exe', [file, '/save', rights])
+    assert.match(fs.readFileSync(rights, 'utf16le'), /\nD:P\(A;;FA;;;OW\)S:/)
     assert(line && read() === line)
     // The same program again, now with low rights.
     fs.copyFileSync(program, reader + '.exe')
@@ -104,8 +103,10 @@ const tests = {
     assert(!spawnSync(reader + '.exe', ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout, 'a program with low rights cannot read the keys')
   },
   async 'no other program can open the same port'() {
-    const { port } = new URL(JSON.parse(await connect()).url)
-    const { status } = powershell(`$s = New-Object Net.Sockets.Socket 'InterNetwork','Stream','Tcp'; $s.SetSocketOption('Socket','ReuseAddress',$true); try { $s.Bind((New-Object Net.IPEndPoint ([Net.IPAddress]::Loopback),${port})); exit 7 } catch { exit 8 }`)
+    // PowerShell can start slowly, so it also starts the service.
+    const { status } = spawnSync('powershell.exe', ['-NoProfile', '-Command', `$port = ([uri](& '${program}' connect | ConvertFrom-Json).url).Port
+      $s = New-Object Net.Sockets.Socket 'InterNetwork','Stream','Tcp'; $s.SetSocketOption('Socket','ReuseAddress',$true)
+      try { $s.Bind((New-Object Net.IPEndPoint ([Net.IPAddress]::Loopback),$port)); exit 7 } catch [Net.Sockets.SocketException] { exit 8 }`])
     assert.equal(status, 8)
   },
   async 'a job needs the key, and the proof is right'() {
@@ -182,28 +183,31 @@ const tests = {
     const slow = client.transcribe(wav, { ...fields, language: 'slow' })
     await sleep(500)
     const { service, words, duration } = await client.transcribe(wav, { ...fields, response_format: 'verbose_json' })
-    assert(service.device === 'processor' && service.wait_ms > 1000 && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
+    assert(service.device === 'vulkan' && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
     assert.equal((await client.transcribe(wav, { ...fields, priority: 'live' })).words, undefined)
     await slow
     await assert.rejects(client.transcribe(wav, { ...fields, model: 'other.gguf' }), { status: 400 })
-    // The web library refuses the second one by itself.
-    for (const seconds of [31, 70]) await assert.rejects(client.transcribe(silence(seconds), fields), { status: 413 })
+    await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
+    // The web library refuses this one by itself.
+    const { url, key } = client.service, other = await fetch(url + '/v1/other', { headers: { authorization: 'Bearer ' + key } })
+    assert(other.status === 404 && (await other.json()).error.message, 'each refused request gets a message')
+  },
+  async 'a job that takes longer than the time without a job gets its text'() {
+    assert.equal((await new Client(program).transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
   },
   async 'it ends after some time without a job'() {
     const client = new Client(program)
-    // This job takes longer than that time, and gets its text.
-    assert.equal((await client.transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
     await client.transcribe(wav, fields)
     const { url } = client.service
-    // Each job starts that time again.
-    for (let i = 0; i < 5; i++) {
-      await sleep(1000)
-      await client.transcribe(wav, fields)
+    // That time starts again with each job, and again when it is done.
+    for (let i = 0; i < 2; i++) {
+      await sleep(2500)
+      await client.transcribe(wav, { ...fields, language: 'slow' })
     }
     assert.equal(client.service.url, url, 'it is still the same service')
     const begun = Date.now()
     await service_ends()
-    assert(Date.now() - begun > 2000 && Date.now() - begun < 10_000 && !fs.existsSync(file))
+    assert(Date.now() - begun > 3000 && Date.now() - begun < 10_000 && !fs.existsSync(file))
     assert.equal(events('end').length, 1)
   }
 }

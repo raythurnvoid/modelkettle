@@ -239,7 +239,6 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
         std::getline(line, job->answer.text);
       }
       job->answer.device = worker.name;
-      job->answer.waited = std::chrono::duration_cast<std::chrono::milliseconds>(begun - job->asked);
       job->answer.ran = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begun);
       job->done = true;
       answered_.notify_all();

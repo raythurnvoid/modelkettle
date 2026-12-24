@@ -86,12 +86,12 @@ silence.** A setting changes nothing for other jobs.
 ```json
 {"text":"Hello world.","language":"en","duration":1.4,
  "words":[{"word":"Hello","start":0.21,"end":0.52},{"word":"world.","start":0.60,"end":1.02}],
- "service":{"device":"vulkan","suspect":false,"wait_ms":3,"run_ms":84}}
+ "service":{"device":"vulkan","suspect":false,"run_ms":84}}
 ```
 
 `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you asked for, or `auto`. `suspect` true means:
-the text repeats itself or has no end. It can be wrong or empty, also when someone spoke. `wait_ms` is the time until
-the job started, `run_ms` the time after that.
+the text repeats itself or has no end. It can be wrong or empty, also when someone spoke. `run_ms` is the time
+from the last start of the job.
 
 ## 5. Order of jobs
 
@@ -122,7 +122,7 @@ seconds, and go on waiting.
 
 | What happens | What the app does |
 |---|---|
-| **The service is gone.** `connect` gives an error, the proof is wrong or missing, there is no connection, it is lost, or status 401 or 503 | Runs `connect` and sends the sound again: at once, then after 2, 10 and 30 seconds, then each minute. When the connection was lost two times with the same sound: stops |
+| **The service is gone.** `connect` gives an error, the proof is wrong or missing, there is no connection, it is lost, or status 401 or 503 | Runs `connect` and sends the sound again: at once, then every 10 seconds. When the connection was lost two times with the same sound: stops |
 | **Too many jobs wait.** 429 | Sends it again after 2 seconds |
 | **The job does not fit.** 400: `param` names a field that this version does not know, or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file, cuts the sound. Never sends the same again |
 | **This sound fails.** 500, or anything else | Stops |

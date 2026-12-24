@@ -16,19 +16,20 @@ std::string hex(const std::vector<unsigned char>& bytes) {
   for (const auto byte : bytes) (text += "0123456789abcdef"[byte >> 4]) += "0123456789abcdef"[byte & 15];
   return text;
 }
+
+// service.txt of this service. Windows closes it when the program ends.
+HANDLE address = nullptr;
 }
 
 unsigned long process_number() { return GetCurrentProcessId(); }
 
-std::string environment(const char* name) {
+std::filesystem::path environment(const char* name) {
   const auto* value = _wgetenv(std::wstring(name, name + std::char_traits<char>::length(name)).c_str());
-  const auto text = std::filesystem::path(value ? value : L"").u8string();
-  return {text.begin(), text.end()};
+  return value ? value : L"";
 }
 
 std::filesystem::path home_folder() {
-  const auto other = environment("MODELKETTLE_HOME");
-  std::filesystem::path home(std::u8string(other.begin(), other.end()));
+  auto home = environment("MODELKETTLE_HOME");
   if (home.empty()) {
     // Not from USERPROFILE: an app can change that, and then it would get a service of its own.
     PWSTR user = nullptr;
@@ -43,37 +44,28 @@ std::filesystem::path home_folder() {
   return home;
 }
 
-ServiceFile::ServiceFile(const std::filesystem::path& home) {
-  // Full rights for the system, administrators and the owner. The last part keeps out programs with low rights.
+bool take_address(const std::filesystem::path& home) {
+  // Full rights for the owner. The last part keeps out programs with low rights.
   PSECURITY_DESCRIPTOR rights = nullptr;
-  check(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)S:(ML;;NRNWNX;;;ME)",
-      SDDL_REVISION_1, &rights, nullptr), "The file rights were not made");
+  check(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;OW)S:(ML;;NRNWNX;;;ME)", SDDL_REVISION_1, &rights, nullptr),
+      "The file rights were not made");
   SECURITY_ATTRIBUTES attributes{sizeof(attributes), rights, FALSE};
   // A file that is still here after a power cut can have other rights, so it goes first. The one of a running service stays.
   DeleteFileW((home / "service.txt").c_str());
-  const auto file = CreateFileW((home / "service.txt").c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ, &attributes,
+  address = CreateFileW((home / "service.txt").c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ, &attributes,
       CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-  const auto error = GetLastError();
-  LocalFree(rights);
-  if (file != INVALID_HANDLE_VALUE) {
-    file_ = file;
-    return;
-  }
+  if (address != INVALID_HANDLE_VALUE) return true;
   // Access is also denied while the file of the last service goes away.
-  SetLastError(error);
-  check(error == ERROR_FILE_EXISTS || error == ERROR_ACCESS_DENIED, "service.txt did not open");
+  check(GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ACCESS_DENIED, "service.txt did not open");
+  return false;
 }
 
-ServiceFile::~ServiceFile() {
-  if (file_) CloseHandle(file_);
-}
-
-void ServiceFile::write(const std::string& line) {
+void write_address(const std::string& line) {
   DWORD done = 0;
-  check(WriteFile(file_, line.data(), static_cast<DWORD>(line.size()), &done, nullptr), "service.txt was not written");
+  check(WriteFile(address, line.data(), static_cast<DWORD>(line.size()), &done, nullptr), "service.txt was not written");
 }
 
-std::string ServiceFile::read(const std::filesystem::path& home) {
+std::string read_address(const std::filesystem::path& home) {
   const auto file = CreateFileW((home / "service.txt").c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
       nullptr, OPEN_EXISTING, 0, nullptr);
   if (file == INVALID_HANDLE_VALUE) return {};
@@ -84,7 +76,7 @@ std::string ServiceFile::read(const std::filesystem::path& home) {
   return {text, size};
 }
 
-ServiceProcess::ServiceProcess(const std::string& program, const std::filesystem::path& home) {
+void* start_service(const std::string& program, const std::filesystem::path& home) {
   const std::filesystem::path path(std::u8string(program.begin(), program.end()));
   auto line = L"\"" + path.wstring() + L"\" serve";
   STARTUPINFOW start{sizeof(start)};
@@ -94,14 +86,12 @@ ServiceProcess::ServiceProcess(const std::string& program, const std::filesystem
   check(CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, home.c_str(), &start, &info),
       "The service did not start");
   CloseHandle(info.hThread);
-  process_ = info.hProcess;
+  return info.hProcess;
 }
 
-ServiceProcess::~ServiceProcess() { CloseHandle(process_); }
-
-std::optional<int> ServiceProcess::exit_code() const {
+std::optional<int> exit_code(void* service) {
   DWORD code = 0;
-  if (WaitForSingleObject(process_, 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(process_, &code)) return std::nullopt;
+  if (WaitForSingleObject(service, 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(service, &code)) return std::nullopt;
   return static_cast<int>(code);
 }
 

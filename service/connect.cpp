@@ -36,18 +36,17 @@ bool is_real(const std::string& line) {
 int connect(const std::string& program) {
   const auto home = home_folder();
   const auto end = std::chrono::steady_clock::now() + 40s;
-  for (std::optional<ServiceProcess> service; std::chrono::steady_clock::now() < end; std::this_thread::sleep_for(50ms)) {
-    if (const auto line = ServiceFile::read(home); is_real(line)) {
+  for (void* service = nullptr; std::chrono::steady_clock::now() < end; std::this_thread::sleep_for(50ms)) {
+    if (const auto line = read_address(home); is_real(line)) {
       std::cout << line << std::flush;
       return 0;
     }
-    if (!service) service.emplace(program, home);
-    const auto code = service->exit_code();
+    if (!service) service = start_service(program, home);
+    const auto code = exit_code(service);
     if (!code) continue;
     if (*code != another_service) throw std::runtime_error("The service ended with code " + std::to_string(*code) + ". The reason is in log.txt.");
     // Another service starts, ends or is slow. Look again, and start one when it is gone.
-    std::this_thread::sleep_for(200ms);
-    service.reset();
+    service = nullptr;
   }
   throw std::runtime_error("The service did not answer in time. This program must be able to write in its folder: " + home.string());
 }
