@@ -105,6 +105,31 @@ worker with status 200. The front stays. The test `a job goes on after a crash` 
 
 **Costs:** sound goes through a pipe once more, about 1 MB for 30 seconds. The cost in time is not measured alone.
 
+**Normal memory (measured 24 December 2026, model on the card):** Windows shows 1,400 to 1,700 MiB of private memory
+for the worker. Only 150 to 260 MiB of it are in RAM. The rest is reserved. One look after 111 jobs:
+
+| Part | Reserved | In RAM |
+|---|---|---|
+| The card driver, about as big as the card memory | 653 MiB | 24 MiB |
+| One block of the engine that was never used | 631 MiB | 0 |
+| All other parts | about 340 MiB | about 230 MiB |
+
+By its size, the unused block is the list for up to 32,768 work steps (our reading, not checked in the source of the
+engine). There is no second copy of the model in RAM. While the model loads, the worker takes up to 540 MiB of RAM for a
+moment. On the processor it keeps about 520 MiB in RAM. The front takes 2 to 7 MiB. When Windows needs RAM, it can take
+back nearly all of an idle worker. We forced this once: 1 MiB was left, and the next job took 312 ms in place of about
+190 ms.
+
+After 45 seconds of the same work, all programs together, 3 runs each:
+
+| | One app | Two apps, shared model | Two apps, own copies |
+|---|---|---|---|
+| In RAM | 227 to 230 MiB | 193 to 266 MiB | 391 to 441 MiB |
+| Reserved and in RAM | 1,596 to 1,598 MiB | 1,505 to 1,631 MiB | 3,122 to 3,178 MiB |
+
+So sharing saved RAM in every run, but how much is not sure. Our rule was: the values of one case are at most 10% or 30
+MiB apart. In RAM they were up to 73 MiB apart.
+
 **What would change it:** a year of use without one lost worker.
 
 ## 4. A local web address with the OpenAI route

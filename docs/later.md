@@ -38,6 +38,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
 | Remember which files were checked | The check runs at each load, next to the load |
 | Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
+| Make the unused reserve of the engine smaller | Windows promises 631 MiB to each loaded model that the engine never uses. That takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |
 | Try a broken card again after 1, 2, 4 … minutes | After two failures in a row the card is out until the model leaves the memory |

@@ -1,6 +1,7 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text, on Windows. Not ready for real use.
+**One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text, on Windows. Not ready for real
+use: no real app uses it yet, only our own small test apps.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
 
@@ -28,10 +29,24 @@ Card memory after 45 seconds of the same work, measured on one laptop (NVIDIA RT
 | 10 | about 6,300 MiB (ten times one, not measured) | **630 MiB** |
 
 Measured on 24 December 2026. One app: 4 runs. Two apps: 7 runs with own copies, 5 with modelkettle (one more ran on the
-processor and does not count). Ten apps: 3 runs.
+processor and does not count). Ten apps: 3 runs. Ten later runs were in these ranges or below them: 575 MiB with two
+apps, 518 MiB with ten.
 
 The second app saves 522 to 662 MiB. More apps took no extra memory. "Its own copy" is this same program, started once
-for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
+for each app. When you read these numbers, know this:
+
+- **Apps share only the same model file.** Ten apps with ten models load ten models. Two versions of one model count as
+  two. Nothing tells apps yet which version to take.
+- **With one app it saves nothing.** With two apps it saves memory only while both have the model loaded.
+- **It can cost memory.** The service keeps a model for 15 minutes after its last job. An app that frees its model at
+  once is better off without the service when no other app uses it.
+- **Normal memory (RAM) is not in the table, because our numbers were too uneven.** Two apps took 193 to 266 MiB with
+  modelkettle and 391 to 441 MiB with own copies. One app took about 230 MiB ([decision
+  3](docs/decisions.md#3-one-front-process-and-one-worker)).
+- **Sharing costs speed when apps work without a pause**, see [Limits](#limits).
+- **For two apps there is a simpler way:** each one frees its own model after some minutes without work ([decision
+  1](docs/decisions.md#1-build-our-own-small-service-for-speech-only)).
+- Each app still brings the program, 70 MB on the disk.
 
 ## What works today, and what does not
 
@@ -48,7 +63,7 @@ A *job* is one piece of sound to turn into text.
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), and a mark for a text that repeats itself (`suspect`) | **works** |
-| Linux and macOS, installers, ready programs to download | **not built yet** |
+| Linux and macOS, installers, ready programs to download, another library than Vulkan for a single card | **not built yet** |
 
 ## See it
 
@@ -132,9 +147,10 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits.
 - **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that works better with
-  another library becomes an exception. There is none today: on the one NVIDIA card that we tested, CUDA, the library of
-  NVIDIA, was about as fast in the two biggest tests. In one of them its slow answers came faster, and in two smaller
-  tests it was up to twice as fast ([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
+  another library will become an exception. That is not built yet, and we know no such card: on the one NVIDIA card that
+  we tested, CUDA, the library of NVIDIA, was about as fast in the two biggest tests. In one of them its slow answers
+  came faster, and in two smaller tests it was up to twice as fast ([decision
+  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -143,6 +159,9 @@ out on purpose: [later](docs/later.md).
 
 ## Limits
 
+- **One loaded model does one job at a time.** Two apps that worked without a pause got 287 jobs done in 45 seconds with
+  the shared model, and 445 with own copies (the middle of 3 runs each). One app alone got 271. Ten apps together got
+  280 (one run).
 - **On a busy computer a dictation can come late.** Next to the work of another app and 3D renders, 20 of 525 dictations
   came more than 0.25 s later than normal with the shared model, and 18 of 475 with own copies. In a later test it was
   none of 400, both ways. While a render kept the card full and busy, it was 22 of 200 with the shared model (worst 5.6
@@ -170,7 +189,7 @@ December 2026:
 | The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (2 runs). The card was used again about 31 s after it had room |
 | The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
 | Two apps with two different model files at the same time | 20 of 20 texts right, two loaded models. The second file was the same model with one changed letter in its description |
-| Eight hours of sound for one service, 1,088 pieces one after the other in 6 minutes | All texts right. The card memory stayed at 630 MiB. The normal memory of the worker moved between 1,610 and 1,676 MiB and did not grow |
+| Eight hours of sound for one service, 1,088 pieces one after the other in 6 minutes | All texts right, and the card memory stayed at 630 MiB. **Our limit for normal memory failed:** 67 MiB more at the end, 50 were allowed. A second run with a look every 5 seconds found no growth |
 | Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
 | Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
