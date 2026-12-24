@@ -45,7 +45,7 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 | Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs wait | **works** |
-| Word lists, a mark for a text that is probably wrong (`suspect`) | **not built yet** ([plan](docs/plan-phase-2.md)) |
+| A list of names and rare words for each job, and a mark for a text that repeats itself (`suspect`) | **works** |
 | Linux and macOS, installers, ready programs to download | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
 
 ## See it
@@ -138,8 +138,11 @@ out on purpose: [later](docs/later.md).
 - After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
   in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
   measure it.)
-- On Windows a worker that starts on a nearly full card can be slow. [Decision
-  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and what we do about it.
+- On Windows a program that loads a model on a nearly full card can become 3 to 9 times slower. One setting for Vulkan
+  stopped this in our tests: 31 of 31 starts were good ([decision
+  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
+- A word list helps, but it is no promise. With 1,000 words in the list, 63 of 71 names were right in our test, and 59
+  without a list.
 - Any program of the same user can read the key and use the service. Other users cannot read it.
 - One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
 

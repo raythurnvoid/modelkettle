@@ -91,7 +91,6 @@ std::optional<std::uint64_t> nvidia_free(const char* pci) {
   return memory.free;
 }
 
-
 // The first real graphics card with room. A graphics unit inside the processor is left out.
 ggml_backend_dev_t find_card() {
   std::string full;

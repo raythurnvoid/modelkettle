@@ -7,8 +7,8 @@ eight tests below pass. No downloads by the service, no ZIP, no installer, no ot
 with its tests, its reviews and a report.
 
 1. **The smallest real sharing.** `connect` finds or starts one service, and two programs send sound to one loaded
-   model. Tests 1 to 3. Built. It has the steps 2 and 3 of `connect` below, without versions.
-2. **The rest of the rows below.**
+   model. Tests 1 to 3. Built.
+2. **The rest of the rows below.** Built.
 3. **All eight tests, the reviews and the documents.**
 
 **Why so few rules.** The first plan had 20 rows for `connect` alone. A row stays only when it has a reason: **S** two
@@ -90,9 +90,9 @@ With administrator rights only step 2.
 - **Name:** as in the contract. Only letters, digits, `.`, `_` and `-` in each part.
 - **Search:** `hub` in the home folder of the service, `HF_HUB_CACHE`, `HF_HOME/hub`, then `.cache/huggingface/hub` in
   the home folder of the user.
-- **Check:** open the file, let others only read it, and keep it open while the model is loaded. The SHA-256 runs next to
-  the load, and no job runs before it is right. (The first plan let apps delete the file. But a worker that starts again
-  reads the file again, so it must still be the one that was checked.)
+- **Check:** open the file, let others only read it, and keep it open while the model is loaded. The SHA-256 runs next
+  to the load, and no job runs before it is right. (The first plan let apps delete the file. But a worker that starts
+  again reads the file again, so it must still be the one that was checked.)
 - **Each model leaves the memory 15 minutes after its own last job.** Else an old version of a model stays as long as
   any app uses the service.
 - **Two models:** one `Engine` for each SHA-256. They do not know each other. The second one runs on the processor when
@@ -116,30 +116,26 @@ With administrator rights only step 2.
 
 ## Worker (slice 2)
 
-- **Word list** (`hotwords`). There are two ways: `cohere_v2_set_hotwords` (simple, also in the main version of
-  CrispASR), and `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). Measure both first,
-  with 10, 100, 1,000 and 10,000 words: how many names get right, how many other words get wrong, and the time. **Rule,
-  written down before the run:** the simple way wins when it gets at least as many names right and at most one more word
-  wrong. If a long list is slow, say so before you build a way around it.
-- The list goes to the worker after the job line, before the sound, never in the command line. The pipe in `child.cpp`
-  grows from 1 to 4 MiB, so that both fit. **Set the list at the start of every job, also an empty one.**
+- **Word list** (`hotwords`). CrispASR has two ways: `cohere_v2_set_hotwords` (simple, also in its main version), and
+  `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). We measured both and took the first:
+  [decision 12](decisions.md#12-word-lists-the-simple-way).
+- The list goes to the worker after the job line, before the sound, never in the command line. **Set the list at the
+  start of every job, also an empty one.** The list can have 64,000 bytes. So it fits into the pipe of 1 MiB together
+  with 30 s of sound, and the front never waits for a worker that stands still.
 - **`suspect`.** The patch sets `hooks::suspect` in one place in `cohere_v2.cpp`: the loop `for (auto& st : done)` (line
   4289), where only the text that is kept is left. True when `excessive_repetition(st.ids)`, or when `st.ids` is as long
   as `greedy()` allows. The worker clears it before each job and sends it with `done`.
 - **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)):
   1. The front sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1` (built in slice 1, because test 1 measures the memory with
      it).
-  2. The worker reads the Windows counter `\GPU Process Memory(pid_<own number>_*)\Shared Usage` with PDH before the
-     line `ready` and after each job. More than half of the size of the model file: the line says `"slow":true`. Not
-     `QueryVideoMemoryInfo`: it does not see it.
-  3. Still slow after 5 minutes, 2,000 MiB of the card free and no job waits: the front starts a new worker. This is no
-     failure of the card.
+  2. No check for a slow start, and no new worker because of one. With the switch, 31 of 31 starts on a nearly full card
+     were good. So nothing real can show that a check works. [later.md](later.md) says what we lose.
 
 | Row | Why | Test | Turn off to prove it |
 |---|---|---|---|
 | A word list changes only its own job | W: else the names of one app get into the text of the other | A job with a list, then the same job without: the text of a new worker. Again with a stop in the first job | The empty list: the word stays |
+| The largest job does not block the front | W: else one worker that stands still stops all apps | The worker freezes. Then 30 s of sound and the longest list: the processor does it | A smaller pipe: it never comes back |
 | A public clip with a rare name, 5 times with and without the list, on the card and the processor | P | The name is right with the list | - |
-| The check finds a slow start, and it does not stay | P: 15 of 38 starts on a nearly full card were slow | The real card with 1,050 to 1,550 MiB free, a build without the switch. Then a fake worker that says `"slow":true` once | The check. The new start |
 | The switch works | P | The same card, 12 starts, none slow | The switch: 15 of 38 were slow |
 | Text and word times stay the same | W | All clips of the comparison, card and processor | - |
 

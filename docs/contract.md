@@ -22,7 +22,8 @@ Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) with it
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
    can take up to 60 seconds. An exit code other than 0 means an error. The reason is on the error output, or in
-   `log.txt` in the folder `.modelkettle` in the user's home folder. (`pid` is the number of the process. Do not end it.)
+   `log.txt` in the folder `.modelkettle` in the user's home folder. (`pid` is the number of the process. Do not end
+   it.)
 2. **Before each job, check that it is still the real service.** Make a nonce: 32 random hex characters, new each time.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
@@ -63,8 +64,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   another model instead.**
 - Your app gets the file first, into the user's normal Hugging Face folder (`HF_HUB_CACHE`, `HF_HOME/hub` or
   `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`. If your app keeps it in another place,
-  put a hard link there. (A hard link is a second name for the same file and uses no extra space.) A service with its own
-  `MODELKETTLE_HOME` looks into `hub` in that folder first.
+  put a hard link there. (A hard link is a second name for the same file and uses no extra space.) A service with its
+  own `MODELKETTLE_HOME` looks into `hub` in that folder first.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
 - While a model is loaded, nobody can change or delete its file, and also not the file behind a hard link.

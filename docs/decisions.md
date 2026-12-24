@@ -11,11 +11,8 @@ card.
 **First: is it worth it?** Not for the memory of two apps alone. Two apps on one service took 630 to 667 MiB of card
 memory. Two copies of this program took 1,189 to 1,292 MiB for the same work. So sharing saved 522 to 662 MiB (measured,
 test 1). It saves that only while both apps use the model, and nothing in the rest of the day. The apps of today have
-copies of their own. The second app frees 433 to 603 MiB when it gives up its copy (phase 4, measured size of that
-copy), and the shared copy can take up to about 80 MiB more than the copy of the first app (estimate). Both copies fit
-on this card while nothing else fills it (about 6,100 of 8,188 MiB, with a text model of another app). For two apps
-alone we would not build it. We build it as an open project for many apps: ten apps on one service took 630 MiB, no more
-than one app.
+other copies than this program, so phase 4 measures again what they save. For two apps alone we would not build it. We
+build it as an open project for many apps: ten apps on one service took 630 MiB, no more than one app.
 
 | # | Choice |
 |---|---|
@@ -30,6 +27,7 @@ than one app.
 | 9 | [The processor as the backup, inside the service](#9-the-processor-as-the-backup-inside-the-service) |
 | 10 | [The apps bring the program](#10-the-apps-bring-the-program) |
 | 11 | [Apache-2.0](#11-apache-20) |
+| 12 | [Word lists: the simple way](#12-word-lists-the-simple-way) |
 
 ## 1. Build our own small service, for speech only
 
@@ -55,23 +53,22 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 **We tried CrispASR** (version 0.8.61, processor, one public clip of 9 seconds). It gave the same text as our engine,
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
-1,650 new lines (estimate), and its owner decides. Our own way is less work so far. The first sharing on Windows took
-163 more lines in the program, 85 in the examples and 269 in the tests (counted without comments and empty lines). The
-rest of phase 2 comes on top. The first estimate was 1,000 to 1,500 lines, from before we cut the plan.
+1,650 new lines (estimate), and its owner decides. Our own program had the order of jobs, the stop and the backup
+already, in 910 lines. The sharing on Windows took 373 more, 99 in the examples and 532 in the tests (counted without
+comments and empty lines).
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
 our patch gets small. We have not asked the owner of CrispASR anything.
 
-Today we build an older copy of CrispASR with extra parts for Kiita. Maybe the word list needs them: phase 2 compares
-two ways. Without them we could follow the main version.
+Today we build an older copy of CrispASR with extra parts for Kiita. Our word list does not need them ([decision
+12](#12-word-lists-the-simple-way)). So later we may be able to follow the main version.
 
-**Or no service at all:** each app unloads its own copy after some minutes without work. That frees 433 to 603 MiB in
-the rest of the day, when sharing frees nothing. It saves nothing while both apps work, and the first dictation after a
-break waits 1.3 to 3 s for the model, or uses the processor. **For two apps this is the cheapest way.**
+**Or no service at all:** each app unloads its own copy after some minutes without work. That frees the card for the
+rest of the day, as the service does too. It saves nothing while both apps work, and the first dictation after a break
+waits 1.3 to 3 s for the model, or uses the processor. **For two apps this is the cheapest way.**
 
-**Costs:** the lines above and the rest of phase 2, and 200 to 300 lines in the first two apps (estimate). Then years of
-care: new versions of the engine, new cards, security. Each change needs the eight tests of the plan and a check in each
-app.
+**Costs:** the lines above, and 200 to 300 lines in the first two apps (estimate). Then years of care: new versions of
+the engine, new cards, security. Each change needs the eight tests of the plan and a check in each app.
 
 **What would change it:** CrispASR gets an order of jobs, a stop and a background mode: then we use it and end this
 project. Or audio.cpp or llama.cpp gets all that and Kiita. Or no second app uses the service three months after phase
@@ -82,7 +79,7 @@ known.
 
 ## 2. C++, one program
 
-**Chosen:** C++20. The front and the worker are one program. Our own code is 1,073 lines (without comments and empty
+**Chosen:** C++20. The front and the worker are one program. Our own code is 1,283 lines (without comments and empty
 lines). It uses 12,800 lines of CrispASR and a web library of 26,000 lines,
 [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT), which Lemonade and CrispASR use too.
 
@@ -93,8 +90,7 @@ work.
 **Costs:** memory bugs are possible in the part that reads requests. So the front stays small, takes only one sound
 format, and refuses everything else. cpp-httplib had [23 published security
 notes](https://github.com/yhirose/cpp-httplib/security/advisories); none names our version 0.71.0. (0.72.0 is newer. Its
-security fixes are for TLS, which we do not use.) Somebody has to watch that list. A test with random broken requests is
-still missing.
+security fixes are for TLS, which we do not use.) Somebody has to watch that list. A test sends 1,000 broken requests.
 
 **What would change it:** a memory bug that a stranger can reach in the front.
 
@@ -128,8 +124,8 @@ needs the key, and a web page does not know it. The library also shares its port
 that off.
 
 **Limit:** each waiting job holds one of the 128 threads of the web library. So at most 48 jobs wait, and the next one
-must ask again. (With 48 waiting jobs and 64 threads, 60 slow connections held up the proof for 5.9 s.
-With 128 threads it took 2 ms. Measured with a small copy of the front.)
+must ask again. (With 48 waiting jobs and 64 threads, 60 slow connections held up the proof for 5.9 s. With 128 threads
+it took 2 ms. Measured with a small copy of the front.)
 
 **What would change it:** a common local address for AI models that many apps support.
 
@@ -186,8 +182,8 @@ must get the same file.
 different files with the same name, or one app changes the text quality of the other with an update.
 
 **Costs:** long names, and two apps with different versions of a model load two copies. A new model version saves memory
-only when both apps move to it. The hash of 367 MB takes 0.2 to 1.7 s with the file in memory (from published speeds,
-not measured), so the service does it only when the file is new or changed.
+only when both apps move to it. The hash of 367 MB takes 0.43 to 0.48 s (4 runs, the file was in the memory of the
+computer). It runs next to the load of the model, which takes longer.
 
 **What would change it:** nothing for the name. Many files per model need one more rule.
 
@@ -275,7 +271,7 @@ empty today: on the one card that we tested, CUDA was not faster in the two bigg
   MB), NVIDIA's own license terms, and 330 MiB more card memory. It does nothing for AMD and Intel cards, so we need
   Vulkan in any case.
 - CUDA only when an app on the computer has the files already. Then the same card works in two ways on two computers,
-  and sharing saves only 100 to 300 MiB, not 433 to 603.
+  and each copy takes 330 MiB more.
 
 **Proof (measured).** The card had room, and other programs ran too. First three rows: the middle of 45 pieces, 22
 December. Next three: 20 fresh starts each, 23 December, the same clip of 30 seconds six times per start. Last row: two
@@ -295,21 +291,20 @@ So both are about the same in the middle, and the slow answers are slower on Vul
 worse (4.0 to 4.3 s): one piece took 4.6 s, most likely because the driver built its programs. The engine does that at
 its start. Background jobs were as fast as others in a short run (24 pieces).
 
-**Two smaller tests say something else.** CUDA was about twice as fast there: 255 against 436 ms for 10 s of sound (an
-older test program with normal priority, 24 pieces), and 334 against 692 ms for 30 s (12 pieces). A render or the
-priority can be the reason. In the second test a new Vulkan worker had the same slow times and then went down to 305 to
-380 ms by itself. We do not know more.
+**Two older and smaller tests say something else** (24 and 12 pieces): CUDA was about twice as fast there. A render or
+the priority of the test program can be the reason. In the second one a new Vulkan worker was slow too and then got fast
+by itself. We do not know more.
 
 **The problem of Vulkan on Windows: slow starts.** When the card is nearly full while the model loads, Windows can put
 the model into the memory of the computer. The card library does not notice. The program then works, but 3 to 9 times
 slower. It stays slow while the card is nearly full (23 seconds in the longest test, with 1,090 MiB free). When the card
 had room again, Windows moved the model back by itself, and it was fast again. We saw this two times.
 
-| Free card memory just before the start | Vulkan as it is | Vulkan with the switch (point 1 below) |
+| Free card memory just before the start | Vulkan as it is | Vulkan with the switch (below) |
 |---|---|---|
 | 3,000 MiB or more | 0 of 27 slow | 0 of 5 slow |
 | 1,650 to 3,000 MiB | 0 of 2 slow | not tested |
-| 1,050 to 1,650 MiB | **15 of 38 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 19 slow** |
+| 1,050 to 1,650 MiB | **15 of 38 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 31 slow** |
 
 - In the test runs that had both kinds in turns, on the nearly full card: 8 of 25 slow without the switch, 0 of 19 with
   it.
@@ -324,21 +319,18 @@ had room again, Windows moved the model back by itself, and it was fast again. W
   speed there.
 - CUDA was never slow in 24 starts, but all of them had more than 2,200 MiB free.
 
-**What we do about it** *(point 1 is built, points 2 and 3 are not)*:
+**What we do about it:** we set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the
+processor cannot see. It costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The
+slowest start with it took 771 ms, with a render on the card. The text stayed the same: 34 clips, 789 words, no
+difference. The finished service had 12 good starts of 12 on the nearly full card (24 December). In 3 more tries another
+program took the rest of the card first, and the processor did the first job.
 
-1. Set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It
-   costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The slowest start with it took
-   771 ms, with a render on the card. The text stayed the same: 34 clips, 789 words, no difference.
-2. Check after each start and after each job. The worker reads the Windows counter "GPU Process Memory, Shared Usage" of
-   itself. More than half of the model size means that it is slow. In a test copy it saw 3 of 3 slow starts about a
-   second before the program was ready, and gave no false alarm in 6 good starts. One reading takes less than 1 ms. (The
-   function made for this,
-   [`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
-   does not see it: it said 54 MiB when the counter said 404.)
-3. A slow worker goes on. For 30 s of sound it took 0.9 to 2.4 s, and the processor takes 1.3 to 4.2 s for 27 s. For 4 s
-   of sound it took 0.3 to 0.4 s and for 10 s 0.7 s (one start), and the processor takes 0.6 s and 0.9 to 1 s. Most
-   likely Windows moves it back when the card has room. If it is still slow after 5 minutes with 2,000 MiB free, and no
-   job waits, the service starts a new one.
+**What we do not do:** look for slow starts and start again. We planned it: the Windows counter "GPU Process Memory,
+Shared Usage" shows a slow start (3 of 3 in a test copy, no false alarm in 6 good starts). But with the switch there was
+no slow start left, so only a made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s for 30 s of
+sound, and the processor takes 1.3 to 4.2 s for 27 s. (The function made for this,
+[`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
+does not see a slow start: it said 54 MiB when the counter said 404.)
 
 **Or** a higher limit for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the
 processor then works more often: on a normal evening this computer has about 1,300 MiB free.
@@ -348,8 +340,8 @@ processor then works more often: on a normal evening this computer has about 1,3
 **Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory, and then the processor
 does the work.
 
-**What would change it:** slow starts that the switch and the check do not catch. Or a card where Vulkan gives wrong
-text or half the speed of CUDA: that card gets its line in the table, and the files as an extra download.
+**What would change it:** slow starts with the switch. Or a card where Vulkan gives wrong text or half the speed of
+CUDA: that card gets its line in the table, and the files as an extra download.
 
 ## 9. The processor as the backup, inside the service
 
@@ -375,7 +367,7 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   25 s. After a driver update it does this again (not tested), so we allow a minute.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- Today a card is left out after two failures, until the program ends. Phase 2 changes that.
+- After two failures in a row a card is left out until the service ends. A good job on the card sets the count back.
 - A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. The program itself takes 500
   to 681 MiB, or up to 980 MiB and more with CUDA. We ask the NVIDIA driver for the free memory, because on Windows the
   card libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).
@@ -427,3 +419,45 @@ MIT in another. We ship both texts. The model itself is Apache-2.0 and is not pa
 have their own terms and never come with this repo. We are not lawyers.
 
 **What would change it:** a part that we need with another license.
+
+## 12. Word lists: the simple way
+
+**Chosen:** the app sends names and rare words with a job (`hotwords`). Each step of the text gets a small plus for
+these words. The main version of CrispASR has this too.
+
+**Else:** the *spotter* of the Kiita copy of CrispASR. It first looks for the words in the sound, and gives the model
+the ones that it seems to hear. Or the checked spotter: it writes the text two times and keeps a name only when the rest
+stays the same. We used the settings of CrispASR's own program.
+
+**Proof (measured, 24 December).** 87 public clips (FLEURS, English and Italian, 912 s), with 71 names. The list of a
+clip has its own names and other names from the same data, up to the number below. A render used the card too.
+
+| List | Way | Names right, of 71 | Other words wrong | One clip (middle) |
+|---|---|---|---|---|
+| None | | 59 | 77 | 171 ms |
+| 10 words | **simple** | 64 | 71 | 175 ms |
+| | spotter | 65 | 70 | 151 ms |
+| 100 words | **simple** | 63 | 72 | 154 ms |
+| | spotter | 65 | 71 | 188 ms |
+| 1,000 words | **simple** | 63 | 73 | 165 ms |
+| | spotter | 64 | 73 | 219 ms |
+| | checked spotter | 65 | 71 | 392 ms |
+| 2,000 words | **simple** | 62 | 75 | 197 ms |
+| | spotter | 61 | 78 | 270 ms |
+| 5,000 words | **simple** | 62 | 74 | 195 ms |
+
+**The rule was not clear enough, and you should know it.** We wrote it before the first run: the simple way wins when it
+finds at least as many names and has at most one more other word wrong. It did not say for which length of the list. Up
+to 1,000 words the spotter finds one or two names more, so there it wins. With 2,000 words it finds one less. We took
+the simple way for three reasons:
+
+- It never lost a name that was right without a list. The spotter lost one with 2,000 words. So an app cannot make its
+  text worse in this way when its list grows.
+- The spotter costs up to 73 ms for each clip. With the simple way we saw no clear difference. Only the list itself
+  takes time: 10 ms for 1,000 words, 46 ms for 5,000.
+- We need less code, and it is in the main version.
+
+**Costs:** one or two of 71 names. And a list also makes mistakes: a word of the list can take the place of a word that
+sounds like it. So an app sends the names that can come, not a dictionary.
+
+**What would change it:** a test with real names of users where the spotter finds clearly more.
