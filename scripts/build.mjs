@@ -17,7 +17,7 @@ if (process.platform === 'win32') {
   const where = process.env['ProgramFiles(x86)'] + '/Microsoft Visual Studio/Installer/vswhere.exe'
   const studio = execFileSync(where, ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], { encoding: 'utf8' }).trim()
   if (!studio) throw Error('Install the Visual Studio 2022 build tools with the C++ workload.')
-  const lines = execFileSync('cmd.exe', ['/d', '/s', '/c', `""${studio}\\Common7\\Tools\\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && set"`], { encoding: 'utf8', windowsVerbatimArguments: true })
+  const lines = execFileSync('cmd.exe', ['/d', '/s', '/c', `""${studio}\\Common7\\Tools\\VsDevCmd.bat" -arch=x64 -host_arch=x64 >nul && set"`], { encoding: 'utf8', windowsVerbatimArguments: true, stdio: ['ignore', 'pipe', 'ignore'] })
   env = Object.fromEntries(lines.split(/\r?\n/).filter((line) => line.indexOf('=') > 0).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
   tools = studio + '/Common7/IDE/CommonExtensions/Microsoft/CMake/'
 }

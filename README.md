@@ -15,8 +15,7 @@
 ```
 
 Nothing leaves the computer. The apps do not know each other. Every app brings the same program, but only one service
-runs. The [contract](docs/contract.md) is open: any app in any language can use the service, and any program that
-follows the contract can be the service.
+runs. The [contract](docs/contract.md) is open: any app in any language can use the service.
 
 ## What it saves
 
@@ -50,17 +49,17 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 
 ## See it
 
-Build it (below) and get the [model file](https://huggingface.co/cattworks/kiita-nano-gguf)
-`kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf` (367 MB). Take any WAV file with 16 kHz, one channel, 16 bit and at most
-30 seconds. Then run this in two terminals:
+Build it (below) and get the [model
+file](https://huggingface.co/cattworks/kiita-nano-gguf/resolve/3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf)
+(367 MB). Take any WAV file with 16 kHz, one channel, 16 bit and at most 30 seconds. Then run this in two terminals:
 
 ```
 node examples/app.mjs build/install/modelkettle.exe <model.gguf> <sound.wav>
 ```
 
-Each line ends with the text of your sound. The first line takes about 3 seconds, because the model loads. The very
-first time on a computer the card can need up to a minute, and the lines say `cpu` until then. Some later lines of a
-real run:
+Each line ends with the start of the text of your sound. The first line takes about 3 seconds, because the model loads.
+The very first time on a computer the card can need up to a minute, and the lines say `cpu` until then. Some later lines
+of a real run:
 
 ```
 terminal 1 | http://127.0.0.1:54206  190 ms on vulkan  |  card: 636 MiB in 1 loaded model(s)  |  …
@@ -76,9 +75,13 @@ terminal 3 | http://127.0.0.1:54314  125 ms on vulkan  |  card: 1,132 MiB in 2 l
 
 A new copy starts with 502 MiB and grows to about 630 MiB with its work.
 
+To remove everything: wait 15 minutes, then delete `.modelkettle` in your home folder and the folders
+`modelkettle-own-…` in the temp folder.
+
 ## Use it from an app
 
-Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
+Copy the folder `build/install` into your app and name it `modelkettle`. Put nothing else in it: `connect` copies the
+whole folder. Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
 [contract](docs/contract.md) has all rules.
 
 ```js
@@ -94,17 +97,18 @@ const { text, words } = await client.transcribe(await readFile('speech.wav'), {
 ```
 
 The service looks for this file in the Hugging Face folder of the user. When it is not there, `transcribe` gives an
-error with `status` 409. If your app has the file in another place, call `shareModel(file, name)` then, and send the
-sound again. It makes a second name for the same file, which needs no extra space. Only where Windows does not allow
-that, it makes a copy. When the service does not start, the reason is in the error or in `log.txt`, in the folder
-`.modelkettle` in your home folder.
+error with `status` 409. If your app has the file in another place, call `shareModel(file, name)` then, with the same
+name as in `model`, and send the sound again. It makes a second name for the same file, which needs no extra space. Only
+where Windows does not allow that, it makes a copy. When the service does not start, the reason is in the error or in
+`log.txt`, in the folder `.modelkettle` in your home folder.
 
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
 2. Before each job it checks that the program at this address is still the service. Without this check, another program
    could get the sound.
-3. When the service is gone, it connects again and sends the sound again.
+3. When the service is gone, it connects again and sends the sound again. After two lost connections with the same sound
+   it gives an error.
 
 What your app still does: it keeps the sound until it has the text. It tells the user when `transcribe` gives an error,
 and when a `live` text is not there after 10 seconds.
@@ -161,14 +165,16 @@ out on purpose: [later](docs/later.md).
 
 ## Build
 
-Windows: Visual Studio 2022 build tools with C++ and CMake. Node 22 runs the script. It downloads about 115 MB of fixed
-versions and checks their SHA-256.
+Windows: Git, and the Visual Studio 2022 Build Tools with the workload *Desktop development with C++*. Node 22 or newer
+runs the script. It downloads about 115 MB of fixed versions and checks their SHA-256. Then it builds and runs the
+tests, which takes two to three minutes. When a test fails, it installs nothing.
 
 ```
 node scripts/build.mjs
 ```
 
-The program is then in `build/install`. [AGENTS.md](AGENTS.md) has the working rules of this repo.
+The program is then in `build/install`. A build in another folder needs no second download: `--build <folder>
+--downloads build/downloads`. [AGENTS.md](AGENTS.md) has the working rules of this repo.
 
 ## License
 

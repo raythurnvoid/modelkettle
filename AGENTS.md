@@ -27,7 +27,8 @@ system gets its download in `cmake/downloads.cmake` and its folder rule in `cmak
 
 ## Build and test
 
-`node scripts/build.mjs --build <folder outside the repo>` does all steps. `--downloads <folder>` reuses files.
+`node scripts/build.mjs` does all steps. `--build <folder>` builds in another folder, `--downloads <folder>` reuses
+files.
 
 - Set `MODELKETTLE_HOME` to a new folder when you try your build. `connect` starts the copy in `versions/<x.y.z>/`, so
   without a new folder or a new version number you run the old program.
@@ -48,6 +49,8 @@ system gets its download in `cmake/downloads.cmake` and its folder rule in `cmak
 - `GGML_VK_DISABLE_COOPMAT2=1` is set in the front, because a worker can not set it for its own card library.
 - A worker is a child of the front and never outlives it.
 - A change of what apps see is a change of `docs/contract.md` in the same commit.
+- An old `connect` must be able to start a new service. So a change of the files in `.modelkettle` or of the command
+  line needs a new folder name.
 
 ## Rules for the repo
 

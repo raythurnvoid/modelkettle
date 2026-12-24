@@ -6,12 +6,12 @@
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
 address. All apps ship the same program, but only one service runs.
 
-**Words.** *Service*: the program that holds the models. Any program that follows this page can be the service. *Job*:
-one piece of sound to turn into text.
+**Words.** *Service*: the program that holds the models. *Job*: one piece of sound to turn into text.
 
 ## 1. Connect
 
-Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) with its own files and changes nothing in it.
+Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) as a folder of its own. Change nothing in it
+and put nothing else in it: `connect` copies the whole folder.
 
 1. **Run `modelkettle connect` from your copy** (Windows: `modelkettle.exe connect`). It finds the service of this user,
    or starts it. Run it once, before the first job, and again only when this page says so. It prints one line and ends:
@@ -38,7 +38,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 - It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when it is not there, and
   starts the newest version. When that one does not start, it takes the next older one. (`MODELKETTLE_HOME` names
-  another folder, for an app that wants its own service.)
+  another folder in place of `.modelkettle`, with its full path, for an app that wants its own service.)
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
   app. A model leaves the memory 15 minutes after its last job, and the service ends with the last model. No app can end
@@ -70,15 +70,16 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   in the Hugging Face folder. (A hard link is a second name for the same file and uses no extra space. It must name the
   file itself, not a link.) When Windows refuses the link, for example on another drive or for a file in `C:\Program
   Files`, copy the file.
-- Give it a new name there first, then rename it over the old one, so that other apps always find a file. When the next
-  job gives 409 too, do it once more: the service can hold a wrong file for a moment.
+- Give it a new name there first, then rename it over the old one, so that other apps always find a file. When Windows
+  refuses the rename, the service is still using the old file: delete the new name and send the job. When that gives 409
+  too, do it all once more.
 - When your app deletes its model file, delete the name in `.modelkettle/hub` too, else the file stays on the disk. An
   app that still needs it gets 409 and puts its own file there.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. Your app can still
   delete its own name of the file.
-- Draft 0.1 loads only files of Kiita Nano. With another model, each job gets 503. Do not send it again.
+- Draft 0.1 loads only files of Kiita Nano. Do not name another model: each job gets 503, for ever.
 
 ## 4. Speech to text
 
@@ -88,7 +89,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 |---|---|
 | `file` | WAV, 16,000 Hz, one channel, 16 bit, at most 30 seconds, sent as a file with a file name. Cut longer sound at pauses |
 | `model` | See part 3 |
-| `language` | For example `en`. Left out, or `auto`: automatic |
+| `language` | `ar de el en es fr it ja ko nl pl pt vi` or `zh`. Left out, or `auto`: automatic |
 | `response_format` | `verbose_json` gives the answer below. `json` (default) is the same without `words` |
 | `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
@@ -104,9 +105,10 @@ never ignored in silence.** A setting changes nothing for other jobs.
  "service":{"device":"vulkan","suspect":false,"run_ms":84}}
 ```
 
-`device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you asked for, or `auto`. `suspect` true means:
-the text repeats itself, or the model did not stop by itself. It can be wrong or empty, also when someone spoke.
-`run_ms` is how long the job ran, without the time it waited. When it was stopped, only the last run counts.
+`duration`, `start` and `end` are in seconds. `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you
+asked for, or `auto`. `suspect` true means: the text repeats itself, or the model did not stop by itself. It can be
+wrong or empty, also when someone spoke. `run_ms` is how long the job ran, without the time it waited. When it was
+stopped, only the last run counts.
 
 ## 5. Order of jobs
 
@@ -151,8 +153,7 @@ Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}
 ## 7. Versions
 
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
-folder name in place of `.modelkettle`, so old and new apps never meet. The same is true for the files in that folder:
-an old `connect` must be able to start a new service.
+folder name in place of `.modelkettle`, so old and new apps never meet.
 
 **Not in draft 0.1:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists

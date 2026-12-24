@@ -33,6 +33,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)) |
 | Answer waiting jobs when the service ends | It ends only when no job is there |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
+| Describe `service.txt`, its lock and the exit codes in the contract | Only our program can be the service. For the apps nothing changes |
 | **Models** | |
 | Remove model files that no app uses, after 30 days | An app that is removed without deleting its name in `.modelkettle/hub` leaves the file on the disk (367 MB) |
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
