@@ -24,7 +24,7 @@ Answer Models::run(const std::string& name, Request request, const std::function
       path = std::filesystem::canonical(hub / ("models--" + part[1].str() + "--" + part[2].str()) / "snapshots" / part[3].str() / part[4].str(), missing);
       if (!missing && (file = hold_file(path))) break;
     }
-    if (!file) return {.status = 409, .text = "The model file is not in the Hugging Face folder of the user, or another program writes it.", .param = "model"};
+    if (!file) return {.status = 409, .text = "The model file is not in .modelkettle/hub or the Hugging Face folder of the user, or another program writes it.", .param = "model"};
     // The model loads during the check, so the check costs no time.
     auto right = std::async(std::launch::async, [file, sha256] { return sha256_of(file.get()) == sha256; }).share();
     const auto text = [](const std::filesystem::path& path) {

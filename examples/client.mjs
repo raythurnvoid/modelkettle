@@ -28,16 +28,20 @@ function request(url, options, body) {
 // no extra space. Both folders must be on the same drive. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {
   const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
-  const home = process.env.MODELKETTLE_HOME ?? path.join(os.homedir(), '.modelkettle')
+  // Not os.homedir(): the app can have another USERPROFILE than the service.
+  const home = process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homedir, '.modelkettle')
   const place = path.join(home, 'hub', `models--${owner}--${repo}`, 'snapshots', commit, base)
+  const next = place + '.' + randomBytes(8).toString('hex')
   fs.mkdirSync(path.dirname(place), { recursive: true })
   try {
-    // The file of another app can be there, and that app can have changed it.
-    fs.rmSync(place, { force: true })
-    fs.linkSync(file, place)
+    // The file of another app can be there, and it can be wrong. It goes only when the new one is ready.
+    fs.linkSync(fs.realpathSync(file), next)
+    fs.renameSync(next, place)
   } catch (error) {
-    // The service holds a file that it uses, and it has checked that one.
+    // The file there can be right: the service checks it, and nobody can replace it while the service uses it.
     if (!fs.existsSync(place)) throw error
+  } finally {
+    fs.rmSync(next, { force: true })
   }
 }
 

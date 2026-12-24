@@ -174,10 +174,10 @@ Windows gives the right to the computer, and the user is locked out. This happen
 
 ## 6. A model is a file with a SHA-256
 
-**Chosen:** `owner/repo@<commit>/<file>#sha256:<hash>`. The service never uses another model. It looks in the Hugging
-Face folder of the user, because other programs put their models there too. It checks the hash at each load, and no job
-runs before the hash is right. While a model is loaded, nobody can change or delete its file: a worker that starts again
-must get the same file.
+**Chosen:** `owner/repo@<commit>/<file>#sha256:<hash>`. The service never uses another model. It looks first in its own
+folder, where an app can put a hard link to its file, and then in the Hugging Face folder of the user, because other
+programs put their models there too. It checks the hash at each load, and no job runs before the hash is right. While a
+model is loaded, nobody can change its file: a worker that starts again must get the same one.
 
 **Else:** short names such as `kiita` or `latest`, as Ollama and LM Studio do. Easier to type. But then two apps mean
 different files with the same name, or one app changes the text quality of the other with an update.

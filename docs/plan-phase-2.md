@@ -119,9 +119,9 @@ the same for all apps on this computer.
 2. A dictation app that runs its own copy with CUDA today keeps it until tests 3 and 5 pass with the service on its
    computer. Until then **nothing is saved**, and both copies are on the card.
 3. Then it gives up its own copy for this model. It can go on using its CUDA files for other models.
-4. When a test shows a card that needs CUDA, that card gets a line in the table of the service, and the CUDA files
-   become an extra download for this card (phase 3). All apps then get CUDA from the service. The copy needs about 330
-   MiB more than with Vulkan.
+4. When a test shows a card that needs CUDA, that card becomes an exception in the service, and the CUDA files become an
+   extra download for it (phase 3). All apps then get CUDA from the service. The copy needs about 330 MiB more than with
+   Vulkan.
 
 ## Open points
 

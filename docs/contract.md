@@ -63,14 +63,19 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - Always the exact file, no short names. The service checks the SHA-256 each time it loads the file. **It never uses
   another model instead.**
 - Your app gets the file first, into the user's normal Hugging Face folder (`HF_HUB_CACHE`, `HF_HOME/hub` or
-  `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`.
+  `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`. The two settings are those of the user,
+  not of your app.
 - If your app keeps the file in another place, put a hard link to it into `.modelkettle/hub`, with the same folders
-  below `hub`. The service looks there first. (A hard link is a second name for the same file and uses no extra space.)
-  Another file there: replace it with yours. If that is refused, the service uses it, so it is the right one.
+  below `hub`. The service looks there first. (A hard link is a second name for the same file and uses no extra space.
+  It must name the file itself, not a link. On another drive: copy the file.) Give it a new name there first, then
+  rename it over the old one, so that other apps always find a file. When Windows refuses the rename, the service is
+  using the old file.
+- **After a 409, do the same, also when your file is in the Hugging Face folder.** A wrong file in `.modelkettle/hub`
+  hides the right one. When the next job gives 409 too, do it once more: the service can hold a wrong file for a moment.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
 - While a model is loaded, nobody can change its file, under any of its names, or delete the name that the service uses.
-- Draft 0.1 loads only files of Kiita Nano. With another model, each job gets 503.
+- Draft 0.1 loads only files of Kiita Nano. With another model, each job gets 503. Do not send it again.
 
 ## 4. Speech to text
 
@@ -78,14 +83,14 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 | Field | Meaning |
 |---|---|
-| `file` | WAV, 16,000 Hz, one channel, 16 bit, at most 30 seconds. Cut longer sound at pauses |
+| `file` | WAV, 16,000 Hz, one channel, 16 bit, at most 30 seconds, sent as a file with a file name. Cut longer sound at pauses |
 | `model` | See part 3 |
 | `language` | For example `en`. Left out, or `auto`: automatic |
 | `response_format` | `verbose_json` gives the answer below. `json` (default) is the same without `words` |
 | `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
-| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes. A new line counts as two. Do not use `^`, the model reads it as a weight |
+| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes. A new line can count as two. Do not use `^`, the model reads it as a weight |
 
 A field that is not in this table or comes two times, or a value that the model cannot do, gives error 400. **It is
 never ignored in silence.** A setting changes nothing for other jobs.

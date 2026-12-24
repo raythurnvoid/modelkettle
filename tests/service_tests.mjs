@@ -269,6 +269,8 @@ const tests = {
   },
   async 'only the file with the right SHA-256 is used'() {
     const client = new Client(program), refused = { status: 409, param: 'model' }
+    shareModel(path.join(folder, 'none.gguf'), model.name)
+    assert(fs.existsSync(model.place), 'an app without the file leaves the file of another app there')
     await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace('model.gguf', 'none.gguf').replace(/.{8}$/, '00000000') }), refused)
     await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace(/.{8}$/, '00000000') }), refused, 'the same file name with another SHA-256')
     fs.writeFileSync(model.place, 'onx')
