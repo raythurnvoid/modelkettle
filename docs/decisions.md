@@ -56,7 +56,7 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
 1,650 new lines (estimate), and its owner decides. Our own way is less work so far. The first sharing on Windows took
-163 more lines in the program, 85 in the examples and 266 in the tests (counted without comments and empty lines). The
+163 more lines in the program, 85 in the examples and 269 in the tests (counted without comments and empty lines). The
 rest of phase 2 comes on top. The first estimate was 1,000 to 1,500 lines, from before we cut the plan.
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
