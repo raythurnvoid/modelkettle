@@ -169,6 +169,7 @@ December 2026:
 | The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (2 runs). The card was used again about 31 s after it had room |
 | The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
 | Two apps with two different model files at the same time | 20 of 20 texts right, two loaded models. The second file was the same model with one changed letter in its description |
+| Eight hours of sound for one service, 1,088 pieces one after the other in 6 minutes | All texts right. The card memory stayed at 630 MiB. The normal memory of the worker moved between 1,610 and 1,676 MiB and did not grow |
 | Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
 | Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
