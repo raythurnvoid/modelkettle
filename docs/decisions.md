@@ -54,9 +54,9 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 **We tried CrispASR** (version 0.8.61, processor, one public clip of 9 seconds). It gave the same text as our engine,
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
-1,650 new lines, and its owner decides. Our own front takes about 1,000 to 1,500 more lines (both estimates). Our
-estimate covers only Windows, and it is from before `connect` and its repair were planned. So our own way is most likely
-not less work. We choose it because we decide.
+1,650 new lines (estimate), and its owner decides. Our own way is less work so far. The first sharing on Windows took
+166 more lines in the program, 84 in the example and 238 in the tests (counted without comments and empty lines). The
+rest of phase 2 comes on top. The first estimate was 1,000 to 1,500 lines, from before we cut the plan.
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
 our patch gets small. We have not asked the owner of CrispASR anything.
@@ -68,9 +68,9 @@ two ways. Without them we could follow the main version.
 the rest of the day, when sharing frees nothing. It saves nothing while both apps work, and the first dictation after a
 break waits 1.3 to 3 s for the model, or uses the processor. **For two apps this is the cheapest way.**
 
-**Costs:** 1,000 to 1,500 more lines here, most likely more, 700 to 1,000 for tests and an example, and 200 to 300 in
-the first two apps (estimates). Then years of care: new versions of the engine, new cards, security. Each change needs
-the eight tests of the plan and a check in each app.
+**Costs:** the lines above and the rest of phase 2, and 200 to 300 lines in the first two apps (estimate). Then years of
+care: new versions of the engine, new cards, security. Each change needs the eight tests of the plan and a check in each
+app.
 
 **What would change it:** CrispASR gets an order of jobs, a stop and a background mode: then we use it and end this
 project. Or audio.cpp or llama.cpp gets all that and Kiita. Or no second app uses the service three months after phase
@@ -81,7 +81,7 @@ known.
 
 ## 2. C++, one program
 
-**Chosen:** C++20. The front and the worker are one program. Our own code is 910 lines (without comments and empty
+**Chosen:** C++20. The front and the worker are one program. Our own code is 1,076 lines (without comments and empty
 lines). It uses 12,800 lines of CrispASR and a web library of 26,000 lines,
 [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT), which Lemonade and CrispASR use too.
 
