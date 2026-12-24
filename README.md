@@ -27,7 +27,8 @@ Card memory after 45 seconds of the same work, measured on one laptop (NVIDIA RT
 | 2 | 1,189 to 1,292 MiB | **630 to 667 MiB** |
 | 10 | about 6,300 MiB (ten times one, not measured) | **630 MiB** |
 
-Measured on 24 December 2026. One app: 4 runs. Two apps: 7 runs with own copies, 5 with modelkettle. Ten apps: 3 runs.
+Measured on 24 December 2026. One app: 4 runs. Two apps: 7 runs with own copies, 5 with modelkettle (one more ran on the
+processor and does not count). Ten apps: 3 runs.
 
 The second app saves 522 to 662 MiB. More apps took no extra memory. "Its own copy" is this same program, started once
 for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
@@ -35,6 +36,7 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 ## What works today, and what does not
 
 A *job* is one piece of sound to turn into text.
+
 | Part | State |
 |---|---|
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
@@ -44,7 +46,7 @@ A *job* is one piece of sound to turn into text.
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
-| Error 400 for each field or value that the service cannot use, 429 when 48 jobs wait | **works** |
+| Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), and a mark for a text that repeats itself (`suspect`) | **works** |
 | Linux and macOS, installers, ready programs to download | **not built yet** |
 
@@ -128,7 +130,8 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
   captions. `background`: nobody waits.
 - **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that works better with
   another library becomes an exception. There is none today: on the one NVIDIA card that we tested, CUDA, the library of
-  NVIDIA, was not faster in the two biggest tests.
+  NVIDIA, was about as fast in the two biggest tests. Its slow answers came faster, and in two smaller tests it was up
+  to twice as fast ([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -150,7 +153,8 @@ out on purpose: [later](docs/later.md).
 
 ## What is tested
 
-All on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running, on 24 December 2026:
+All on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running most of the time, on 24
+December 2026:
 
 | Test | Result |
 |---|---|
@@ -158,17 +162,19 @@ All on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D re
 | Two apps start at the same moment, then the first one is closed | One loaded model, and the other app got all its texts, in 25 of 25 rounds |
 | A dictation while another app works | See [Limits](#limits) |
 | The worker ends in the middle of a job, at 10 different moments | 10 of 10 jobs got the same text from the processor |
-| The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (3 runs). The card was used again about 31 s after it had room |
-| The card gets full after the model is loaded | 20 of 20 jobs right, and as fast as before |
+| The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (2 runs). The card was used again about 31 s after it had room |
+| The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
 | Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
+
+**Tested only with a small made-up model:** two model files, two versions of the program, a service that hangs.
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build
 
 Windows: Git, and the Visual Studio 2022 Build Tools with the workload *Desktop development with C++*. Node 22 or newer
 runs the script. It downloads about 115 MB of fixed versions and checks their SHA-256. Then it builds and runs the
-tests, which takes two to three minutes. When a test fails, it installs nothing.
+tests, which takes one and a half to three minutes. When a test fails, it installs nothing.
 
 ```
 node scripts/build.mjs

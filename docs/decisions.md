@@ -173,8 +173,8 @@ model is loaded, nobody can change its file: a worker that starts again must get
 different files with the same name, or one app changes the text quality of the other with an update.
 
 **Costs:** long names, and two apps with different versions of a model load two copies. A new model version saves memory
-only when both apps move to it. The hash of 367 MB takes 0.43 to 0.48 s (4 runs, the file was in the memory of the
-computer). It runs next to the load of the model, which takes longer.
+only when both apps move to it. The hash of 367 MB took 0.43 to 0.48 s in a script with the same Windows function (4
+runs, the file was in the memory of the computer). It runs next to the load of the model, which takes longer.
 
 **What would change it:** nothing for the name. Many files per model need one more rule.
 
@@ -204,7 +204,8 @@ engine.
 **With two test programs, each one its own process as an app is** (24 December; for most of them another program used
 the card too): 2,685 of 2,725 dictations started within 100 ms (98.5%). 17 came later than 250 ms, and 3 of them later
 than 1 second. The worst one took 8 seconds: the card stood still, probably because a render loaded its scene. The
-service gave it up after 5 seconds, and the processor did the job.
+service gave it up after 5 seconds, and the processor did the job. These numbers and the next table are from the program
+before the rule "after two stops only `live`" (see Costs).
 
 **Is that because of the sharing?** We asked the same with own copies: each program has its own service and its own
 model, as apps do today. The same sounds and the same load, in turns. The number is the time from the call to the
@@ -254,7 +255,7 @@ keep its own copy there.
 ## 8. Vulkan for every card, CUDA as the exception
 
 **Chosen:** one card library for all: Vulkan. It comes with the program. A card that needs CUDA gets it as an exception.
-There is none today: on the one card that we tested, CUDA was not faster in the two biggest tests.
+There is none today: on the one card that we tested, CUDA was about as fast in the two biggest tests.
 
 **Else:**
 
@@ -273,7 +274,7 @@ speakers for a minute, in a test program with the same engine:
 | 4 s of sound (9 of 10 under) | 78 ms (107) | 76 ms (151) |
 | 10 s of sound (9 of 10 under) | 140 ms (188) | 138 ms (252) |
 | 27 s of sound | 332 ms | 303 ms |
-| 30 s of sound, 20 fresh starts | 345 ms | 316 ms |
+| 30 s of sound, 20 fresh starts | 338 ms | 304 ms |
 | Slowest of these 20 starts | 497 ms | 468 ms |
 | Card memory of the program after a start | 835 to 843 MiB | 503 to 527 MiB |
 | Captions, 9 of 10 words under | 1.1 s (card 33% busy) | 1.1 s (card 94% busy) |
@@ -302,13 +303,13 @@ others not. CUDA was never slow in 24 starts, but all of them had more than 2,20
 set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It costs
 nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The slowest start with it took 771 ms,
 with a render on the card. The text stayed the same: 34 clips, 789 words, no difference. The finished service had 12
-good starts of 12 on the nearly full card (24 December). In 3 more tries another program took the rest of the card
-first, and the processor did the first job.
+good starts of 12 on the nearly full card (24 December). In 3 more tries the card had too little room, and the processor
+did the first job (in two of them all four jobs).
 
 **What we do not do:** look for slow starts and start again. With the switch there was no slow start left, so only a
 made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s for 30 s of sound. **Or** a higher limit
 for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the processor then works
-more often: on a normal evening this computer has about 1,300 MiB free.
+more often.
 
 **Costs:** the slow answers of Vulkan. And on a nearly full NVIDIA card CUDA may be better. That is not tested.
 

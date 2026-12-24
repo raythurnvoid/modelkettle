@@ -97,7 +97,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 | `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes. A new line can count as two. Do not use `^`, the model reads it as a weight |
 
 A field that is not in this table or comes two times, or a value that the model cannot do, gives error 400. **It is
-never ignored in silence.** A setting changes nothing for other jobs.
+never ignored in silence.** An empty value counts as left out. A setting changes nothing for other jobs.
 
 ```json
 {"text":"Hello world.","language":"en","duration":1.4,
@@ -131,8 +131,9 @@ stopped, only the last run counts.
 ## 6. When something fails
 
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
-the processor (CPU), and `device` says so. The service tries the card again later. The first use of a card, or of a new
-driver, can take up to a minute. Until then, jobs run on the processor.
+the processor (CPU), and `device` says so. The service tries the card again later. After two failures in a row it waits
+until the model has left the memory. The first use of a card, or of a new driver, can take up to a minute. Until then,
+jobs run on the processor.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
 seconds, and go on waiting.
