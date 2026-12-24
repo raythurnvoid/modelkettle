@@ -8,13 +8,14 @@ Laptop (8 GB), driver 621.24. Other computers can be different. "Estimate" means
 seconds of sound, one job. *Front* and *worker*: see part 3. *Render*: a program that draws 3D pictures and fills the
 card.
 
-**First: is it worth it?** Not for the memory of two apps alone. We expect 433 to 603 MiB less card memory while both
-use the model. In the rest of the day it saves nothing, and the shared copy can take up to about 80 MiB more than the
-own copy of the app today (estimate). The saving starts only when the second app gives up its own copy (phase 4). That
-is the measured size of one app's own copy. In a first test with two copies of this program, the second copy took 505
-MiB (1,136 MiB for two, 631 for one). Both copies fit on this card while nothing else fills it (about 6,100 of 8,188
-MiB, with a text model of another app). For the memory of two apps alone we would not build it. We build it as an open
-project for many apps. A third app or a bigger model saves more.
+**First: is it worth it?** Not for the memory of two apps alone. Two apps on one service took 630 to 667 MiB of card
+memory. Two copies of this program took 1,189 to 1,292 MiB for the same work. So sharing saved 522 to 662 MiB (measured,
+test 1). It saves that only while both apps use the model, and nothing in the rest of the day. The apps of today have
+copies of their own. The second app frees 433 to 603 MiB when it gives up its copy (phase 4, measured size of that
+copy), and the shared copy can take up to about 80 MiB more than the copy of the first app (estimate). Both copies fit
+on this card while nothing else fills it (about 6,100 of 8,188 MiB, with a text model of another app). For two apps
+alone we would not build it. We build it as an open project for many apps: ten apps on one service took 630 MiB, no more
+than one app.
 
 | # | Choice |
 |---|---|
@@ -159,7 +160,8 @@ crash. The first plan had two lock files, a list of crashes and rules to repair 
 `connect` from 20 rows to 8. [later.md](later.md) lists what we left out, and what happens without it.
 
 **Costs:** each app starts a program once, and again when the service is gone. And about 15 lines for the proof, with
-one short request before each job. An app that may not start programs cannot use the service.
+one short request before each job. An app that may not start programs cannot use the service. When no service runs, the
+first text comes 2.5 s after the start (the middle of 20 rounds with two apps, worst 3.9 s).
 
 **Two keys, not one.** A review found a hole in the first draft: with one key for both, a program of another user on our
 old port could get the key from one job and then sign every proof. The second key is never sent.
