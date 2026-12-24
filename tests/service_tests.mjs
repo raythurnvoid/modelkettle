@@ -15,6 +15,8 @@ const program = path.resolve(process.argv[2]), only = process.argv[3], folder = 
 const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt')
 process.env.MODELKETTLE_HOME = home
 process.env.MODELKETTLE_MODEL = path.join(folder, 'model.gguf')
+// The fake worker does not read it, but the service wants to see a file.
+fs.writeFileSync(process.env.MODELKETTLE_MODEL, '')
 const connect = async (options) => (await promisify(execFile)(program, ['connect'], { timeout: 20_000, ...options })).stdout
 const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(JSON.parse).filter((line) => line.event === event)
 const until = async (what, done) => {
@@ -217,8 +219,10 @@ const tests = {
     assert(Date.now() - begun < 4000, 'the job without an app stopped')
   },
   async 'connect tells at once that the service cannot start'() {
-    await assert.rejects(connect({ env: { ...process.env, MODELKETTLE_MODEL: '' }, timeout: 5000 }), { code: 2, stderr: /The reason is in log\.txt/ })
-    assert.equal(events('error')[0].reason, 'MODELKETTLE_MODEL is not set.')
+    for (const model of ['', path.join(folder, 'wrong.gguf')]) {
+      await assert.rejects(connect({ env: { ...process.env, MODELKETTLE_MODEL: model }, timeout: 5000 }), { code: 2, stderr: /The reason is in log\.txt/ }, 'model: ' + model)
+      assert.match(events('error')[0].reason, /^MODELKETTLE_MODEL/)
+    }
   },
   async 'it ends after some time without a job'() {
     const client = new Client(program)

@@ -22,7 +22,7 @@ Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) with it
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
    can take up to 60 seconds. An exit code other than 0 means an error. The reason is on the error output, or in
-   `log.txt` in the folder `.modelkettle`.
+   `log.txt` in the folder `.modelkettle` in the user's home folder.
 2. **Before each job, check that it is still the real service.** Make a nonce: 32 random hex characters, new each time.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
@@ -49,8 +49,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   <key>`. Only step 2 above works without it.
 - It never writes sound, text or word lists to a file or a log. An answer goes only to the connection that asked.
 - **Limits.** Another program of the same user can read the keys and use the service. Another user who is signed in can
-  make the service slow. That user can get one job only in this case: the service ends between your step 2 and your job,
-  and a program of that user takes the port in that moment.
+  make the service slow. That user can get the sound of one job only in this case: the service ends between your step 2
+  and your job, and a program of that user takes the port in that moment.
 
 ## 3. Name a model
 

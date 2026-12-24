@@ -28,7 +28,7 @@ Card memory after 45 seconds of the same work, measured on one laptop (NVIDIA RT
 | 2 | 1,189 to 1,292 MiB | **630 to 667 MiB** |
 | 10 | about 6,300 MiB (ten times one, not measured) | **630 MiB** |
 
-Measured on 24 December 2026, with 2 runs for one app, 3 and 5 runs for two apps, and 1 run for ten apps.
+Measured on 24 December 2026. One app: 2 runs. Two apps: 5 runs with own copies, 3 with modelkettle. Ten apps: 1 run.
 
 The second app saves 522 to 662 MiB. More apps took no extra memory. "Its own copy" is this same program, started once
 for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
@@ -43,7 +43,7 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 | When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures the card stays off until the service ends |
 | Two apps that bring two versions, a service that hangs, apps with administrator rights | **not built yet** ([plan](docs/plan-phase-2.md)) |
 | Model named by commit and SHA-256, word lists, a mark for a text that is probably wrong (`suspect`) | **not built yet** |
-| Error 400 for fields that the service does not know, a limit for waiting jobs (429), and the rule "after two stops only `live` can stop a job" | **not built yet** |
+| Error 400 for each field or value that the service cannot use (today it ignores some), a limit for waiting jobs (429), and the rule "after two stops only `live` can stop a job" | **not built yet** |
 | Linux and macOS, installers, ready programs to download | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
 
 ## See it
@@ -56,8 +56,9 @@ Build it (below) and get the [model file](https://huggingface.co/cattworks/kiita
 node examples/app.mjs build/install/modelkettle.exe <model.gguf> <sound.wav>
 ```
 
-Each line ends with the text of your sound. The first line takes about 3 seconds, because the model loads. Some later
-lines of a real run:
+Each line ends with the text of your sound. The first line takes about 3 seconds, because the model loads. The very
+first time on a computer the card can need up to a minute, and the lines say `cpu` until then. Some later lines of a
+real run:
 
 ```
 terminal 1 | http://127.0.0.1:54206  190 ms on vulkan  |  card: 636 MiB in 1 loaded model(s)  |  …
@@ -80,7 +81,7 @@ Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the sa
 
 ```js
 const client = new Client('<your app>/modelkettle/modelkettle.exe')
-await client.connect() // once, when your app starts: a wrong path or a missing model shows here
+await client.connect() // once, when your app starts: an error here says why the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
   model: 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf', // later: the full name from the contract
   response_format: 'verbose_json',
@@ -89,21 +90,22 @@ const { text, words } = await client.transcribe(await readFile('speech.wav'), {
 ```
 
 *Until models have full names, set `MODELKETTLE_MODEL=<full path>` in the environment of **every** app. Any app can be
-the one that starts the service.*
+the one that starts the service. Today `connect` also loads the model, so the card memory is in use from then on.*
 
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
-2. Before each job it checks that the program at this address is still the service. Else another program could get the
-   sound.
+2. Before each job it checks that the program at this address is still the service. Without this check, another program
+   could get the sound.
 3. When the service is gone, it connects again and sends the sound again.
 
-What your app still does: it keeps the sound until it has the text, and it tells the user when a `live` text is not
-there after 10 seconds.
+What your app still does: it keeps the sound until it has the text. It tells the user when `transcribe` gives an error,
+and when a `live` text is not there after 10 seconds.
 
-A library for the OpenAI speech API can work too. It must send such a WAV file and follow [part 1 of the
-contract](docs/contract.md#1-connect): a proof before each job, `maxRetries: 0` and no proxy. **Without `maxRetries: 0`
-it can send the key and the sound to another program.** Also turn off its time limit.
+A library for the OpenAI speech API can work too. It must send a WAV file with 16 kHz, one channel, 16 bit and at most
+30 seconds, and follow [part 1 of the contract](docs/contract.md#1-connect): a proof before each job, no proxy, and no
+sending again by itself (`maxRetries: 0`). **Without `maxRetries: 0` it can send the key and the sound to another
+program.** Also set a long time limit, for example 24 hours. A limit of `0` ends each job at once.
 
 ## How it works
 
@@ -112,9 +114,9 @@ it can send the key and the sound to another program.** Also turn off its time l
   runs again on the processor.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits. A higher job stops a lower one, which runs again later.
-- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that needs another
-  library can get an exception. There is none today: we tested one NVIDIA card, and CUDA, the library of NVIDIA, was not
-  faster there in the two biggest tests.
+- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. If a card needs another
+  library, we can add that one for this card. There is none today: we tested one NVIDIA card, and CUDA, the library of
+  NVIDIA, was not faster there in the two biggest tests.
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -125,10 +127,11 @@ out on purpose: [later](docs/later.md).
 
 - **On a busy computer a dictation can come late.** We sent 2,725 dictations next to the work of another test program.
   98.5% started within 0.1 s, 17 started more than 0.25 s late, and the worst one 8 s. In a second test we compared the
-  time to the text, next to 3D renders: 20 of 525 came more than 0.25 s late with the shared model, and 18 of 475 with
-  own copies ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
-- After 15 minutes without work the service ends, and the card is free. The next text then takes about 2.5 s (worst 3.9
-  s in 20 rounds).
+  time to the text, next to 3D renders: 20 of 525 came more than 0.25 s later than normal with the shared model, and 18
+  of 475 with own copies ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+- After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
+  in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
+  measure it.)
 - On Windows a worker that starts on a nearly full card can be slow. [Decision
   8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and what we do about it.
 - Any program of the same user can read the key and use the service. Other users cannot read it.

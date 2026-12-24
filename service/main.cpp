@@ -60,7 +60,7 @@ void serve(const std::string& program, std::ofstream& log) {
     return std::string(name.begin(), name.end());
   };
   const auto model = text(path), name = text(path.filename());
-  if (name.empty()) throw std::invalid_argument("MODELKETTLE_MODEL is not set.");
+  if (!std::filesystem::is_regular_file(path)) throw std::invalid_argument("MODELKETTLE_MODEL is not set, or this file does not exist.");
 
   httplib::Server server;
   server.set_tcp_nodelay(true);

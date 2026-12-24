@@ -20,7 +20,7 @@ $copies = (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSample
 '{0:N0} MiB in {1} loaded model(s)' -f (($copies | Measure-Object CookedValue -Sum).Sum / 1MB), @($copies).Count`
 
 const client = new Client(program), wav = fs.readFileSync(sound)
-// A wrong path or a missing model shows here. transcribe() would try again and again.
+// A wrong path of the program or of the model shows here. transcribe() would try again and again.
 await client.connect()
 for (;;) {
   const begun = performance.now()

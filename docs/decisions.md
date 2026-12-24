@@ -119,8 +119,8 @@ worker with status 200. The front stays. The test `a job goes on after a crash` 
 **Else:** a named pipe on Windows and a Unix socket elsewhere. No web page and no proxy reaches them, so many checks are
 not needed, and [Node can do both](https://nodejs.org/api/net.html). But each language does it in its own way, and an
 OpenAI library needs extra code for the connection. With a web address, an app can keep its OpenAI library: it changes
-the address and the key, and turns off "send again" and the proxy. (With one of them on, a wrong program can get the
-sound. We tested it.)
+the address and the key, asks for the proof before each job, and turns off "send again" and the proxy. (With one of them
+on, a wrong program can get the sound. We tested it.)
 
 **Costs:** web pages can try to reach a local address. A random port does not help ([what happened to
 Ollama](https://gitlab-com.gitlab.io/gl-security/security-tech-notes/red-team-tech-notes/ollama-driveby/)). So every job
@@ -321,7 +321,7 @@ had room again, Windows moved the model back by itself, and it was fast again. W
   speed there.
 - CUDA was never slow in 24 starts, but all of them had more than 2,200 MiB free.
 
-**What we do about it** *(not built yet)*:
+**What we do about it** *(point 1 is built, points 2 and 3 are not)*:
 
 1. Set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It
    costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The slowest start with it took
