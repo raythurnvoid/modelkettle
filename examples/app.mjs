@@ -20,6 +20,8 @@ $copies = (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSample
 '{0:N0} MiB in {1} loaded model(s)' -f (($copies | Measure-Object CookedValue -Sum).Sum / 1MB), @($copies).Count`
 
 const client = new Client(program), wav = fs.readFileSync(sound)
+// A wrong path or a missing model shows here. transcribe() would try again and again.
+await client.connect()
 for (;;) {
   const begun = performance.now()
   const { text, service } = await client.transcribe(wav, { model: path.basename(model), priority: 'live' })

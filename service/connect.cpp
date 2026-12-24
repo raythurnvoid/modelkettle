@@ -9,10 +9,6 @@
 
 using namespace std::chrono_literals;
 
-std::string proof(const std::string& proof_key, const std::string& nonce) {
-  return "{\"proof\":\"" + hmac_sha256(proof_key, nonce) + "\"}";
-}
-
 namespace {
 // True when the service that wrote this line answers. After a power cut the line can be old, and another
 // program can have the port.
@@ -29,7 +25,8 @@ bool is_real(const std::string& line) {
   client.set_max_timeout(1s);
   const auto nonce = random_hex(16);
   const auto answer = client.Get("/v1/service?nonce=" + nonce);
-  return answer && answer->body == proof(proof_key, nonce);
+  // A later service can add fields to this answer.
+  return answer && answer->body.find('"' + hmac_sha256(proof_key, nonce) + '"') != std::string::npos;
 }
 }
 

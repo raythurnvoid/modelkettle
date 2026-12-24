@@ -139,7 +139,8 @@ void Engine::start(Lock& lock, Place& place, const std::vector<std::string>& com
       worker->ended = true;
       wake_.notify_all();
     });
-  } catch (const std::exception&) {
+  } catch (const std::exception& error) {
+    worker->error = error.what();
     worker->ended = true;
   }
   lock.lock();

@@ -74,13 +74,14 @@ With administrator rights only step 2.
 | Row | Why | Test | Turn off to prove it | Slice |
 |---|---|---|---|---|
 | Only the user can read `service.txt`, and no program with low rights: `D:P(A;;FA;;;OW)S:(ML;;NRNWNX;;;ME)` | W | A home folder that all users can read, and an old file with those rights. The file has one entry, and a program with low rights cannot read it | The text: more entries | 1 |
-| The port is not shared (`SO_EXCLUSIVEADDRUSE`) | W | A second program sets `SO_REUSEADDR` and binds the same address: refused | The option: it works | 1 |
+| The port is not shared (`SO_EXCLUSIVEADDRUSE`) | W | A second program sets `SO_REUSEADDR` and binds the same address: refused | The line: the web library shares the port, and it works | 1 |
 | The key for each job, the proof without it | W | No key, wrong key: 401. The example of the contract | One wrong letter | 1 |
 | It ends 15 minutes after the last job | S: else the memory is never free | A short time for the test. A job that runs longer than this time gets its text | The time: it goes on. The job: it is lost | 1 |
 | 128 threads, 48 jobs, then 429 | P: with 8 threads, eight waiting jobs block the proof, and all apps think the service is gone | 60 jobs of six programs: 48 wait, 12 get 429, the proof comes in 1 second | 8 threads: no proof | 2 |
 | An unknown field or value: 400 with `param` | P: two apps bring two versions | `temperature=0.5`, `language=xx` | The check: 200, and the app never knows | 2 |
 | The service starts with the environment of the user, not of the app (`CreateEnvironmentBlock`) | P: an app can have settings for its own engine | `GGML_VK_DISABLE_F16=1` and another `HF_HOME` in the app: the worker does not see them. It also ignores `GGML_BACKEND_PATH` from the settings of the user, which can name a wrong library | Pass the environment on: it sees them | 2 |
 | `log.txt`: start, ready, failed, end. A new file at each start. No names of apps, no sound, no text | P: else nobody can find a problem | Test 8 | - | 1 |
+| Libraries come only from the folder of the program and from Windows (`prepare_process` in the worker) | W | A wrong `vulkan-1.dll` in the working folder and in `PATH` is not loaded | The lines: it is loaded | 3 |
 | 1,000 broken requests: the proof still comes, and a good job works | W | A fixed start number | - | 3 |
 
 ## Models (slice 2)

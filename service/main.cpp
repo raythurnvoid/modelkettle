@@ -89,7 +89,7 @@ void serve(const std::string& program, std::ofstream& log) {
   });
   // Without the key: an app asks this before it sends the key.
   server.Get("/v1/service", [&](const httplib::Request& request, httplib::Response& response) {
-    response.set_content(proof(proof_key, request.get_param_value("nonce")), "application/json");
+    response.set_content("{\"proof\":\"" + hmac_sha256(proof_key, request.get_param_value("nonce")) + "\"}", "application/json");
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     const auto field = [&](const char* name, const char* other) {

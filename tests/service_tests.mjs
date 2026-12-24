@@ -40,6 +40,7 @@ const silence = (seconds) => {
 }
 const wav = silence(0.1)
 const fields = { model: 'model.gguf', language: 'en' }
+const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex')
 
 // A file of a service that is gone, as after a power cut.
 const write_old_address = (port) => {
@@ -113,9 +114,9 @@ const tests = {
     const { url, key, proof_key } = JSON.parse(await connect())
     for (const authorization of [undefined, 'Bearer x', 'Bearer ' + proof_key, 'Bearer ' + key + '0'])
       assert.equal((await fetch(url + '/v1/audio/transcriptions', { method: 'POST', headers: authorization ? { authorization } : {} })).status, 401)
-    const nonce = '00112233445566778899aabbccddeeff', hmac = (key) => createHmac('sha256', key).update(nonce).digest('hex')
-    assert.equal(hmac('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'), '49917e774f6e84abe2716754d2e548790a4b5db4ed356ab83b65ec923ec23fa0')
-    assert.deepEqual(await (await fetch(`${url}/v1/service?nonce=${nonce}`)).json(), { proof: hmac(proof_key) })
+    const nonce = '00112233445566778899aabbccddeeff'
+    assert.equal(hmac('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f', nonce), '49917e774f6e84abe2716754d2e548790a4b5db4ed356ab83b65ec923ec23fa0')
+    assert.deepEqual(await (await fetch(`${url}/v1/service?nonce=${nonce}`)).json(), { proof: hmac(proof_key, nonce) })
   },
   async 'an old address does not lead to a wrong program'() {
     const fake = await listen_as_fake()
@@ -123,6 +124,13 @@ const tests = {
     assert.notEqual(new URL(JSON.parse(await connect()).url).port, String(fake.port))
     fake.got_only_proofs('a'.repeat(64))
     fake.end()
+  },
+  async 'connect finds a later service with more fields in its answers'() {
+    const fake = await listen_as_fake((request, response) => response.end(JSON.stringify({ later: 1, proof: hmac('b'.repeat(64), request.url.split('=')[1]) }, null, 1)))
+    write_old_address(fake.port)
+    assert.equal(new URL(JSON.parse(await connect()).url).port, String(fake.port))
+    fake.end()
+    fs.rmSync(file)
   },
   async 'a wrong program at the address gets no key and no sound'() {
     const client = new Client(program), fake = await listen_as_fake()
@@ -148,7 +156,7 @@ const tests = {
     for (const status of [401, 503]) {
       const client = new Client(program), fake = await listen_as_fake((request, response) => {
         if (request.method === 'POST') response.writeHead(status).end('{"error":{"message":"no"}}')
-        else response.end(JSON.stringify({ proof: createHmac('sha256', 'its key').update(request.url.split('=')[1]).digest('hex') }))
+        else response.end(JSON.stringify({ proof: hmac('its key', request.url.split('=')[1]) }))
       })
       client.service = { url: 'http://127.0.0.1:' + fake.port, key: 'x', proof_key: 'its key' }
       assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
@@ -180,12 +188,9 @@ const tests = {
   },
   async 'the answer tells the card and the times'() {
     const client = new Client(program)
-    const slow = client.transcribe(wav, { ...fields, language: 'slow' })
-    await sleep(500)
     const { service, words, duration } = await client.transcribe(wav, { ...fields, response_format: 'verbose_json' })
     assert(service.device === 'vulkan' && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
-    assert.equal((await client.transcribe(wav, { ...fields, priority: 'live' })).words, undefined)
-    await slow
+    assert.equal((await client.transcribe(wav, fields)).words, undefined)
     await assert.rejects(client.transcribe(wav, { ...fields, model: 'other.gguf' }), { status: 400 })
     await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
     // The web library refuses this one by itself.
@@ -195,16 +200,39 @@ const tests = {
   async 'a job that takes longer than the time without a job gets its text'() {
     assert.equal((await new Client(program).transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
   },
+  async 'a live job stops the job of another app, and an app can stop its own'() {
+    const [one, other] = [new Client(program), new Client(program)], stop = new AbortController()
+    let done
+    const slow = one.transcribe(wav, { ...fields, language: 'slow', priority: 'background' }).then(() => { done = true })
+    await until('the job runs', () => fs.existsSync(log) && events('ready').length)
+    await other.transcribe(wav, { ...fields, priority: 'live' })
+    assert(!done, 'the live job did not wait')
+    await slow
+    const left = one.transcribe(wav, { ...fields, language: 'slower' }, { signal: stop.signal })
+    await sleep(500)
+    stop.abort()
+    await assert.rejects(left, { name: 'AbortError' })
+    const begun = Date.now()
+    await other.transcribe(wav, fields)
+    assert(Date.now() - begun < 4000, 'the job without an app stopped')
+  },
+  async 'connect tells at once that the service cannot start'() {
+    await assert.rejects(connect({ env: { ...process.env, MODELKETTLE_MODEL: '' }, timeout: 5000 }), { code: 2, stderr: /The reason is in log\.txt/ })
+    assert.equal(events('error')[0].reason, 'MODELKETTLE_MODEL is not set.')
+  },
   async 'it ends after some time without a job'() {
     const client = new Client(program)
     await client.transcribe(wav, fields)
     const { url } = client.service
     // That time starts again with each job, and again when it is done.
+    const pauses = []
     for (let i = 0; i < 2; i++) {
-      await sleep(2500)
-      await client.transcribe(wav, { ...fields, language: 'slow' })
+      const begun = Date.now()
+      await sleep(1500)
+      const { service } = await client.transcribe(wav, { ...fields, language: 'slow' })
+      pauses.push(Date.now() - begun - service.run_ms)
     }
-    assert.equal(client.service.url, url, 'it is still the same service')
+    assert.equal(client.service.url, url, `it is still the same service. This computer paused ${pauses} ms, and the service ends after 4000`)
     const begun = Date.now()
     await service_ends()
     assert(Date.now() - begun > 3000 && Date.now() - begun < 10_000 && !fs.existsSync(file))
@@ -220,7 +248,7 @@ if (names.length === 1) {
     console.error('FAIL', names[0], error, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
     process.exit(1)
   }
-  await service_ends()
+  if (fs.existsSync(log)) await service_ends()
 } else {
   const results = await Promise.all(names.map((name) => new Promise((resolve) => {
     const begun = Date.now()
