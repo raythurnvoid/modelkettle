@@ -13,7 +13,7 @@ add one).
 
 | Folder | What is in it |
 |---|---|
-| `service/` | `connect`, and the front: web address, order of jobs, the way from card to processor. It runs no model and touches no card. `system_windows.cpp` holds all that is different on each system. |
+| `service/` | `connect`, and the front: web address, model files, order of jobs, the way from card to processor. It runs no model and touches no card. `system_windows.cpp` holds all that is different on each system. |
 | `engines/<name>/` | One folder per engine: the worker that holds the model, its patch, its licenses. |
 | `common/` | Small code that the front and the workers share. |
 | `cmake/` | `downloads.cmake`: every download with version and SHA-256. `ggml.cmake`: the card and processor libraries. |
@@ -29,6 +29,8 @@ system gets its download in `cmake/downloads.cmake` and its folder rule in `cmak
 
 `node scripts/build.mjs --build <folder outside the repo>` does all steps. `--downloads <folder>` reuses files.
 
+- Set `MODELKETTLE_HOME` to a new folder when you try your build. `connect` starts the copy in `versions/<x.y.z>/`, so
+  without a new folder or a new version number you run the old program.
 - Start in a new build folder after a change of `crispasr.patch`. CMake does not patch again.
 - The tests in `tests/` need no model. A change of the engine, the patch or the GGML version also needs a run with the
   real model: the same text and the same word times as before, on the card and on the processor.

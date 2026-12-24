@@ -17,12 +17,12 @@ Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) with it
    or starts it. Run it once, before the first job, and again only when this page says so. It prints one line and ends:
 
    ```json
-   {"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…"}
+   {"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
    ```
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
    can take up to 60 seconds. An exit code other than 0 means an error. The reason is on the error output, or in
-   `log.txt` in the folder `.modelkettle` in the user's home folder.
+   `log.txt` in the folder `.modelkettle` in the user's home folder. (`pid` is the number of the process. Do not end it.)
 2. **Before each job, check that it is still the real service.** Make a nonce: 32 random hex characters, new each time.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
@@ -38,8 +38,10 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when it is not there, and
   starts the newest version. When that one does not start, it takes the next older one. (`MODELKETTLE_HOME` names
   another folder, for an app that wants its own service.)
-- The service belongs to no app. It goes on when your app ends. It ends 15 minutes after the last job of all apps, and
-  never because one app says so.
+- When a service does not answer for 35 seconds, it ends that one and starts a new one.
+- The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
+  app. A model leaves the memory 15 minutes after its last job, and the service ends with the last model. No app can end
+  it earlier.
 - With administrator rights it only finds a running service and starts nothing. Every program of the user can change
   files in that folder, and would get these rights.
 
@@ -59,11 +61,13 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 - Always the exact file, no short names. The service checks the SHA-256 each time it loads the file. **It never uses
   another model instead.**
-- Your app gets the file first, into the user's normal Hugging Face folder:
-  `models--owner--repo/snapshots/<commit>/<file>`. If your app keeps it in another place, put a hard link there. (A hard
-  link is a second name for the same file and uses no extra space.)
+- Your app gets the file first, into the user's normal Hugging Face folder (`HF_HUB_CACHE`, `HF_HOME/hub` or
+  `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`. If your app keeps it in another place,
+  put a hard link there. (A hard link is a second name for the same file and uses no extra space.) A service with its own
+  `MODELKETTLE_HOME` looks into `hub` in that folder first.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
+- While a model is loaded, nobody can change or delete its file, and also not the file behind a hard link.
 - Draft 0.1 loads only files of Kiita Nano.
 
 ## 4. Speech to text

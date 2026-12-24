@@ -40,10 +40,12 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures the card stays off until the service ends |
-| Two apps that bring two versions, a service that hangs, apps with administrator rights | **not built yet** ([plan](docs/plan-phase-2.md)) |
-| Model named by commit and SHA-256, word lists, a mark for a text that is probably wrong (`suspect`) | **not built yet** |
-| Error 400 for each field or value that the service cannot use (today it ignores some), a limit for waiting jobs (429), and the rule "after two stops only `live` can stop a job" | **not built yet** |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the service ends |
+| Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
+| Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
+| An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
+| Error 400 for each field or value that the service cannot use, 429 when 48 jobs wait | **works** |
+| Word lists, a mark for a text that is probably wrong (`suspect`) | **not built yet** ([plan](docs/plan-phase-2.md)) |
 | Linux and macOS, installers, ready programs to download | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
 
 ## See it
@@ -83,16 +85,17 @@ Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the sa
 const client = new Client('<your app>/modelkettle/modelkettle.exe')
 await client.connect() // once, when your app starts: an error here means that the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
-  model: 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf', // later: the full name from the contract
+  // The exact file: owner/repo@commit/file#sha256:hash
+  model: 'cattworks/kiita-nano-gguf@3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf' +
+    '#sha256:93f372f3d15b8f0d6cfe92d31220ed8bf672ac1ac8b5fb45dc9517616dcbd491',
   response_format: 'verbose_json',
   priority: 'live'
 })
 ```
 
-*Until models have full names, set `MODELKETTLE_MODEL=<full path>` in the environment of **every** app. Any app can be
-the one that starts the service. Today `connect` also loads the model, so the card memory is in use from then on. When
-the service does not start, the reason is in the error or in `log.txt`, in the folder `.modelkettle` in your home
-folder.*
+The service looks for this file in the Hugging Face folder of the user. When your app has the file in another place,
+call `shareModel(file, name)` first: it makes a second name for the same file, which needs no extra space. When the
+service does not start, the reason is in the error or in `log.txt`, in the folder `.modelkettle` in your home folder.
 
 What the client does for you:
 

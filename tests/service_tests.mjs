@@ -1,24 +1,39 @@
-// The real front with a fake worker, tested from outside. node tests/service_tests.mjs <modelkettle-fake.exe> [part of a test name]
+// The real front with a fake worker, tested from outside.
+// node tests/service_tests.mjs <modelkettle-fake.exe> <modelkettle-fake-next.exe> [part of a test name]
 // Each test runs in its own process with its own home folder. A failed test must not print a key.
 import assert from 'node:assert/strict'
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
-import { createHmac } from 'node:crypto'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash, createHmac } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { Client } from '../examples/client.mjs'
+import { Client, shareModel } from '../examples/client.mjs'
 
-const program = path.resolve(process.argv[2]), only = process.argv[3], folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
-const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt')
+const [, , fake, fake_next, only] = process.argv, folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
+const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt'), versions = path.join(home, 'versions')
 process.env.MODELKETTLE_HOME = home
-process.env.MODELKETTLE_MODEL = path.join(folder, 'model.gguf')
-// The fake worker does not read it, but the service wants to see a file.
-fs.writeFileSync(process.env.MODELKETTLE_MODEL, '')
-const connect = async (options) => (await promisify(execFile)(program, ['connect'], { timeout: 20_000, ...options })).stdout
-const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(JSON.parse).filter((line) => line.event === event)
+// Each app has the program in a folder of its own. `next` has a newer version.
+const app = (name, from = fake) => {
+  const program = path.join(folder, name, 'modelkettle.exe')
+  fs.mkdirSync(path.dirname(program))
+  fs.copyFileSync(from, program)
+  return program
+}
+const program = app('app'), next = app('next', fake_next)
+const connect = async (from = program, options) => (await promisify(execFile)(from, ['connect'], { timeout: 60_000, ...options })).stdout
+// The fake worker does not read the model file, but the service checks it.
+const sha256 = (text) => createHash('sha256').update(text).digest('hex'), commit = 'c'.repeat(40)
+const add_model = (file, text) => {
+  const place = path.join(home, 'hub/models--some--model/snapshots', commit, file), name = `some/model@${commit}/${file}#sha256:${sha256(text)}`
+  fs.writeFileSync(path.join(folder, file), text)
+  shareModel(path.join(folder, file), name)
+  return { place, name }
+}
+const model = add_model('model.gguf', 'one')
+const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.event === event)
 const until = async (what, done) => {
   for (const end = Date.now() + 15_000; !done(); await sleep(50)) assert(Date.now() < end, what)
 }
@@ -41,12 +56,11 @@ const silence = (seconds) => {
   return wav
 }
 const wav = silence(0.1)
-const fields = { model: 'model.gguf', language: 'en' }
+const fields = { model: model.name, language: 'en' }
 const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex')
 
 // A file of a service that is gone, as after a power cut.
 const write_old_address = (port) => {
-  fs.mkdirSync(home)
   fs.writeFileSync(file, `{"contract":"0.1","version":"0.1.0","url":"http://127.0.0.1:${port}","key":"${'a'.repeat(64)}","proof_key":"${'b'.repeat(64)}"}\n`)
 }
 
@@ -70,20 +84,18 @@ const tests = {
   async 'ten programs that start at once get the same service'() {
     const lines = await Promise.all(Array.from({ length: 10 }, () => connect()))
     assert.equal(new Set(lines).size, 1)
-    assert.deepEqual(Object.keys(JSON.parse(lines[0])), ['contract', 'version', 'url', 'key', 'proof_key'])
-    const clients = [new Client(program), new Client(program)]
+    assert.deepEqual(Object.keys(JSON.parse(lines[0])), ['contract', 'version', 'url', 'key', 'proof_key', 'pid'])
+    const clients = [new Client(program), new Client(next)]
     for (const client of clients) assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     assert.equal(events('ready').length, 1, 'one worker for two apps')
     assert(await connect() === lines[0])
   },
   async 'the service does not hold on to the program that started it'() {
-    const app = path.join(folder, 'app')
-    fs.mkdirSync(app)
     // This also waits until the output is closed.
-    const line = await connect({ cwd: app })
+    const line = await connect(program, { cwd: path.dirname(program) })
     assert(fs.existsSync(file), 'the output closes while the service runs')
-    fs.rmdirSync(app)
-    assert(await connect() === line)
+    fs.rmSync(path.dirname(program), { recursive: true })
+    assert(await connect(next) === line)
   },
   async 'nobody can change or delete the address'() {
     await connect()
@@ -91,19 +103,17 @@ const tests = {
   },
   async 'only the user can read the address'() {
     // The folder gives rights to all users, and so did an old file.
-    fs.mkdirSync(home)
     execFileSync('icacls.exe', [home, '/grant', '*S-1-5-32-545:(OI)(CI)R'])
     fs.writeFileSync(file, 'old')
-    const reader = path.join(folder, 'reader.exe'), read = () => spawnSync(reader, ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout
-    fs.copyFileSync(program, reader)
-    const line = read(), rights = path.join(folder, 'rights')
+    const read = (from) => spawnSync(from, ['connect'], { encoding: 'utf8', timeout: 10_000 }).stdout
+    const line = read(program), rights = path.join(folder, 'rights')
     execFileSync('icacls.exe', [file, '/save', rights])
     assert.match(fs.readFileSync(rights, 'utf16le'), /\nD:P\(A;;FA;;;OW\)(?!\()/)
-    assert(line && read() === line)
+    assert(line && read(program) === line)
     // The same program again, now with low rights.
-    fs.copyFileSync(program, reader + '.exe')
-    execFileSync('icacls.exe', [reader + '.exe', '/setintegritylevel', 'low'])
-    assert(!spawnSync(reader + '.exe', ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout, 'a program with low rights cannot read the keys')
+    const low = app('low')
+    execFileSync('icacls.exe', [low, '/setintegritylevel', 'low'])
+    assert(!read(low), 'a program with low rights cannot read the keys')
   },
   async 'no other program can open the same port'() {
     // PowerShell can start slowly, so it also starts the service.
@@ -193,7 +203,6 @@ const tests = {
     const { service, words, duration } = await client.transcribe(wav, { ...fields, response_format: 'verbose_json' })
     assert(service.device === 'vulkan' && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
     assert.equal((await client.transcribe(wav, fields)).words, undefined)
-    await assert.rejects(client.transcribe(wav, { ...fields, model: 'other.gguf' }), { status: 400 })
     await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
     // The web library refuses this one by itself.
     const { url, key } = client.service, other = await fetch(url + '/v1/other', { headers: { authorization: 'Bearer ' + key } })
@@ -205,6 +214,7 @@ const tests = {
   async 'a live job stops the job of another app, and an app can stop its own'() {
     const [one, other] = [new Client(program), new Client(program)], stop = new AbortController()
     let done
+    await other.connect()
     const slow = one.transcribe(wav, { ...fields, language: 'slow', priority: 'background' }).then(() => { done = true })
     await until('the job runs', () => fs.existsSync(log) && events('ready').length)
     await other.transcribe(wav, { ...fields, priority: 'live' })
@@ -218,11 +228,138 @@ const tests = {
     await other.transcribe(wav, fields)
     assert(Date.now() - begun < 4000, 'the job without an app stopped')
   },
-  async 'connect tells at once that the service cannot start'() {
-    for (const model of ['', path.join(folder, 'wrong.gguf')]) {
-      await assert.rejects(connect({ env: { ...process.env, MODELKETTLE_MODEL: model }, timeout: 5000 }), { code: 2, stderr: /The reason is in log\.txt/ }, 'model: ' + model)
-      assert.match(events('error')[0].reason, /^MODELKETTLE_MODEL/)
+  async 'a field or value that the service cannot use is refused'() {
+    const client = new Client(program), other = add_model('other.gguf', 'other')
+    const wrong = {
+      temperature: '0.5', language: 'xx', response_format: 'srt', priority: 'high', transcript_mode: 'short', 'timestamp_granularities[]': 'segment',
+      model: 'model.gguf'
     }
+    for (const [name, value] of Object.entries(wrong))
+      await assert.rejects(client.transcribe(wav, { ...fields, [name]: value }), (error) => error.status === 400 && error.param === name, name)
+    await assert.rejects(client.transcribe(Buffer.from('no sound'), fields), { status: 400, param: 'file' })
+    // Neither of these can leave the model folder.
+    for (const place of ['../' + path.basename(model.place), model.place, 'x\\..\\model.gguf'])
+      await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace('model.gguf', () => place) }), { status: 400, param: 'model' })
+    assert.equal((await client.transcribe(wav, { ...fields, model: other.name, 'timestamp_granularities[]': 'word' })).text, 'verbatim')
+  },
+  async 'only the file with the right SHA-256 is used'() {
+    const client = new Client(program), refused = { status: 409, param: 'model' }
+    await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace('model.gguf', 'none.gguf').replace(/.{8}$/, '00000000') }), refused)
+    await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace(/.{8}$/, '00000000') }), refused, 'the same file name with another SHA-256')
+    fs.writeFileSync(model.place, 'onx')
+    for (let i = 0; i < 2; i++) await assert.rejects(client.transcribe(wav, fields), refused, 'one changed byte')
+    await crash()
+    await assert.rejects(client.transcribe(wav, fields), refused, 'one changed byte, in a new service')
+    fs.writeFileSync(model.place, 'one')
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+  },
+  async 'each model file has one worker, which holds it and leaves alone'() {
+    const client = new Client(program), other = add_model('other.gguf', 'other'), again = add_model('again.gguf', 'one')
+    for (const { name } of [model, other, again]) assert.equal((await client.transcribe(wav, { ...fields, model: name })).text, 'verbatim')
+    assert.equal(events('ready').length, 2, 'one worker for each SHA-256')
+    const { url } = client.service
+    for (const change of [() => fs.writeFileSync(model.place, 'x'), () => fs.rmSync(model.place), () => fs.renameSync(path.dirname(model.place), folder + '/x')])
+      assert.throws(change, /EBUSY|EPERM|EACCES/, 'nobody can change a model file in use')
+    // One model stays in use, so the service goes on.
+    for (const end = Date.now() + 9000; Date.now() < end; await sleep(500)) await client.transcribe(wav, { ...fields, model: other.name })
+    fs.rmSync(model.place)
+    assert.throws(() => fs.rmSync(other.place), /EBUSY|EPERM|EACCES/)
+    assert.equal(client.service.url, url)
+  },
+  async 'forty-eight jobs can wait, and the service still answers'() {
+    const { url, key, proof_key } = JSON.parse(await connect()), clients = Array.from({ length: 6 }, () => new Client(program))
+    const form = new FormData()
+    form.set('file', new Blob([wav]))
+    for (const [name, value] of Object.entries({ ...fields, language: 'slow' })) form.set(name, value)
+    const answers = Array.from({ length: 60 }, () => fetch(url + '/v1/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(8000) }).then(({ status }) => status, () => 'waits'))
+    await sleep(1500)
+    const { proof } = await (await fetch(url + '/v1/service?nonce=1', { signal: AbortSignal.timeout(1000) })).json()
+    assert.equal(proof, hmac(proof_key, '1'))
+    const all = await Promise.all(answers)
+    assert.equal(all.filter((status) => status === 429).length, 12, String(all))
+    // An app that gets 429 asks again until there is room.
+    for (const text of await Promise.all(clients.map((client) => client.transcribe(wav, fields)))) assert.equal(text.text, 'verbatim')
+  },
+  async 'the service has the settings of the user, not of the app that started it'() {
+    const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', HF_HOME: 'app' }, client = new Client(program)
+    await connect(program, { env })
+    assert.doesNotMatch((await client.transcribe(wav, { ...fields, language: 'settings' })).text, /app/)
+    await crash()
+    // This one is started as if the user had these settings.
+    spawn(path.join(versions, '0.1.0', 'modelkettle.exe'), ['serve'], { cwd: home, env, stdio: 'ignore' })
+    await until('the service starts', () => fs.existsSync(file) && fs.statSync(file).size)
+    const { text } = await client.transcribe(wav, { ...fields, language: 'settings' })
+    assert.match(text, /F16=app.*HF_HOME=app/)
+    assert.doesNotMatch(text, /GGML_BACKEND_PATH/, 'this one can load a wrong library')
+  },
+  async 'the newest version wins at the next start'() {
+    const line = await connect()
+    assert.equal(JSON.parse(line).version, '0.1.0')
+    assert(await connect(next) === line, 'a running service goes on')
+    assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.2.0'])
+    await crash()
+    assert.equal(JSON.parse(await connect()).version, '0.2.0')
+  },
+  async 'a half copy is never used'() {
+    // Many files, so that the copy takes some time.
+    const files = path.join(path.dirname(program), 'files')
+    fs.mkdirSync(files)
+    for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(files, String(i)), 'x')
+    const first = spawn(program, ['connect'], { stdio: 'ignore' })
+    await until('the copy begins', () => fs.existsSync(versions) && fs.readdirSync(versions).some((name) => fs.existsSync(path.join(versions, name, 'files'))))
+    first.kill()
+    await new Promise((resolve) => first.on('exit', resolve))
+    assert(!fs.existsSync(path.join(versions, '0.1.0')), 'it ended in the middle of the copy')
+    const lines = await Promise.all([connect(), connect(), connect()])
+    assert.equal(new Set(lines).size, 1)
+    assert.equal(fs.readdirSync(path.join(versions, '0.1.0', 'files')).length, 1000)
+    assert.equal(fs.readdirSync(versions).length, 2, 'only the copy that was ended is left')
+  },
+  async 'an older version runs when the newest ones are broken'() {
+    // One ends at once, one never answers, and one is no program.
+    const broken = { '0.3.0': 'where.exe', '0.4.0': 'waitfor.exe', '0.10.0': 'license.rtf' }
+    for (const [version, name] of Object.entries(broken)) {
+      fs.mkdirSync(path.join(versions, version), { recursive: true })
+      fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', name), path.join(versions, version, 'modelkettle.exe'))
+    }
+    assert.equal(JSON.parse(await connect()).version, '0.1.0')
+  },
+  async 'connect tells at once that no version starts'() {
+    fs.mkdirSync(path.join(versions, '0.1.0'), { recursive: true })
+    fs.writeFileSync(path.join(versions, '0.1.0', 'modelkettle.exe'), 'x')
+    await assert.rejects(connect(program, { timeout: 5000 }), { code: 2, stderr: /No version of the service started/ })
+  },
+  async 'a service that hangs is ended, and a slow one is not'() {
+    const client = new Client(program)
+    await client.transcribe(wav, fields)
+    const { pid } = client.service, begun = Date.now()
+    // The fake worker freezes the service.
+    const job = client.transcribe(wav, { ...fields, language: 'sleep-' + pid })
+    await sleep(1000)
+    assert.equal(JSON.parse(await connect()).pid, pid, 'a slow service goes on')
+    assert(Date.now() - begun > 6000, 'it was slow')
+    await job
+    const lost = client.transcribe(wav, { ...fields, language: 'freeze-' + pid })
+    await sleep(1000)
+    const frozen = Date.now()
+    assert.notEqual(JSON.parse(await connect()).pid, pid)
+    assert(Date.now() - frozen < 50_000)
+    assert.equal((await lost).text, 'verbatim', 'the job goes on in the new service')
+  },
+  async 'connect does not end another program'() {
+    // An old address after a crash of the computer has the number of any program, and here somebody holds the file.
+    const other = spawn('waitfor.exe', ['modelkettle' + process.pid], { stdio: 'ignore' })
+    write_old_address(1)
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('}', `,"pid":${other.pid}}`))
+    const holder = spawn('powershell.exe', ['-NoProfile', '-Command', `$file = [IO.File]::Open('${file}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep 100`])
+    await new Promise((resolve) => holder.stdout.once('data', resolve))
+    // After 35 seconds it ends a service that holds the file.
+    await assert.rejects(connect(program, { timeout: 42_000 }), { killed: true })
+    assert.equal(other.exitCode, null, 'the other program goes on')
+    other.kill()
+    holder.kill()
+    await new Promise((resolve) => holder.on('exit', resolve))
+    fs.rmSync(file)
   },
   async 'it ends after some time without a job'() {
     const client = new Client(program)
@@ -232,14 +369,14 @@ const tests = {
     const pauses = []
     for (let i = 0; i < 2; i++) {
       const begun = Date.now()
-      await sleep(1500)
+      await sleep(3000)
       const { service } = await client.transcribe(wav, { ...fields, language: 'slow' })
       pauses.push(Date.now() - begun - service.run_ms)
     }
-    assert.equal(client.service.url, url, `it is still the same service. This computer paused ${pauses} ms, and the service ends after 4000`)
+    assert.equal(client.service.url, url, `it is still the same service. This computer paused ${pauses} ms, and the service ends after 6000`)
     const begun = Date.now()
     await service_ends()
-    assert(Date.now() - begun > 3000 && Date.now() - begun < 10_000 && !fs.existsSync(file))
+    assert(Date.now() - begun > 5000 && Date.now() - begun < 12_000 && !fs.existsSync(file))
     assert.equal(events('end').length, 1)
   }
 }
@@ -252,11 +389,11 @@ if (names.length === 1) {
     console.error('FAIL', names[0], error, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
     process.exit(1)
   }
-  if (fs.existsSync(log)) await service_ends()
+  if (fs.existsSync(file)) await crash()
 } else {
   const results = await Promise.all(names.map((name) => new Promise((resolve) => {
     const begun = Date.now()
-    execFile(process.execPath, [import.meta.filename, program, name], (error, _, errors) => {
+    execFile(process.execPath, [import.meta.filename, fake, fake_next, name], (error, _, errors) => {
       console.log(error ? errors : `ok ${name} (${Date.now() - begun} ms)`)
       resolve(!error)
     })

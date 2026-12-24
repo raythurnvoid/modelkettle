@@ -19,7 +19,6 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
 | Set normal priority and all processors | An app with low priority starts a service with low priority |
-| Timers that stop while the computer sleeps | A job that runs while the computer goes to sleep can fail on the card. The processor does it again |
 | **Apps** | |
 | Ask for a proof every 2 seconds while waiting for a job | An app notices a service that hangs only at its next job |
 | After a lost connection, send one sound at a time to find the bad one | A good sound can be lost two times because of a bad one. The app keeps it and tells the user |
@@ -31,11 +30,11 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Own error codes next to the HTTP status | The status and the message say enough |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
-| Count a job that runs as use | After a sleep of 15 minutes in the middle of a job, the service ends after that job. The next `connect` starts a new one |
 | Answer waiting jobs when the service ends | It ends only when no job is there |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
 | **Models** | |
 | An own hard link for each file, and removing it after 30 days | When an app deletes the file, the next load gives 409, and the app gets the file again |
+| Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
 | Remember which files were checked | The check runs at each load, next to the load |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |

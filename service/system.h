@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -10,6 +11,8 @@
 unsigned long process_number();
 // The path in an environment variable. Empty when it is not set.
 std::filesystem::path environment(const char* name);
+// The folder of this user.
+std::filesystem::path user_folder();
 // The folder of the service, the same for all programs of this user. It is made when it is not there.
 std::filesystem::path home_folder();
 
@@ -21,10 +24,21 @@ bool take_address(const std::filesystem::path& home);
 void write_address(const std::string& line);
 std::string read_address(const std::filesystem::path& home);
 
-// Starts the service so that it does not hold on to this program. `program` is UTF-8.
-void* start_service(const std::string& program, const std::filesystem::path& home);
+// True when this program has administrator rights, and others of this user do not.
+bool has_high_rights();
+// Starts the service in its home folder, with the settings of the user and not of this program. It does not hold on to
+// this program.
+void* start_service(const std::filesystem::path& program, const std::filesystem::path& home);
 // Nothing while it runs.
 std::optional<int> exit_code(void* service);
+void end_service(void* service);
+// Ends the process with this number, when its program is in a folder in `folder`.
+void end_process(unsigned long number, const std::filesystem::path& folder);
+
+// Nobody can change, replace or delete the file while it is held. Null when it is not there or somebody writes it.
+std::shared_ptr<void> hold_file(const std::filesystem::path& file);
+// The SHA-256 of a held file, as lower case hex.
+std::string sha256_of(void* file);
 
 // Random bytes for a key, and the HMAC-SHA256 of a text. Both as lower case hex.
 std::string random_hex(std::size_t bytes);

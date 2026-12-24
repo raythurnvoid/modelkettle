@@ -15,7 +15,8 @@
 // A person waits for exactly this answer, a person watches, or nobody waits.
 enum class Priority { background, interactive, live };
 struct Request {
-  // A higher job goes first. It stops a running lower one, which runs again after it.
+  // A higher job goes first. It stops a running lower one, which runs again after it. Only a live job stops the
+  // same job a third time.
   Priority priority = Priority::interactive;
   std::string mode = "verbatim", language = "auto";
   std::string pcm;  // 16 kHz mono PCM16
@@ -26,13 +27,14 @@ struct Answer {
   std::string words = "[]";    // JSON array
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
+  std::string param;           // the field that is wrong, when the status is 400 or 409
 };
 
 // Runs one job at a time in a worker process that holds the loaded model. A worker that ends,
 // stands still or answers too late is ended, and the same job goes to the next worker in the list.
 // The last one is the processor. It also works while a card needs long to start. While only the
-// processor works, the cards are tried again from time to time. A card that failed twice is left
-// out: it is broken. A card without free memory is not broken.
+// processor works, the cards are tried again from time to time. A card that failed twice without a
+// good job in between is left out: it is broken. A card without free memory is not broken.
 class Engine {
  public:
   // The command line of each worker, best first. `report` gets one line of JSON for each start and failure.
@@ -41,8 +43,6 @@ class Engine {
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
-  // Waits until no job came or ended for this long.
-  void wait_until_unused(std::chrono::seconds time);
 
   // How long a worker can take to start, and to answer a job with this many seconds of audio.
   static constexpr std::chrono::seconds start_limit{60};
@@ -56,6 +56,7 @@ class Engine {
   struct Job {
     Request request;
     std::uint64_t id = 0;
+    int stops = 0;
     bool gone = false, done = false;
     Answer answer;
   };
@@ -77,6 +78,7 @@ class Engine {
   bool ready(Lock& lock, Place& place);
   void work(Lock& lock, Place& place, const std::shared_ptr<Job>& job);
   void refuse_all(const char* reason);
+  Clock::time_point now();
 
   std::vector<std::vector<std::string>> workers_;
   std::function<void(const std::string&)> report_;
@@ -85,8 +87,6 @@ class Engine {
   std::condition_variable wake_, answered_;
   std::list<std::shared_ptr<Job>> waiting_;
   std::uint64_t ids_ = 0;
-  // When the last job came or ended.
-  Clock::time_point used_ = Clock::now();
   bool closing_ = false;
   // The card in use is workers_[index_]. At the end of the list only the processor is left.
   std::size_t index_ = 0;
@@ -96,6 +96,8 @@ class Engine {
   // When the cards are tried again, and how often each one failed.
   Clock::time_point again_at_;
   std::vector<int> failures_;
+  // The time for the limits of the workers. See now().
+  Clock::time_point now_, looked_ = Clock::now();
   bool told_full_ = false;
   std::thread loop_;
 };

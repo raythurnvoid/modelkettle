@@ -28,12 +28,19 @@ std::chrono::milliseconds Engine::limit(double seconds, bool slow) {
   return std::chrono::milliseconds(static_cast<std::int64_t>(slow ? 60'000 + 4'000 * seconds : 5'000 + 200 * seconds));
 }
 
+// The time for the limits. It counts at most 1 s between two looks. When the computer sleeps, the worker
+// also stands still, so that time must not count. While a limit runs, the loop looks 5 times a second or more.
+Engine::Clock::time_point Engine::now() {
+  const auto time = Clock::now();
+  now_ += std::min<Clock::duration>(time - std::exchange(looked_, time), std::chrono::seconds(1));
+  return now_;
+}
+
 Answer Engine::run(Request request, const std::function<bool()>& gone) {
   const auto job = std::make_shared<Job>();
   job->request = std::move(request);
   Lock lock(mutex_);
   job->id = ++ids_;
-  used_ = Clock::now();
   waiting_.push_back(job);
   wake_.notify_all();
   while (!answered_.wait_for(lock, std::chrono::milliseconds(20), [&] { return job->done; })) {
@@ -45,13 +52,7 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
     job->gone = true;
     wake_.notify_all();
   }
-  used_ = Clock::now();
   return job->answer;
-}
-
-void Engine::wait_until_unused(std::chrono::seconds time) {
-  Lock lock(mutex_);
-  while (Clock::now() < used_ + time) answered_.wait_until(lock, used_ + time);
 }
 
 void Engine::loop() {
@@ -120,7 +121,7 @@ void Engine::refuse_all(const char* reason) {
 
 void Engine::start(Lock& lock, Place& place, const std::vector<std::string>& command) {
   auto worker = std::make_unique<Worker>();
-  worker->begun = Clock::now();
+  worker->begun = now();
   lock.unlock();
   try {
     worker->process = std::make_unique<Process>(command);
@@ -193,7 +194,7 @@ bool Engine::ready(Lock& lock, Place& place) {
     return true;
   }
   if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", worker.error);
-  else if (Clock::now() >= worker.begun + start_limit) failed(lock, place, "start", "The worker did not start in time.");
+  else if (now() >= worker.begun + start_limit) failed(lock, place, "start", "The worker did not start in time.");
   return false;
 }
 
@@ -209,14 +210,17 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
   lock.unlock();
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
   lock.lock();
-  auto deadline = Clock::now() + limit(static_cast<double>(samples) / 16'000, processor || request.priority == Priority::background);
+  auto deadline = now() + limit(static_cast<double>(samples) / 16'000, processor || request.priority == Priority::background);
   for (bool stopping = false; sent;) {
     const auto stop = [&] {
       return !stopping && (job->gone || std::any_of(waiting_.begin(), waiting_.end(), [&](const auto& other) {
-        return other->request.priority > request.priority && !other->gone;
+        return other->request.priority > request.priority && (job->stops < 2 || other->request.priority == Priority::live) && !other->gone;
       }));
     };
-    if (!wake_.wait_until(lock, deadline, [&] { return closing_ || worker.ended || !worker.lines.empty() || stop(); })) break;
+    if (!wake_.wait_for(lock, std::chrono::milliseconds(200), [&] { return closing_ || worker.ended || !worker.lines.empty() || stop(); })) {
+      if (now() < deadline) continue;
+      break;
+    }
     if (closing_) break;
     if (!worker.lines.empty()) {
       std::istringstream line(std::exchange(worker.lines.front(), {}));
@@ -227,6 +231,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
       if (number != id) continue;
       if (kind == "stopped") {
         // This job goes on later, before other work of its kind.
+        ++job->stops;
         waiting_.push_front(job);
         return;
       }
@@ -234,8 +239,11 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
         job->answer.status = 200;
         std::getline(line, job->answer.text, '\t');
         std::getline(line, job->answer.words);
+        if (!processor) failures_[index_] = 0;
       } else {
         line >> job->answer.status;
+        // The worker knows what the model can do. The front has checked the other fields.
+        if (job->answer.status == 400) job->answer.param = "language";
         line.get();
         std::getline(line, job->answer.text);
       }
@@ -247,7 +255,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
     }
     if (worker.ended) break;
     stopping = true;
-    deadline = std::min(deadline, Clock::now() + limit(0, processor));
+    deadline = std::min(deadline, now() + limit(0, processor));
     const auto text = "stop " + id + '\n';
     lock.unlock();
     worker.process->write(text.data(), text.size());

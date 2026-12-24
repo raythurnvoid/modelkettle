@@ -1,15 +1,17 @@
 // modelkettle connect finds or starts the shared service. See docs/contract.md.
 #include "connect.h"
-#include "engine.h"
 #include "json.h"
+#include "models.h"
 #include "system.h"
 #include "worker.h"
 #include <httplib.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 #ifndef UNUSED_SECONDS
@@ -39,9 +41,10 @@ std::string read_wav(const std::string& file) {
   throw std::invalid_argument("Send 16 kHz mono PCM16 WAV.");
 }
 
-void fail(httplib::Response& response, int status, const std::string& message) {
+// `param` is the form field that is wrong.
+void fail(httplib::Response& response, int status, const std::string& message, const std::string& param = {}) {
   response.status = status;
-  response.set_content("{\"error\":{\"message\":" + quote(message) + "}}", "application/json");
+  response.set_content("{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + "}}", "application/json");
 }
 
 // One line of JSON for each start, failure and end, in log.txt. Never sound, text or the name of an app.
@@ -53,17 +56,10 @@ void write(std::ofstream& log, const std::string& event) {
 }
 
 void serve(const std::string& program, std::ofstream& log) {
-  // Until models have full names: the file comes from the first app.
-  const auto path = environment("MODELKETTLE_MODEL");
-  const auto text = [](const std::filesystem::path& path) {
-    const auto name = path.u8string();
-    return std::string(name.begin(), name.end());
-  };
-  const auto model = text(path), name = text(path.filename());
-  if (!std::filesystem::is_regular_file(path)) throw std::invalid_argument("MODELKETTLE_MODEL is not set, or this file does not exist.");
-
   httplib::Server server;
   server.set_tcp_nodelay(true);
+  // A job holds its thread while it waits. There must always be one for a proof.
+  server.new_task_queue = [] { return new httplib::ThreadPool(8, 128); };
   // Else another program can open the same port, and get the sound.
   server.set_socket_options([](socket_t socket) { httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1); });
   const int port = server.bind_to_any_port("127.0.0.1");
@@ -73,9 +69,23 @@ void serve(const std::string& program, std::ofstream& log) {
   _putenv_s("GGML_VK_DISABLE_COOPMAT2", "1");
   // On a nearly full card Windows can put the model into slow memory. This makes it rare.
   _putenv_s("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
+  // A user can have this one for another program. GGML then loads that library too.
+  _putenv_s("GGML_BACKEND_PATH", "");
+  const auto text = [](const std::filesystem::path& path) {
+    const auto name = path.u8string();
+    return std::string(name.begin(), name.end());
+  };
   const auto folder = std::filesystem::path(std::u8string(program.begin(), program.end())).parent_path();
-  Engine engine({{program, "worker", model, text(folder / "vulkan"), text(folder), "4"}, {program, "worker", model, "", text(folder), "4"}},
-      [&](const std::string& event) { write(log, event); });
+  std::mutex log_mutex;
+  Models models(
+      [&](const std::filesystem::path& file) {
+        return Models::Commands{{program, "worker", text(file), text(folder / "vulkan"), text(folder), "4"}, {program, "worker", text(file), "", text(folder), "4"}};
+      },
+      [&](const std::string& event) {
+        const std::lock_guard lock(log_mutex);
+        write(log, event);
+      });
+  std::atomic<int> jobs = 0;
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
   server.set_pre_routing_handler([&](const httplib::Request& request, httplib::Response& response) {
@@ -92,32 +102,39 @@ void serve(const std::string& program, std::ofstream& log) {
     response.set_content("{\"proof\":\"" + hmac_sha256(proof_key, request.get_param_value("nonce")) + "\"}", "application/json");
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
+    // A setting is never ignored in silence.
+    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode"};
+    for (const auto& [name, value] : request.form.fields)
+      if (!known.contains(name)) return fail(response, 400, "This version does not know this field.", name);
+    for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
+      if (value != "word") return fail(response, 400, "Only word.", "timestamp_granularities[]");
     const auto field = [&](const char* name, const char* other) {
       const auto value = request.form.get_field(name);
       return value.empty() ? std::string(other) : value;
     };
-    const auto format = field("response_format", "json"), priority = field("priority", "interactive"), model = field("model", "");
+    const auto format = field("response_format", "json"), priority = field("priority", "interactive");
     Request job;
     job.mode = field("transcript_mode", "verbatim");
     job.language = field("language", "auto");
-    if (format != "json" && format != "verbose_json") return fail(response, 400, "response_format must be json or verbose_json.");
-    if (model != name) return fail(response, 400, "The model must be " + name + ".");
+    if (format != "json" && format != "verbose_json") return fail(response, 400, "It must be json or verbose_json.", "response_format");
     if (priority == "live") job.priority = Priority::live;
     else if (priority == "background") job.priority = Priority::background;
-    else if (priority != "interactive") return fail(response, 400, "priority must be live, interactive or background.");
-    if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "transcript_mode must be verbatim or clean.");
-    if (!std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalpha(c) || c == '-'; }))
-      return fail(response, 400, "The language is not valid.");
+    else if (priority != "interactive") return fail(response, 400, "It must be live, interactive or background.", "priority");
+    if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "It must be verbatim or clean.", "transcript_mode");
+    if (!std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; }))
+      return fail(response, 400, "This is no language.", "language");
     try {
       job.pcm = read_wav(request.form.get_file("file").content);
     } catch (const std::invalid_argument& error) {
-      return fail(response, 400, error.what());
+      return fail(response, 400, error.what(), "file");
     }
     const auto seconds = static_cast<double>(job.pcm.size()) / 32'000;
-    if (seconds > 30) return fail(response, 413, "The audio is longer than 30 seconds.");
+    if (seconds > 30) return fail(response, 413, "The audio is longer than 30 seconds.", "file");
+    const std::shared_ptr<void> place(nullptr, [&](void*) { --jobs; });
+    if (++jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
     const auto language = job.language;
-    const auto answer = engine.run(std::move(job), request.is_connection_closed);
-    if (answer.status != 200) return fail(response, answer.status, answer.text);
+    const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
+    if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
     auto device = answer.device == "MTL" ? "metal" : answer.device;
     std::transform(device.begin(), device.end(), device.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     char duration[32];
@@ -128,19 +145,19 @@ void serve(const std::string& program, std::ofstream& log) {
   });
 
   write_address("{\"contract\":\"0.1\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
-      "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\"}\n");
+      "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n");
   std::thread end([&] {
-    engine.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS));
+    models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS));
     server.stop();
   });
   server.listen_after_bind();
   end.join();
 }
 
+// `connect` starts it in the home folder, also the `connect` of an older version.
 int serve(const std::string& program) {
-  const auto home = home_folder();
-  if (!take_address(home)) return another_service;
-  std::ofstream log(home / "log.txt");
+  if (!take_address(std::filesystem::current_path())) return another_service;
+  std::ofstream log("log.txt");
   write(log, "{\"event\":\"start\",\"version\":\"" MODELKETTLE_VERSION "\",\"pid\":" + std::to_string(process_number()) + "}");
   try {
     serve(program, log);
@@ -155,7 +172,7 @@ int serve(const std::string& program) {
 int start(const std::vector<std::string>& args) try {
   if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
   if (args.size() == 2 && args[1] == "serve") return serve(args[0]);
-  if (args.size() == 2 && args[1] == "connect") return connect(args[0]);
+  if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
   throw std::invalid_argument("Usage: modelkettle connect");
 } catch (const std::exception& error) {
   std::cerr << error.what() << std::endl;

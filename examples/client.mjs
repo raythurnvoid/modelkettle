@@ -1,7 +1,10 @@
 // How an app uses the shared service. It follows docs/contract.md. Copy this file into your app. It needs Node 22.
 import { execFile } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
+import fs from 'node:fs'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
@@ -19,6 +22,18 @@ function request(url, options, body) {
       }
     }).on('error', reject).end(body)
   })
+}
+
+// Gives the service the model file of your app: a second name for the same file, in the Hugging Face folder of the user.
+// It needs no extra space. Both folders must be on the same drive. `name` is the full name of part 3 of the contract.
+export function shareModel(file, name) {
+  const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
+  const { MODELKETTLE_HOME, HF_HUB_CACHE, HF_HOME = path.join(os.homedir(), '.cache/huggingface') } = process.env
+  const hub = MODELKETTLE_HOME ? path.join(MODELKETTLE_HOME, 'hub') : HF_HUB_CACHE ?? path.join(HF_HOME, 'hub')
+  const place = path.join(hub, `models--${owner}--${repo}`, 'snapshots', commit, base)
+  if (fs.existsSync(place)) return
+  fs.mkdirSync(path.dirname(place), { recursive: true })
+  fs.linkSync(file, place)
 }
 
 export class Client {
@@ -68,7 +83,7 @@ export class Client {
           tries = -1
           continue
         }
-        if (answer.status !== 401 && answer.status !== 503) throw Object.assign(Error(answer.body.error.message), { status: answer.status })
+        if (answer.status !== 401 && answer.status !== 503) throw Object.assign(Error(answer.body.error.message), { status: answer.status, param: answer.body.error.param })
       } catch (error) {
         // The same sound can be the reason why the service ends. So it is not sent a third time.
         if (error.status || signal?.aborted || (sent && ++lost === 2)) throw error

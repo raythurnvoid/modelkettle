@@ -3,6 +3,7 @@
 #include <bcrypt.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <userenv.h>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -28,16 +29,19 @@ std::filesystem::path environment(const char* name) {
   return value ? value : L"";
 }
 
+std::filesystem::path user_folder() {
+  // Not from USERPROFILE: an app can change that, and then it would get a service of its own.
+  PWSTR user = nullptr;
+  const auto result = SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &user);
+  const std::filesystem::path folder = SUCCEEDED(result) ? user : L"";
+  CoTaskMemFree(user);
+  if (folder.empty()) throw std::runtime_error("The home folder of the user was not found.");
+  return folder;
+}
+
 std::filesystem::path home_folder() {
   auto home = environment("MODELKETTLE_HOME");
-  if (home.empty()) {
-    // Not from USERPROFILE: an app can change that, and then it would get a service of its own.
-    PWSTR user = nullptr;
-    const auto result = SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &user);
-    if (SUCCEEDED(result)) home = std::filesystem::path(user) / ".modelkettle";
-    CoTaskMemFree(user);
-    if (FAILED(result)) throw std::runtime_error("The home folder of the user was not found.");
-  }
+  if (home.empty()) home = user_folder() / ".modelkettle";
   // The service has another working folder than the program that starts it.
   if (!home.is_absolute()) throw std::runtime_error("MODELKETTLE_HOME must be a full path.");
   std::filesystem::create_directories(home);
@@ -76,14 +80,24 @@ std::string read_address(const std::filesystem::path& home) {
   return {text, size};
 }
 
-void* start_service(const std::string& program, const std::filesystem::path& home) {
-  const std::filesystem::path path(std::u8string(program.begin(), program.end()));
-  auto line = L"\"" + path.wstring() + L"\" serve";
+bool has_high_rights() {
+  alignas(TOKEN_MANDATORY_LABEL) unsigned char label[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_MANDATORY_LABEL)];
+  DWORD size = 0;
+  check(GetTokenInformation(GetCurrentProcessToken(), TokenIntegrityLevel, label, sizeof(label), &size), "The rights were not read");
+  return *GetSidSubAuthority(reinterpret_cast<TOKEN_MANDATORY_LABEL*>(label)->Label.Sid, 0) > SECURITY_MANDATORY_MEDIUM_RID;
+}
+
+void* start_service(const std::filesystem::path& program, const std::filesystem::path& home) {
+  auto line = L"\"" + program.wstring() + L"\" serve";
+  // An app can have settings for a card library or a model folder of its own.
+  void* settings = nullptr;
+  check(CreateEnvironmentBlock(&settings, GetCurrentProcessToken(), FALSE), "The settings of the user were not read");
+  const std::unique_ptr<void, decltype(&DestroyEnvironmentBlock)> free_settings(settings, DestroyEnvironmentBlock);
   STARTUPINFOW start{sizeof(start)};
   PROCESS_INFORMATION info{};
   // It gets no handles: else the app waits for the output of `connect` until the service ends.
   // It works in its own folder: else Windows does not let the app delete or move its folder.
-  check(CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, home.c_str(), &start, &info),
+  check(CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, settings, home.c_str(), &start, &info),
       "The service did not start");
   CloseHandle(info.hThread);
   return info.hProcess;
@@ -93,6 +107,36 @@ std::optional<int> exit_code(void* service) {
   DWORD code = 0;
   if (WaitForSingleObject(service, 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(service, &code)) return std::nullopt;
   return static_cast<int>(code);
+}
+
+void end_service(void* service) { TerminateProcess(service, 1); }
+
+void end_process(unsigned long number, const std::filesystem::path& folder) {
+  const auto process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, number);
+  if (!process) return;
+  std::wstring program(32'768, L'\0');
+  auto size = static_cast<DWORD>(program.size());
+  std::error_code error;
+  if (QueryFullProcessImageNameW(process, 0, program.data(), &size) &&
+      std::filesystem::equivalent(std::filesystem::path(program.substr(0, size)).parent_path().parent_path(), folder, error))
+    TerminateProcess(process, 1);
+  CloseHandle(process);
+}
+
+std::shared_ptr<void> hold_file(const std::filesystem::path& file) {
+  const auto handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  return handle == INVALID_HANDLE_VALUE ? nullptr : std::shared_ptr<void>(handle, CloseHandle);
+}
+
+std::string sha256_of(void* file) {
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  bool ok = BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, nullptr, 0, nullptr, 0, 0) == 0;
+  std::vector<unsigned char> part(1 << 20), result(32);
+  DWORD size = 0;
+  while (ok && (ok = ReadFile(file, part.data(), static_cast<DWORD>(part.size()), &size, nullptr)) && size) ok = BCryptHashData(hash, part.data(), size, 0) == 0;
+  ok = ok && BCryptFinishHash(hash, result.data(), static_cast<ULONG>(result.size()), 0) == 0;
+  if (hash) BCryptDestroyHash(hash);
+  return ok ? hex(result) : "";
 }
 
 std::string random_hex(std::size_t bytes) {

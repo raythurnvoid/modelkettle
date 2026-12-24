@@ -7,6 +7,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 
 using namespace std::chrono_literals;
 
@@ -71,6 +77,37 @@ void queue_and_crash() {
   check(ask(engine, "en").status == 200, "the last worker starts again");
 }
 
+// Captions stop saved work again and again. It must get done all the same.
+void many_stops() {
+  Engine engine(workers({"card", "processor"}), report);
+  ask(engine, "en");
+  std::atomic<bool> done = false;
+  const auto begun = std::chrono::steady_clock::now();
+  std::thread saved([&] {
+    check(ask(engine, "second", Priority::background).status == 200, "a job that is stopped many times gets its answer");
+    done = true;
+  });
+  while (!done && std::chrono::steady_clock::now() - begun < 6s) {
+    std::this_thread::sleep_for(50ms);
+    ask(engine, "en");
+  }
+  check(done, "after two stops a job gets done");
+  saved.join();
+  // A live job stops it also then.
+  done = false;
+  std::thread again([&] {
+    ask(engine, "slow", Priority::background);
+    done = true;
+  });
+  for (int i = 0; i < 4; ++i) {
+    std::this_thread::sleep_for(300ms);
+    const auto asked = std::chrono::steady_clock::now();
+    ask(engine, "en", Priority::live);
+    check(!done && std::chrono::steady_clock::now() - asked < 1s, "a live job stops a job each time");
+  }
+  again.join();
+}
+
 void no_start() {
   Engine engine(workers({"broken", "processor"}), report);
   check(ask(engine, "en").device == "processor", "a card that does not start is left out");
@@ -85,7 +122,8 @@ void no_start() {
 
 void hang() {
   Engine engine(workers({"card", "processor"}), report);
-  check(ask(engine, "hang").device == "processor", "a card that stands still is left out");
+  const auto asked = std::chrono::steady_clock::now();
+  check(ask(engine, "hang").device == "processor" && std::chrono::steady_clock::now() - asked < 10s, "a card that stands still is left out in time");
   // Background work gets more time, but nobody waits for it.
   Engine other(workers({"card", "processor"}), report);
   std::thread background([&] { check(ask(other, "hang", Priority::background).device == "processor", "background work goes on after a stand still"); });
@@ -94,6 +132,20 @@ void hang() {
   check(ask(other, "en", Priority::live).status == 200 && std::chrono::steady_clock::now() - begun < 10s,
       "a live job does not wait for background work that stands still");
   background.join();
+}
+
+// This whole program freezes for longer than the limit of the job, as when the computer sleeps. Right after
+// that another job comes, so the engine looks at the limit before the first answer.
+void computer_sleeps() {
+  Engine engine(workers({"card", "processor"}), report);
+  std::thread other([&] {
+    std::this_thread::sleep_for(1s);
+    check(ask(engine, "en").status == 200, "a job after the sleep gets its answer");
+  });
+  const auto begun = std::chrono::steady_clock::now();
+  check(ask(engine, ("sleep-" + std::to_string(getpid())).c_str()).device == "card", "a job goes on after the computer slept");
+  check(std::chrono::steady_clock::now() - begun > 6s, "this program was frozen");
+  other.join();
 }
 
 void late_card() {
@@ -139,10 +191,16 @@ void back_to_the_card() {
   std::ofstream(room("full")).put('1');
   check(comes_back(engine), "a card is used again when it has room");
   check(comes_back(two), "a broken card does not end the tries of the next one");
-  check(ask(engine, "crash").device == "processor", "a job goes on after a crash");
-  check(comes_back(engine), "a card that failed once is tried again");
-  check(ask(engine, "crash").device == "processor", "a job goes on after the second crash");
-  check(!comes_back(engine), "a card that failed twice is not used again");
+  // Two failures with a good job in between can happen in a long day.
+  for (int i = 0; i < 2; ++i) {
+    check(ask(engine, "crash").device == "processor", "a job goes on after a crash");
+    check(comes_back(engine), "a card that did a good job after its failure is tried again");
+  }
+  for (int i = 0; i < 20; ++i) {
+    check(ask(engine, "crash").device == "processor", "a job goes on after each crash");
+    std::this_thread::sleep_for(50ms);
+  }
+  check(!comes_back(engine), "a card that failed twice in a row is not used again");
   std::filesystem::remove(room("full"));
 }
 }
@@ -154,8 +212,10 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 3) return run_worker(argv[1], argv[2], "", 0);
   std::vector<std::thread> tests;
-  for (const auto test : {queue_and_crash, no_start, hang, late_card, looks_full, processor_ends, back_to_the_card}) tests.emplace_back(test);
+  for (const auto test : {queue_and_crash, many_stops, no_start, hang, late_card, looks_full, processor_ends, back_to_the_card}) tests.emplace_back(test);
   for (auto& test : tests) test.join();
+  // Alone, because it freezes all threads.
+  computer_sleeps();
   check(quote("a\"\\\n\xC3\xA8\xFF\xED\xA0\x80") == "\"a\\\"\\\\\\u000a\xC3\xA8\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\"", "text is valid JSON");
   std::cout << "engine tests passed" << std::endl;
 }

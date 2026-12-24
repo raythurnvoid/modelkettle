@@ -8,11 +8,43 @@
 #include <sstream>
 #include <thread>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <csignal>
+#endif
+
 using namespace std::chrono_literals;
 
+namespace {
+void freeze(unsigned long number, bool wakes) {
+#ifdef _WIN32
+  const auto process = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, number);
+  const auto call = [&](const char* name) {
+    reinterpret_cast<LONG(NTAPI*)(HANDLE)>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name))(process);
+  };
+  call("NtSuspendProcess");
+  if (wakes) std::this_thread::sleep_for(7s);
+  if (wakes) call("NtResumeProcess");
+#else
+  kill(static_cast<pid_t>(number), SIGSTOP);
+  if (wakes) std::this_thread::sleep_for(7s);
+  if (wakes) kill(static_cast<pid_t>(number), SIGCONT);
+#endif
+}
+
+std::string settings() {
+  std::string all;
+  for (const auto name : {"GGML_VK_DISABLE_F16", "GGML_BACKEND_PATH", "HF_HOME"})
+    if (const auto value = std::getenv(name)) all += std::string(name) + '=' + value + ' ';
+  return all;
+}
+}
+
 // It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
-// file `room` is there. The language of a job tells the fake worker what to do: "slow" takes 2 s, "slower" 5 s, "crash" ends it,
-// "last" ends it after the answer, and "hang" gives no answer, also not to a stop.
+// file `room` is there. The language of a job tells the fake worker what to do: "second" takes 1 s, "slow" 2 s, "slower" 8 s,
+// "crash" ends it, "last" ends it after the answer, "hang" gives no answer, also not to a stop, "settings" tells some of
+// its environment, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
 int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
   const auto kind = card.empty() ? "processor" : std::filesystem::path(card).filename().string();
   binary_pipes();
@@ -51,10 +83,15 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
     if (running.joinable()) running.join();
     stop = false;
     running = std::thread([&stop, id, language, mode] {
-      for (int i = 0; i < (language == "slow" ? 200 : language == "slower" ? 500 : 0) && !stop; ++i) std::this_thread::sleep_for(10ms);
+      if (const auto number = language.find('-'); number != std::string::npos) {
+        freeze(std::stoul(language.substr(number + 1)), language.starts_with("sleep"));
+        std::this_thread::sleep_for(1500ms);
+      }
+      const int parts = language == "second" ? 100 : language == "slow" ? 200 : language == "slower" ? 800 : 0;
+      for (int i = 0; i < parts && !stop; ++i) std::this_thread::sleep_for(10ms);
       if (stop) std::cout << "stopped " + id + '\n' << std::flush;
       else if (language == "xx") std::cout << "error " + id + " 400 Unknown language.\n" << std::flush;
-      else std::cout << "done " + id + ' ' + quote(mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
+      else std::cout << "done " + id + ' ' + quote(language == "settings" ? settings() : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
       if (language == "last") std::_Exit(0);
     });
   }
