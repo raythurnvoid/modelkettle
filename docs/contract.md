@@ -85,7 +85,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 ## 4. Speech to text
 
-`POST /v1/audio/transcriptions`, the same form as the OpenAI route.
+`POST /v1/audio/transcriptions`, the same form as the OpenAI route. Open a new connection for each job: a kept one can
+break just when you send, for example with `fetch` in Node.
 
 | Field | Meaning |
 |---|---|
