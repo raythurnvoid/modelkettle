@@ -239,8 +239,9 @@ the middle or in "95 of 100". The program reaches it.
    reached the first half and **failed the second half**. Apps with own copies have late dictations too. So this goal
    measured the computer and not the service.
 
-**The same again with the program of today** (24 December, renders most of the time, 200 dictations for each line).
-The normal time was 115 ms for 4 s and 214 ms for 10 s:
+**The same again with the program of today** (24 December, renders most of the time, 200 dictations for each line). The
+normal time is again the middle without other work (100 dictations for each way, none late by more than 250 ms): 115 ms
+for 4 s and 214 ms for 10 s.
 
 | The other app does | With | Late by more than 100 ms | Late by more than 250 ms | Middle | 95 of 100 under | Worst |
 |---|---|---|---|---|---|---|
@@ -249,8 +250,9 @@ The normal time was 115 ms for 4 s and 214 ms for 10 s:
 | Captions of two speakers | own copies | 1 | **0** | -13 ms | 39 ms | 108 ms |
 | Captions of two speakers | one shared model | 0 | **0** | -12 ms | 26 ms | 63 ms |
 
-It reaches the goal. After the first 100 next to saved sound, "95 of 100" was 56 ms higher with the shared model, more
-than the 50 ms of the goal. The goal asks for 200, so we ran 100 more for each line and counted all of them.
+It reaches the goal. Own copies had no late ones this time either, so we do not say that the program got faster. After
+the first 100 next to saved sound, "95 of 100" was 56 ms higher with the shared model, more than the 50 ms of the goal.
+The goal asks for 200, so we ran 100 more for each line and counted all of them.
 
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.

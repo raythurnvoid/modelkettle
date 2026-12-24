@@ -42,7 +42,7 @@ A *job* is one piece of sound to turn into text.
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the model leaves the memory |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the model leaves the memory (a full card does not count as a failure) |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
@@ -88,6 +88,9 @@ whole folder. Copy [examples/client.mjs](examples/client.mjs) into a Node app, o
 [contract](docs/contract.md) has all rules.
 
 ```js
+import { readFile } from 'node:fs/promises'
+import { Client, shareModel } from './client.mjs'
+
 const client = new Client('<your app>/modelkettle/modelkettle.exe')
 await client.connect() // once, when your app starts: an error here means that the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
@@ -130,8 +133,8 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
   captions. `background`: nobody waits.
 - **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that works better with
   another library becomes an exception. There is none today: on the one NVIDIA card that we tested, CUDA, the library of
-  NVIDIA, was about as fast in the two biggest tests. Its slow answers came faster, and in two smaller tests it was up
-  to twice as fast ([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
+  NVIDIA, was about as fast in the two biggest tests. In one of them its slow answers came faster, and in two smaller
+  tests it was up to twice as fast ([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -167,7 +170,7 @@ December 2026:
 | The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
 | Two apps with two different model files at the same time | 20 of 20 texts right, two loaded models. The second file was the same model with one changed letter in its description |
 | Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
-| Text and word times of 34 pieces of public sound (379 s), next to the program from before the service | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
+| Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
 **Tested only with a small made-up model:** two versions of the program, a service that hangs.
