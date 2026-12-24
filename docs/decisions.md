@@ -56,7 +56,7 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
 1,650 new lines (estimate), and its owner decides. Our own way is less work so far. The first sharing on Windows took
-166 more lines in the program, 84 in the example and 238 in the tests (counted without comments and empty lines). The
+163 more lines in the program, 85 in the examples and 266 in the tests (counted without comments and empty lines). The
 rest of phase 2 comes on top. The first estimate was 1,000 to 1,500 lines, from before we cut the plan.
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
@@ -82,7 +82,7 @@ known.
 
 ## 2. C++, one program
 
-**Chosen:** C++20. The front and the worker are one program. Our own code is 1,076 lines (without comments and empty
+**Chosen:** C++20. The front and the worker are one program. Our own code is 1,073 lines (without comments and empty
 lines). It uses 12,800 lines of CrispASR and a web library of 26,000 lines,
 [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT), which Lemonade and CrispASR use too.
 
@@ -211,13 +211,15 @@ engine.
 | Saved sound, pieces of 15 s, short and long run | 40 of 40, 200 of 200 | 40 of 40, 200 of 200 | 6 ms | 47 ms |
 | Captions of two speakers, pieces of 1 to 12 s, two short runs | 40 of 40, 40 of 40 | 40 of 40, 40 of 40 | 0 ms | 39 ms |
 
-**With two real apps** (24 December, 3D renders of the user ran most of the time): 2,685 of 2,725 dictations started
-within 100 ms (98.5%). 17 came later than 250 ms, and 3 of them later than 1 second. The worst one took 8 seconds: a
-render loaded its scene, the card stood still, the service gave it up after 5 seconds, and the processor did the job.
+**With two test programs, each one its own process as an app is** (24 December; for most of them another program used
+the card too): 2,685 of 2,725 dictations started within 100 ms (98.5%). 17 came later than 250 ms, and 3 of them later
+than 1 second. The worst one took 8 seconds: the card stood still, probably because a render loaded its scene. The
+service gave it up after 5 seconds, and the processor did the job.
 
-**Is that because of the sharing?** We asked the same with own copies: each app has its own service and its own model,
-as apps do today. The same sounds and the same load, in turns. The number is the time from the call to the text, minus
-the normal time of this sound (105 ms for 4 s, 190 ms for 10 s):
+**Is that because of the sharing?** We asked the same with own copies: each program has its own service and its own
+model, as apps do today. The same sounds and the same load, in turns. The number is the time from the call to the
+**text**, minus the normal time of this sound. The normal time is the middle of the rows "Nothing": 105 ms for 4 s, 190
+ms for 10 s.
 
 | The other app does | With | Dictations | Late by more than 100 ms | Late by more than 250 ms | Middle | 95 of 100 under | Worst |
 |---|---|---|---|---|---|---|---|
@@ -228,10 +230,11 @@ the normal time of this sound (105 ms for 4 s, 190 ms for 10 s):
 | Nothing | own copies | 125 | 9 | **0** (0.0%) | -7 ms | 114 ms | 195 ms |
 | Nothing | one shared model | 125 | 7 | **0** (0.0%) | 6 ms | 100 ms | 179 ms |
 
-Both ways have late dictations, and about as many. So the sharing is not the reason. In each way one block of 25 ran on
-the processor, because the card was nearly full when the service started. Most of the late ones are from there. On the
-card alone, 1 of 225 were late by more than 250 ms with own copies, and 2 of 275 with the shared model. A render ran
-during all of it, so we do not know the same for a calm computer.
+Both ways have late dictations, and about as many: 18 of 475 with own copies, 20 of 525 with the shared model. So we saw
+no sign that sharing is the reason. In each way one block of 25 ran on the processor, because the card was nearly full
+when the service started. Most of the late ones are from there. On the card alone, next to saved sound, 1 of 225 were
+late by more than 250 ms with own copies, and 2 of 275 with the shared model. A render ran during all of it, so we do
+not know the same for a calm computer.
 
 **The goal: next to the same work, a dictation with the shared model is not clearly later than with an own copy.**
 *Clearly* means at least 3 more of 200 that are late by more than 250 ms and also two times as many, or 50 ms more in
@@ -241,7 +244,7 @@ the middle or in "95 of 100". The program reaches it.
 
 1. The first goal was: 19 of 20 dictations start within 50 ms. Next to pieces of 30 s it was 264 of 280 (94%). Nobody
    notices a tenth of a second at the start of a dictation. For 50 ms we would have to ask every app for shorter pieces.
-2. The second goal was: 19 of 20 within 100 ms, and none later than 250 ms, on a card with room. The two real apps
+2. The second goal was: 19 of 20 within 100 ms, and none later than 250 ms, on a card with room. The two test programs
    reached the first half and **failed the second half**. Apps with own copies have late dictations too. So this goal
    measured the computer and not the service.
 

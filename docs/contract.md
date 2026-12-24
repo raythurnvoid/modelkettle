@@ -2,9 +2,9 @@
 
 **Draft 0.1. The table in the [README](../README.md) says what works today.**
 
-**Problem.** Ten apps that use the same speech model load it ten times. With a few of them, or with a game next to them,
-the graphics card gets full. **Idea.** One small service per user loads each model once. Apps send it work over a local
-web address. All apps ship the same program, but only one copy runs.
+**Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
+card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
+address. All apps ship the same program, but only one service runs.
 
 **Words.** *Service*: the program that holds the models. Any program that follows this page can be the service. *Job*:
 one piece of sound to turn into text.
@@ -14,14 +14,15 @@ one piece of sound to turn into text.
 Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) with its own files and changes nothing in it.
 
 1. **Run `modelkettle connect` from your copy** (Windows: `modelkettle.exe connect`). It finds the service of this user,
-   or starts it. Then it prints one line and ends:
+   or starts it. Run it once, before the first job, and again only when this page says so. It prints one line and ends:
 
    ```json
    {"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…"}
    ```
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
-   can take up to 60 seconds. An exit code other than 0 means an error, and the reason is on the error output.
+   can take up to 60 seconds. An exit code other than 0 means an error. The reason is on the error output, or in
+   `log.txt` in the folder `.modelkettle`.
 2. **Before each job, check that it is still the real service.** Make a nonce: 32 random hex characters, new each time.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
@@ -48,8 +49,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   <key>`. Only step 2 above works without it.
 - It never writes sound, text or word lists to a file or a log. An answer goes only to the connection that asked.
 - **Limits.** Another program of the same user can read the keys and use the service. Another user who is signed in can
-  make the service slow. They can get one job only when the service ends just between your step 2 and your job, and
-  their program takes the same port in that moment.
+  make the service slow. That user can get one job only in this case: the service ends between your step 2 and your job,
+  and a program of that user takes the port in that moment.
 
 ## 3. Name a model
 
@@ -75,7 +76,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 | `model` | See part 3 |
 | `language` | For example `en`. Left out, or `auto`: automatic |
 | `response_format` | `verbose_json` gives the answer below. `json` (default) is the same without `words` |
-| `timestamp_granularities[]` | `word`, together with `verbose_json`. Word times come also without it |
+| `timestamp_granularities[]` | `word`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
 | `hotwords` | Names and rare words to prefer, with commas |
@@ -90,8 +91,8 @@ silence.** A setting changes nothing for other jobs.
 ```
 
 `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you asked for, or `auto`. `suspect` true means:
-the text repeats itself or has no end. It can be wrong or empty, also when someone spoke. `run_ms` is the time from the
-last start of the job.
+the text repeats itself, or the model did not stop by itself. It can be wrong or empty, also when someone spoke.
+`run_ms` is how long the job ran, without the time it waited. When it was stopped, only the last run counts.
 
 ## 5. Order of jobs
 
@@ -114,7 +115,7 @@ last start of the job.
 ## 6. When something fails
 
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
-the processor, and `device` says so. The service tries the card again later. The first use of a card, or of a new
+the processor (CPU), and `device` says so. The service tries the card again later. The first use of a card, or of a new
 driver, can take up to a minute. Until then, jobs run on the processor.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
@@ -122,7 +123,7 @@ seconds, and go on waiting.
 
 | What happens | What the app does |
 |---|---|
-| **The service is gone.** `connect` gives an error, the proof is wrong or missing, there is no connection, it is lost, or status 401 or 503 | Runs `connect` and sends the sound again: at once, then every 10 seconds. When the connection was lost two times with the same sound: stops |
+| **The service is gone.** `connect` gives an error, the proof is wrong or missing, the connection is refused or lost, or status 401 or 503 | Runs `connect`, does step 2 and sends the sound again: at once, then every 10 seconds, until the text is there. When the job itself had a refused or lost connection two times with the same sound: stops |
 | **Too many jobs wait.** 429 | Sends it again after 2 seconds |
 | **The job does not fit.** 400: `param` names a field that this version does not know, or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file, cuts the sound. Never sends the same again |
 | **This sound fails.** 500, or anything else | Stops |
@@ -131,13 +132,13 @@ seconds, and go on waiting.
 
 An empty text means that the model heard nobody. With `suspect` true, show the text with a mark and keep the sound.
 
-Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`.
+Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` can be missing.
 
 ## 7. Versions
 
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
-name for the home folder, so old and new apps never meet. The same is true for the files in that folder: an old
-`connect` must be able to start a new service.
+folder name in place of `.modelkettle`, so old and new apps never meet. The same is true for the files in that folder:
+an old `connect` must be able to start a new service.
 
 **Not in draft 0.1:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists

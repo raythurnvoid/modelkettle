@@ -2,7 +2,7 @@
 
 **One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text, on Windows. Not ready for real use.
 
-> **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 600 MiB. With ten such apps, or with a game next to two of them, the card is full.
+> **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
 
 **The idea.** One small service per user loads the model once. All apps send their sound to it over a local web address.
 
@@ -14,9 +14,9 @@
    your app        ── model ─┘               your app        ─┘      (one per user)
 ```
 
-Nothing leaves the computer. The apps do not know each other. Every app brings the same program, but only one copy runs.
-The [contract](docs/contract.md) is open: any app in any language can use the service, and any program that follows the
-contract can be the service.
+Nothing leaves the computer. The apps do not know each other. Every app brings the same program, but only one service
+runs. The [contract](docs/contract.md) is open: any app in any language can use the service, and any program that
+follows the contract can be the service.
 
 ## What it saves
 
@@ -28,8 +28,10 @@ Card memory after 45 seconds of the same work, measured on one laptop (NVIDIA RT
 | 2 | 1,189 to 1,292 MiB | **630 to 667 MiB** |
 | 10 | about 6,300 MiB (ten times one, not measured) | **630 MiB** |
 
-So the second app saves 522 to 662 MiB, and each more app takes nothing. "Its own copy" is this same program, started
-once for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
+Measured on 24 December 2026, with 2 runs for one app, 3 and 5 runs for two apps, and 1 run for ten apps.
+
+The second app saves 522 to 662 MiB. More apps took no extra memory. "Its own copy" is this same program, started once
+for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
 
 ## What works today, and what does not
 
@@ -38,10 +40,11 @@ once for each app. **With one app it saves nothing.** With two apps it saves mem
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| The same job goes to the processor when the card is full, missing or broken, and later back to the card | **works**. After two failures the card stays off until the service ends |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures the card stays off until the service ends |
 | Two apps that bring two versions, a service that hangs, apps with administrator rights | **not built yet** ([plan](docs/plan-phase-2.md)) |
-| Model named by commit and SHA-256, word lists, a sign for suspect text | **not built yet** |
-| Linux and macOS, installers, download packs | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
+| Model named by commit and SHA-256, word lists, a mark for a text that is probably wrong (`suspect`) | **not built yet** |
+| Error 400 for fields that the service does not know, a limit for waiting jobs (429), and the rule "after two stops only `live` can stop a job" | **not built yet** |
+| Linux and macOS, installers, ready programs to download | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
 
 ## See it
 
@@ -53,7 +56,8 @@ Build it (below) and get the [model file](https://huggingface.co/cattworks/kiita
 node examples/app.mjs build/install/modelkettle.exe <model.gguf> <sound.wav>
 ```
 
-Each line ends with the text of your sound. Lines of a real run:
+Each line ends with the text of your sound. The first line takes about 3 seconds, because the model loads. Some later
+lines of a real run:
 
 ```
 terminal 1 | http://127.0.0.1:54206  190 ms on vulkan  |  card: 636 MiB in 1 loaded model(s)  |  …
@@ -76,6 +80,7 @@ Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the sa
 
 ```js
 const client = new Client('<your app>/modelkettle/modelkettle.exe')
+await client.connect() // once, when your app starts: a wrong path or a missing model shows here
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
   model: 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf', // later: the full name from the contract
   response_format: 'verbose_json',
@@ -83,26 +88,33 @@ const { text, words } = await client.transcribe(await readFile('speech.wav'), {
 })
 ```
 
-*Until models have full names, the first app sets the file for all: `MODELKETTLE_MODEL=<full path>` in its environment.*
+*Until models have full names, set `MODELKETTLE_MODEL=<full path>` in the environment of **every** app. Any app can be
+the one that starts the service.*
 
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
-2. Before each job it asks the service for a proof. So the sound never goes to another program that took the address.
+2. Before each job it checks that the program at this address is still the service. Else another program could get the
+   sound.
 3. When the service is gone, it connects again and sends the sound again.
 
-A client for the OpenAI speech route can work too, if it sends such a WAV file and does step 2 before each job.
+What your app still does: it keeps the sound until it has the text, and it tells the user when a `live` text is not
+there after 10 seconds.
+
+A library for the OpenAI speech API can work too. It must send such a WAV file and follow [part 1 of the
+contract](docs/contract.md#1-connect): a proof before each job, `maxRetries: 0` and no proxy. **Without `maxRetries: 0`
+it can send the key and the sound to another program.** Also turn off its time limit.
 
 ## How it works
 
-- **Two processes.** The *front* has the web address and the order of the jobs. It touches no graphics card. The
-  *worker* holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job runs again
-  on the processor.
+- **Two processes.** The *front* answers at the web address and decides which job runs next. It touches no graphics
+  card. The *worker* holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job
+  runs again on the processor.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits. A higher job stops a lower one, which runs again later.
-- **One card library for all cards, and a table for the exceptions.** Vulkan is made for NVIDIA, AMD and Intel cards. A
-  card that works better with another library gets a line in the table. It is empty today, because we tested only one
-  card, and there CUDA was not faster in the two biggest tests.
+- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that needs another
+  library can get an exception. There is none today: we tested one NVIDIA card, and CUDA, the library of NVIDIA, was not
+  faster there in the two biggest tests.
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -111,10 +123,12 @@ out on purpose: [later](docs/later.md).
 
 ## Limits
 
-- **On a busy computer a dictation can come late.** We sent 2,725 dictations next to the work of another app, most of
-  them while 3D renders ran. 98.5% started within 0.1 s, 17 came more than a quarter of a second late, and the worst one
-  8 seconds. When each app has its own copy, about as many come late ([decision
-  7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+- **On a busy computer a dictation can come late.** We sent 2,725 dictations next to the work of another test program.
+  98.5% started within 0.1 s, 17 started more than 0.25 s late, and the worst one 8 s. In a second test we compared the
+  time to the text, next to 3D renders: 20 of 525 came more than 0.25 s late with the shared model, and 18 of 475 with
+  own copies ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+- After 15 minutes without work the service ends, and the card is free. The next text then takes about 2.5 s (worst 3.9
+  s in 20 rounds).
 - On Windows a worker that starts on a nearly full card can be slow. [Decision
   8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception) has the numbers and what we do about it.
 - Any program of the same user can read the key and use the service. Other users cannot read it.
@@ -126,7 +140,7 @@ out on purpose: [later](docs/later.md).
 |---|---|
 | Card memory with one, two and ten apps | One laptop: Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24 |
 | Two apps start in the same moment, then the first one is closed: the other one got all its texts in 20 of 20 rounds | The same laptop |
-| A dictation while another app works: about as fast as with an own copy per app, but not always fast, see [Limits](#limits) | The same laptop, with 3D renders running |
+| A dictation while another test program works: about as fast as with own copies, but not always fast, see [Limits](#limits) | The same laptop, with 3D renders running |
 | Text and word times, speed, full card, crash of the worker | The same laptop |
 
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.

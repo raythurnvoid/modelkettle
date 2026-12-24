@@ -31,7 +31,8 @@ export class Client {
     this.#program = program
   }
 
-  // Finds or starts the service.
+  // Finds or starts the service. Call it once when your app starts: a wrong path or a missing model shows only here.
+  // transcribe() tries again and does not say why.
   async connect() {
     this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
   }
