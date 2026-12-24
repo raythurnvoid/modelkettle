@@ -213,11 +213,11 @@ const tests = {
   async 'a job that takes longer than the time without a job gets its text'() {
     const client = new Client(program), begun = Date.now()
     await client.connect()
-    const job = client.transcribe(wav, { ...fields, language: 'slower', priority: 'background' })
+    const { pid } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower', priority: 'background' })
     await sleep(begun + 8500 - Date.now())
     assert.equal((await client.transcribe(wav, { ...fields, priority: 'background' })).text, 'verbatim')
     assert.equal((await job).text, 'verbatim')
-    assert(events('start')[0].pid === client.service.pid && events('ready').length === 1, 'the model stays while a job runs')
+    assert(client.service.pid === pid && events('ready').length === 1, 'the model stays while a job runs')
   },
   async 'a live job stops the job of another app, and an app can stop its own'() {
     const [one, other] = [new Client(program), new Client(program)], stop = new AbortController()

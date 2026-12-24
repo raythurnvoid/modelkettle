@@ -23,7 +23,8 @@ file, **P** it happens with two normal apps on one computer. The others are in [
 | `service/connect.*` | The command `connect` |
 | `service/system.h`, `service/system_windows.cpp` | All that is different on each system: home folder, `service.txt`, random bytes, HMAC, start of the service |
 | `service/engine.*` | The order of jobs and the workers of one model, as today |
-| `engines/crispasr/worker.*` | As today, plus word list, `suspect` and the check for slow starts |
+| `service/models.*` | Finds and checks the model files, one `Engine` for each |
+| `engines/crispasr/worker.*` | As today, plus word list and `suspect` |
 | `tests/service_tests.mjs`, `tests/fake_worker.cpp` | The real front with a fake worker, tested from outside |
 | `examples/client.mjs` | The rules for apps. All tests use it |
 
@@ -86,10 +87,14 @@ With administrator rights only step 2.
 
 ## Models (slice 2)
 
-- **Name:** as in the contract. Only letters, digits, `.`, `_` and `-` in each part, and no part that is only dots.
-- **Search:** `HF_HUB_CACHE`, `HF_HOME/hub`, then `.cache/huggingface/hub` in the home folder of the user.
-- **Check:** open the file, let others read and delete it but not write, and keep it open while the model is loaded. The
-  SHA-256 runs next to the load, and no job gets its text before it is right.
+- **Name:** as in the contract. Only letters, digits, `.`, `_` and `-` in each part.
+- **Search:** `hub` in the home folder of the service, `HF_HUB_CACHE`, `HF_HOME/hub`, then `.cache/huggingface/hub` in
+  the home folder of the user.
+- **Check:** open the file, let others only read it, and keep it open while the model is loaded. The SHA-256 runs next to
+  the load, and no job runs before it is right. (The first plan let apps delete the file. But a worker that starts again
+  reads the file again, so it must still be the one that was checked.)
+- **Each model leaves the memory 15 minutes after its own last job.** Else an old version of a model stays as long as
+  any app uses the service.
 - **Two models:** one `Engine` for each SHA-256. They do not know each other. The second one runs on the processor when
   the card has no room.
 
@@ -97,7 +102,7 @@ With administrator rights only step 2.
 |---|---|---|---|
 | Two apps, the same SHA-256: one worker | S | Count the workers | - |
 | A wrong file is never used | W | One changed byte: 409. Again after a new start | The check: it loads |
-| Nobody can change a file in use, and an app can delete it | W | Open it for writing: refused. Delete it: works, and jobs go on | The open file: it can be changed |
+| Nobody can change or delete a file in use | W | Write, delete, rename the folder: refused. After its time without a job: works | The open file: it can be changed |
 | `../` or a full path in the name | W | 400 | The letter check: it leaves the folder |
 | A second model file | P: two apps update at different times | Both get text | - |
 | Same name, other SHA-256 | W | 409, never the other file | - |

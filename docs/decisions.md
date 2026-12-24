@@ -128,7 +128,7 @@ needs the key, and a web page does not know it. The library also shares its port
 that off.
 
 **Limit:** each waiting job holds one of the 128 threads of the web library. So at most 48 jobs wait, and the next one
-must ask again *(not built yet)*. (With 48 waiting jobs and 64 threads, 60 slow connections held up the proof for 5.9 s.
+must ask again. (With 48 waiting jobs and 64 threads, 60 slow connections held up the proof for 5.9 s.
 With 128 threads it took 2 ms. Measured with a small copy of the front.)
 
 **What would change it:** a common local address for AI models that many apps support.
@@ -177,7 +177,10 @@ Windows gives the right to the computer, and the user is locked out. This happen
 
 ## 6. A model is a file with a SHA-256
 
-**Chosen:** `owner/repo@<commit>/<file>#sha256:<hash>`. The service never uses another model.
+**Chosen:** `owner/repo@<commit>/<file>#sha256:<hash>`. The service never uses another model. It looks in the Hugging
+Face folder of the user, because other programs put their models there too. It checks the hash at each load, and no job
+runs before the hash is right. While a model is loaded, nobody can change or delete its file: a worker that starts again
+must get the same file.
 
 **Else:** short names such as `kiita` or `latest`, as Ollama and LM Studio do. Easier to type. But then two apps mean
 different files with the same name, or one app changes the text quality of the other with an update.
@@ -256,7 +259,7 @@ longest step took 0.04 s on a calm card (worst 0.14 s) and 0.13 to 0.14 s on a b
 saved sound make this step shorter.
 
 **Costs:** a stopped job starts from zero. In a test of one minute with captions, 15 saved pieces were stopped 117
-times. Phase 2 adds a rule: after two stops only `live` can stop a job.
+times. So after two stops only `live` can stop a job.
 
 **What would change it:** a computer where the shared model is clearly later than an own copy. A dictation app should
 keep its own copy there.
