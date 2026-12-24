@@ -49,8 +49,10 @@ ServiceFile::ServiceFile(const std::filesystem::path& home) {
   check(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)S:(ML;;NRNWNX;;;ME)",
       SDDL_REVISION_1, &rights, nullptr), "The file rights were not made");
   SECURITY_ATTRIBUTES attributes{sizeof(attributes), rights, FALSE};
+  // A file that is still here after a power cut can have other rights, so it goes first. The one of a running service stays.
+  DeleteFileW((home / "service.txt").c_str());
   const auto file = CreateFileW((home / "service.txt").c_str(), GENERIC_WRITE | DELETE, FILE_SHARE_READ, &attributes,
-      CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+      CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
   const auto error = GetLastError();
   LocalFree(rights);
   if (file != INVALID_HANDLE_VALUE) {
@@ -59,7 +61,7 @@ ServiceFile::ServiceFile(const std::filesystem::path& home) {
   }
   // Access is also denied while the file of the last service goes away.
   SetLastError(error);
-  check(error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED, "service.txt did not open");
+  check(error == ERROR_FILE_EXISTS || error == ERROR_ACCESS_DENIED, "service.txt did not open");
 }
 
 ServiceFile::~ServiceFile() {

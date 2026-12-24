@@ -1,5 +1,5 @@
 // The real front with a fake worker, tested from outside. node tests/service_tests.mjs <modelkettle-fake.exe> [part of a test name]
-// Each test runs in its own process with its own home folder.
+// Each test runs in its own process with its own home folder. A failed test must not print a key.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { Client } from '../examples/client.mjs'
 
-const program = path.resolve(process.argv[2]), only = process.argv[3], folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle-'))
+const program = path.resolve(process.argv[2]), only = process.argv[3], folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
 const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt')
 process.env.MODELKETTLE_HOME = home
 process.env.MODELKETTLE_MODEL = path.join(folder, 'model.gguf')
@@ -50,7 +50,7 @@ const listen_as_fake = async () => {
     })
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const got_only_proofs = (key) => assert(got.length && got.every((request) => request.startsWith('GET /v1/service?nonce=') && !request.includes(key)), got.join())
+  const got_only_proofs = (key) => assert(got.length && got.every((request) => request.startsWith('GET /v1/service?nonce=') && !request.includes(key)), 'it got more than questions for a proof')
   return { got_only_proofs, port: server.address().port, end: () => { server.close(), server.closeAllConnections() } }
 }
 
@@ -62,7 +62,7 @@ const tests = {
     const clients = [new Client(program), new Client(program)]
     for (const client of clients) assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     assert.equal(events('ready').length, 1, 'one worker for two apps')
-    assert.equal(await connect(), lines[0])
+    assert(await connect() === lines[0])
   },
   async 'the service does not hold on to the program that started it'() {
     const app = path.join(folder, 'app')
@@ -71,24 +71,27 @@ const tests = {
     const line = await connect({ cwd: app })
     assert(fs.existsSync(file), 'the output closes while the service runs')
     fs.rmdirSync(app)
-    assert.equal(await connect(), line)
+    assert(await connect() === line)
   },
   async 'nobody can change or delete the address'() {
     await connect()
     for (const change of [() => fs.writeFileSync(file, 'x'), () => fs.rmSync(file), () => fs.renameSync(file, file + '.x')]) assert.throws(change, /EBUSY|EPERM|EACCES/)
   },
   async 'only the user, administrators and the system can read the address'() {
+    // The folder gives rights to all users, and so did an old file.
     fs.mkdirSync(home)
     execFileSync('icacls.exe', [home, '/grant', '*S-1-5-32-545:(OI)(CI)R'])
-    await connect()
-    const rights = powershell(`(Get-Acl '${file}').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`).stdout.trim().split(/\s+/)
-    assert.deepEqual(rights.sort(), ['S-1-3-4', 'S-1-5-18', 'S-1-5-32-544'])
-    // A copy of the program, once with normal and once with low rights.
+    fs.writeFileSync(file, 'old')
     const reader = path.join(folder, 'reader.exe'), read = () => spawnSync(reader, ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout
     fs.copyFileSync(program, reader)
-    assert.equal(read(), await connect())
-    execFileSync('icacls.exe', [reader, '/setintegritylevel', 'low'])
-    assert.equal(read(), '', 'a program with low rights cannot read the keys')
+    const line = read()
+    const rights = powershell(`(Get-Acl '${file}').Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }`).stdout.trim().split(/\s+/)
+    assert.deepEqual(rights.sort(), ['S-1-3-4', 'S-1-5-18', 'S-1-5-32-544'])
+    assert(line && read() === line)
+    // The same program again, now with low rights.
+    fs.copyFileSync(program, reader + '.exe')
+    execFileSync('icacls.exe', [reader + '.exe', '/setintegritylevel', 'low'])
+    assert(!spawnSync(reader + '.exe', ['connect'], { encoding: 'utf8', timeout: 3000 }).stdout, 'a program with low rights cannot read the keys')
   },
   async 'no other program can open the same port'() {
     const { port } = new URL(JSON.parse(await connect()).url)
@@ -127,8 +130,10 @@ const tests = {
     await client.transcribe(wav, fields)
     const job = client.transcribe(wav, { ...fields, language: 'slow' })
     await sleep(500)
+    const { key } = client.service
     await crash()
     assert.equal((await job).text, 'verbatim')
+    assert(client.service.key !== key, 'each start makes new keys')
   },
   async 'a sound that is lost two times is not sent again'() {
     const client = new Client(program)
