@@ -65,16 +65,19 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - Your app gets the file first, into the user's normal Hugging Face folder (`HF_HUB_CACHE`, `HF_HOME/hub` or
   `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`. The two settings are those of the user,
   not of your app.
-- If your app keeps the file in another place, put a hard link to it into `.modelkettle/hub`, with the same folders
-  below `hub`. The service looks there first. (A hard link is a second name for the same file and uses no extra space.
-  It must name the file itself, not a link. On another drive: copy the file.) Give it a new name there first, then
-  rename it over the old one, so that other apps always find a file. When Windows refuses the rename, the service is
-  using the old file.
-- **After a 409, do the same, also when your file is in the Hugging Face folder.** A wrong file in `.modelkettle/hub`
-  hides the right one. When the next job gives 409 too, do it once more: the service can hold a wrong file for a moment.
+- **When a job gives 409 and your app has the right file, put a hard link to it into `.modelkettle/hub`,** with the same
+  folders below `hub`, and send the job again. The service looks there first, so a wrong file there hides the right one
+  in the Hugging Face folder. (A hard link is a second name for the same file and uses no extra space. It must name the
+  file itself, not a link.) When Windows refuses the link, for example on another drive or for a file in `C:\Program
+  Files`, copy the file.
+- Give it a new name there first, then rename it over the old one, so that other apps always find a file. When the next
+  job gives 409 too, do it once more: the service can hold a wrong file for a moment.
+- When your app deletes its model file, delete the name in `.modelkettle/hub` too, else the file stays on the disk. An
+  app that still needs it gets 409 and puts its own file there.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
-- While a model is loaded, nobody can change its file, under any of its names, or delete the name that the service uses.
+- While a model is loaded, nobody can change its file, or delete the name that the service uses. Your app can still
+  delete its own name of the file.
 - Draft 0.1 loads only files of Kiita Nano. With another model, each job gets 503. Do not send it again.
 
 ## 4. Speech to text

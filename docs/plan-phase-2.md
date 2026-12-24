@@ -126,6 +126,7 @@ the same for all apps on this computer.
 ## Open points
 
 - NVIDIA has its own terms for the CUDA files. This matters only with point 4 above.
+- On Linux and macOS another program can replace a file in use. There the worker must get the open file, not its path.
 - A signature for the Windows program. Without one, Smart App Control can block it.
 - Old versions stay on the disk (70 MB each) until phase 3 has a rule for them.
 - Nobody has asked the owner of CrispASR if they want our stop ([decision

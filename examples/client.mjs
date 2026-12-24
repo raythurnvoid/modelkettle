@@ -24,8 +24,8 @@ function request(url, options, body) {
   })
 }
 
-// Gives the service the model file of your app: a second name for the same file, in the folder of the service. It needs
-// no extra space. Both folders must be on the same drive. `name` is the full name of part 3 of the contract.
+// Gives the service the model file of your app. Call it when a job gives 409, then send the job again. It makes a second
+// name for the same file, in the folder of the service. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {
   const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
   // Not os.homedir(): the app can have another USERPROFILE than the service.
@@ -34,8 +34,14 @@ export function shareModel(file, name) {
   const next = place + '.' + randomBytes(8).toString('hex')
   fs.mkdirSync(path.dirname(place), { recursive: true })
   try {
+    const real = fs.realpathSync(file)
+    try {
+      fs.linkSync(real, next)
+    } catch {
+      // Windows refuses a second name on another drive, and for a file that the user cannot change (C:\Program Files).
+      fs.copyFileSync(real, next)
+    }
     // The file of another app can be there, and it can be wrong. It goes only when the new one is ready.
-    fs.linkSync(fs.realpathSync(file), next)
     fs.renameSync(next, place)
   } catch (error) {
     // The file there can be right: the service checks it, and nobody can replace it while the service uses it.

@@ -14,7 +14,6 @@ if (!sound) throw Error('Usage: node examples/app.mjs <modelkettle.exe> <model.g
 if (own) process.env.MODELKETTLE_HOME = path.join(os.tmpdir(), 'modelkettle-own-' + process.pid)
 const name = 'cattworks/kiita-nano-gguf@3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf' +
   '#sha256:93f372f3d15b8f0d6cfe92d31220ed8bf672ac1ac8b5fb45dc9517616dcbd491'
-shareModel(model, name)
 
 // The card memory of all copies, from the Windows counter that the Task Manager shows too.
 const counter = `$ids = (Get-Process modelkettle).Id
@@ -26,7 +25,13 @@ const client = new Client(program), wav = fs.readFileSync(sound)
 await client.connect()
 for (;;) {
   const begun = performance.now()
-  const { text, service } = await client.transcribe(wav, { model: name, priority: 'live' })
+  const send = () => client.transcribe(wav, { model: name, priority: 'live' })
+  const { text, service } = await send().catch((error) => {
+    // The service does not have the model file yet.
+    if (error.status !== 409) throw error
+    shareModel(model, name)
+    return send()
+  })
   const ms = Math.round(performance.now() - begun)
   const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', counter], { windowsHide: true })
   console.log(`${client.service.url}  ${ms} ms on ${service.device}  |  card: ${stdout.trim()}  |  ${text.slice(0, 60)}`)

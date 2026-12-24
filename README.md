@@ -93,9 +93,11 @@ const { text, words } = await client.transcribe(await readFile('speech.wav'), {
 })
 ```
 
-The service looks for this file in the Hugging Face folder of the user. When your app has the file in another place,
-call `shareModel(file, name)` first: it makes a second name for the same file, which needs no extra space. When the
-service does not start, the reason is in the error or in `log.txt`, in the folder `.modelkettle` in your home folder.
+The service looks for this file in the Hugging Face folder of the user. When it is not there, `transcribe` gives an
+error with `status` 409. If your app has the file in another place, call `shareModel(file, name)` then, and send the
+sound again. It makes a second name for the same file, which needs no extra space. Only where Windows does not allow
+that, it makes a copy. When the service does not start, the reason is in the error or in `log.txt`, in the folder
+`.modelkettle` in your home folder.
 
 What the client does for you:
 

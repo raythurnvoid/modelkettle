@@ -284,6 +284,10 @@ const tests = {
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     shareModel(path.join(folder, 'model.gguf'), model.name)
     assert.equal(fs.readFileSync(model.place, 'utf8'), 'one', 'the file in use stays')
+    // Windows gives no second name for this file. An app in C:\Program Files has the same problem.
+    const fixed = path.join(process.env.SystemRoot, 'System32/license.rtf')
+    shareModel(fixed, model.name.replace('model.gguf', 'fixed.gguf'))
+    assert(fs.readFileSync(path.join(path.dirname(model.place), 'fixed.gguf')).equals(fs.readFileSync(fixed)), 'the service gets a copy')
     // The folder can be a link, and a link can change. So the worker gets the path of the file that was checked.
     const real = path.join(folder, 'real'), linked = 'd'.repeat(40)
     fs.mkdirSync(real)

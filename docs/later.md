@@ -34,7 +34,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Answer waiting jobs when the service ends | It ends only when no job is there |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
 | **Models** | |
-| An own hard link for each file, and removing it after 30 days | When an app deletes the file, the next load gives 409, and the app gets the file again |
+| Remove model files that no app uses, after 30 days | An app that is removed without deleting its name in `.modelkettle/hub` leaves the file on the disk (367 MB) |
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
 | Remember which files were checked | The check runs at each load, next to the load |
 | Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
