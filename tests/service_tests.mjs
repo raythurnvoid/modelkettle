@@ -250,12 +250,20 @@ const tests = {
       model: 'model.gguf', hotwords: 'x'.repeat(64_001)
     }
     for (const [name, value] of Object.entries(wrong))
-      await assert.rejects(client.transcribe(wav, { ...fields, [name]: value }), (error) => error.status === 400 && error.param === name, name)
+      await assert.rejects(client.transcribe(wav, { ...fields, response_format: 'verbose_json', [name]: value }), (error) => error.status === 400 && error.param === name, name)
+    await assert.rejects(client.transcribe(wav, { ...fields, 'timestamp_granularities[]': 'word' }), { status: 400 }, 'json has no word times')
+    await assert.rejects(client.transcribe(wav, { ...fields, language: 'e'.repeat(36) }), { status: 400, param: 'language' }, 'a long language')
+    // A second language, and a second file.
+    for (const more of [['language', 'en'], ['more', new Blob(['x'])]]) {
+      const form = new FormData(), { url, key } = client.service
+      for (const [name, value] of [...Object.entries(fields), ['file', new Blob([wav])], more]) form.append(name, value)
+      assert.equal((await fetch(url + '/v1/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: form })).status, 400, 'nothing is ignored')
+    }
     await assert.rejects(client.transcribe(Buffer.from('no sound'), fields), { status: 400, param: 'file' })
     // Neither of these can leave the model folder.
     for (const place of ['../' + path.basename(model.place), model.place, 'x\\..\\model.gguf'])
       await assert.rejects(client.transcribe(wav, { ...fields, model: model.name.replace('model.gguf', () => place) }), { status: 400, param: 'model' })
-    assert.equal((await client.transcribe(wav, { ...fields, model: other.name, 'timestamp_granularities[]': 'word' })).text, 'verbatim')
+    assert.equal((await client.transcribe(wav, { ...fields, model: other.name, response_format: 'verbose_json', 'timestamp_granularities[]': 'word' })).text, 'verbatim')
   },
   async 'only the file with the right SHA-256 is used'() {
     const client = new Client(program), refused = { status: 409, param: 'model' }
@@ -265,8 +273,19 @@ const tests = {
     for (let i = 0; i < 2; i++) await assert.rejects(client.transcribe(wav, fields), refused, 'one changed byte')
     await crash()
     await assert.rejects(client.transcribe(wav, fields), refused, 'one changed byte, in a new service')
-    fs.writeFileSync(model.place, 'one')
+    // Another app has the right file.
+    fs.writeFileSync(path.join(folder, 'right.gguf'), 'one')
+    shareModel(path.join(folder, 'right.gguf'), model.name)
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    shareModel(path.join(folder, 'model.gguf'), model.name)
+    assert.equal(fs.readFileSync(model.place, 'utf8'), 'one', 'the file in use stays')
+    // The folder can be a link, and a link can change. So the worker gets the path of the file that was checked.
+    const real = path.join(folder, 'real'), linked = 'd'.repeat(40)
+    fs.mkdirSync(real)
+    fs.writeFileSync(path.join(real, 'linked.gguf'), 'linked')
+    fs.symlinkSync(real, path.join(home, 'hub/models--some--model/snapshots', linked), 'junction')
+    const { text } = await client.transcribe(wav, { ...fields, language: 'settings', model: `some/model@${linked}/linked.gguf#sha256:${sha256('linked')}` })
+    assert(text.endsWith(path.join('real', 'linked.gguf')), 'the worker gets the file and not the link')
   },
   async 'each model file has one worker, which holds it and leaves alone'() {
     const client = new Client(program), other = add_model('other.gguf', 'other'), again = add_model('again.gguf', 'one')
@@ -306,18 +325,19 @@ const tests = {
     assert(client.service.url === url, 'it is still the same service')
   },
   async 'forty-eight jobs can wait, and the service still answers'() {
-    const { url, key, proof_key } = JSON.parse(await connect()), clients = Array.from({ length: 6 }, () => new Client(program))
+    const { url, key, proof_key } = JSON.parse(await connect())
     const form = new FormData()
     form.set('file', new Blob([wav]))
     for (const [name, value] of Object.entries({ ...fields, language: 'slow' })) form.set(name, value)
     const answers = Array.from({ length: 60 }, () => fetch(url + '/v1/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: form, signal: AbortSignal.timeout(8000) }).then(({ status }) => status, () => 'waits'))
     await sleep(1500)
-    const { proof } = await (await fetch(url + '/v1/service?nonce=1', { signal: AbortSignal.timeout(1000) })).json()
-    assert.equal(proof, hmac(proof_key, '1'))
+    const { proof } = await fetch(url + '/v1/service?nonce=1', { signal: AbortSignal.timeout(1000) }).then((answer) => answer.json()).catch(() => ({}))
+    assert.equal(proof, hmac(proof_key, '1'), 'the proof comes in a second')
+    // An app that gets 429 asks again until there is room.
+    const late = new Client(program).transcribe(wav, fields)
     const all = await Promise.all(answers)
     assert.equal(all.filter((status) => status === 429).length, 12, String(all))
-    // An app that gets 429 asks again until there is room.
-    for (const text of await Promise.all(clients.map((client) => client.transcribe(wav, fields)))) assert.equal(text.text, 'verbatim')
+    assert.equal((await late).text, 'verbatim')
   },
   async 'the service has the settings of the user, not of the app that started it'() {
     const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', HF_HOME: 'app' }, client = new Client(program)
@@ -335,9 +355,11 @@ const tests = {
     const line = await connect()
     assert.equal(JSON.parse(line).version, '0.1.0')
     assert(await connect(next) === line, 'a running service goes on')
-    assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.2.0'])
+    assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.10.0'])
+    // As a text 0.9.0 is higher than 0.10.0. This one has the old program.
+    fs.cpSync(path.join(versions, '0.1.0'), path.join(versions, '0.9.0'), { recursive: true })
     await crash()
-    assert.equal(JSON.parse(await connect()).version, '0.2.0')
+    assert.equal(JSON.parse(await connect()).version, '0.10.0')
   },
   async 'a half copy is never used'() {
     // Many files, so that the copy takes some time.

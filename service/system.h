@@ -27,7 +27,7 @@ std::string read_address(const std::filesystem::path& home);
 // True when this program has administrator rights, and others of this user do not.
 bool has_high_rights();
 // Starts the service in its home folder, with the settings of the user and not of this program. It does not hold on to
-// this program.
+// this program. Null when Windows cannot start it.
 void* start_service(const std::filesystem::path& program, const std::filesystem::path& home);
 // Nothing while it runs.
 std::optional<int> exit_code(void* service);

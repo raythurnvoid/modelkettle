@@ -63,6 +63,7 @@ Versions installed(const std::filesystem::path& versions) {
 }
 
 int connect(const std::filesystem::path& program) {
+  const auto begun = std::chrono::steady_clock::now();
   const auto home = home_folder(), versions = home / "versions";
   // Every program of the user can change the files in `versions`. So nothing starts from there with administrator rights.
   const bool high_rights = has_high_rights();
@@ -70,7 +71,6 @@ int connect(const std::filesystem::path& program) {
   auto next = high_rights ? Versions() : installed(versions);
   void* service = nullptr;
   std::string last;
-  const auto begun = std::chrono::steady_clock::now();
   for (auto started = begun, seen = begun; std::chrono::steady_clock::now() < begun + 55s; std::this_thread::sleep_for(50ms)) {
     const auto line = read_address(home);
     if (is_real(line)) {
@@ -83,21 +83,16 @@ int connect(const std::filesystem::path& program) {
       seen = now;
     }
     if (!service) {
-      if (next.empty()) throw std::runtime_error("No version of the service started. The reason can be in log.txt in " + home.string() + '.' + problem);
+      if (next.empty()) throw std::runtime_error("No version of the service started. The reason can be in log.txt." + problem);
       started = now;
-      try {
-        service = start_service(next.begin()->second / program.filename(), home);
-      } catch (const std::exception&) {
-        // A damaged version.
-        next.erase(next.begin());
-        continue;
-      }
+      service = start_service(next.begin()->second / program.filename(), home);
     }
-    const auto code = exit_code(service);
+    const auto code = service ? exit_code(service) : 1;
     if (code == another_service) {
       // Another service starts, ends, is slow or hangs. Look again, and start one when it is gone.
       service = nullptr;
-      if (now < seen + 35s) continue;
+      // After a sleep of the computer the 35 seconds can be over at once. So it gets one more question.
+      if (now < seen + 35s || is_real(line)) continue;
       end_process(std::strtoul(value(line, "\"pid\":").c_str(), nullptr, 10), versions);
       seen = now;
     } else if (code || now > started + 15s) {
@@ -107,5 +102,5 @@ int connect(const std::filesystem::path& program) {
       next.erase(next.begin());
     }
   }
-  throw std::runtime_error("The service did not answer in time. The reason can be in log.txt in " + home.string());
+  throw std::runtime_error("The service did not answer in time. The reason can be in log.txt.");
 }

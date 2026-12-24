@@ -46,7 +46,7 @@ if(BUILD_TESTING)
 
   # The real front with the fake worker, in two versions. It ends after 6 seconds without a job.
   add_front(modelkettle-fake 0.1.0 tests/fake_worker.cpp)
-  add_front(modelkettle-fake-next 0.2.0 tests/fake_worker.cpp)
+  add_front(modelkettle-fake-next 0.10.0 tests/fake_worker.cpp)
   target_compile_definitions(modelkettle-fake PRIVATE UNUSED_SECONDS=6)
   target_compile_definitions(modelkettle-fake-next PRIVATE UNUSED_SECONDS=6)
   find_program(NODE node REQUIRED)

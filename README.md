@@ -40,7 +40,7 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the service ends |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the model leaves the memory |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |

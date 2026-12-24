@@ -15,36 +15,6 @@ with its tests, its reviews and a report.
 apps cannot share without it, **W** without it sound or a key reaches a wrong program, or an app loses a sound or a
 file, **P** it happens with two normal apps on one computer. The others are in [later.md](later.md).
 
-## Shape
-
-| File | Holds |
-|---|---|
-| `service/main.cpp` | `connect`, `serve` or `worker`, and the web address |
-| `service/connect.*` | The command `connect` |
-| `service/system.h`, `service/system_windows.cpp` | All that is different on each system: home folder, `service.txt`, random bytes, HMAC, start of the service |
-| `service/engine.*` | The order of jobs and the workers of one model, as today |
-| `service/models.*` | Finds and checks the model files, one `Engine` for each |
-| `engines/crispasr/worker.*` | As today, plus word list and `suspect` |
-| `tests/service_tests.mjs`, `tests/fake_worker.cpp` | The real front with a fake worker, tested from outside |
-| `examples/client.mjs` | The rules for apps. All tests use it |
-
-The Linux build stops working until `system_posix.cpp` is there (phase 3). The README says so.
-
-**No JSON reader.** The front only writes JSON. `service.txt` holds the line that `connect` prints, and `connect` looks
-for two values in it.
-
-## `service.txt` is the lock and the address
-
-The service opens this file for writing before anything else, lets others only read it (`FILE_SHARE_READ`), and keeps it
-open. Windows deletes it when the service ends, also after a crash (`FILE_FLAG_DELETE_ON_CLOSE`). So:
-
-- A second service cannot open it, and ends with code 3.
-- When the file is there, the service is there, except after a power cut. A new service deletes such a file first,
-  because it can have the rights of another time.
-- No program can change or delete the file while the service runs.
-
-Each point was tested on Windows 11 before we wrote this. On other systems `flock` does the same (phase 3).
-
 ## `connect`
 
 1. Copy the own folder to `versions/<own version>/` when that is not there: first to `versions/new-<random>/`, then
@@ -68,7 +38,8 @@ With administrator rights only step 2.
 | A half copy is never used | P | End `connect` in the middle of the copy. Two copies at once. Then each version folder is complete | The rename: a folder without all files | 2 |
 | A broken newest version | P | It ends at once, or never answers. The same `connect` gives the older one | Step 4: error | 2 |
 | A service that hangs is ended, a slow one is not | S: else one hang ends speech in all apps until the user signs out | It stops answering: works again in 50 seconds. It answers after 4 seconds, for 8 seconds: it is still the same one. A wrong number in the file: that program goes on | Step 5: never. The 35 seconds: it is ended. The check of the path: the other program ends | 2 |
-| Administrator rights: only step 2 | W: else any program of the user gets these rights | A rights level above medium: nothing starts, a running service is found | The check: it starts | 2 |
+| After a sleep of the computer `connect` asks once more before it ends the service | P: a laptop sleeps every day | By hand: the service and `connect` stand still for 36 seconds and go on together | The question: in one of two moments the service is ended | 2 |
+| Administrator rights: only step 2 | W: else any program of the user gets these rights | By hand, with a build that takes normal rights as high ones: nothing starts, a running service is found. **Open:** a real program with administrator rights | The check: it starts | 2 |
 
 ## Service
 
@@ -87,16 +58,8 @@ With administrator rights only step 2.
 
 ## Models (slice 2)
 
-- **Name:** as in the contract. Only letters, digits, `.`, `_` and `-` in each part.
-- **Search:** `hub` in the home folder of the service, `HF_HUB_CACHE`, `HF_HOME/hub`, then `.cache/huggingface/hub` in
-  the home folder of the user.
-- **Check:** open the file, let others only read it, and keep it open while the model is loaded. The SHA-256 runs next
-  to the load, and no job runs before it is right. (The first plan let apps delete the file. But a worker that starts
-  again reads the file again, so it must still be the one that was checked.)
-- **Each model leaves the memory 15 minutes after its own last job.** Else an old version of a model stays as long as
-  any app uses the service.
-- **Two models:** one `Engine` for each SHA-256. They do not know each other. The second one runs on the processor when
-  the card has no room.
+How it works: [contract](contract.md#3-name-a-model), part 3, and [decision
+6](decisions.md#6-a-model-is-a-file-with-a-sha-256).
 
 | Row | Why | Test | Turn off to prove it |
 |---|---|---|---|
@@ -116,20 +79,8 @@ With administrator rights only step 2.
 
 ## Worker (slice 2)
 
-- **Word list** (`hotwords`). CrispASR has two ways: `cohere_v2_set_hotwords` (simple, also in its main version), and
-  `cohere_v2_spotter_create` with `cohere_v2_set_spotter` (only in the Kiita copy). We measured both and took the first:
-  [decision 12](decisions.md#12-word-lists-the-simple-way).
-- The list goes to the worker after the job line, before the sound, never in the command line. **Set the list at the
-  start of every job, also an empty one.** The list can have 64,000 bytes. So it fits into the pipe of 1 MiB together
-  with 30 s of sound, and the front never waits for a worker that stands still.
-- **`suspect`.** The patch sets `hooks::suspect` in one place in `cohere_v2.cpp`: the loop `for (auto& st : done)` (line
-  4289), where only the text that is kept is left. True when `excessive_repetition(st.ids)`, or when `st.ids` is as long
-  as `greedy()` allows. The worker clears it before each job and sends it with `done`.
-- **Slow start on a full card** ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)):
-  1. The front sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1` (built in slice 1, because test 1 measures the memory with
-     it).
-  2. No check for a slow start, and no new worker because of one. With the switch, 31 of 31 starts on a nearly full card
-     were good. So nothing real can show that a check works. [later.md](later.md) says what we lose.
+Word lists: [decision 12](decisions.md#12-word-lists-the-simple-way). Slow starts on a full card: [decision
+8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception).
 
 | Row | Why | Test | Turn off to prove it |
 |---|---|---|---|

@@ -71,20 +71,11 @@ void serve(const std::string& program, std::ofstream& log) {
   _putenv_s("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
   // A user can have this one for another program. GGML then loads that library too.
   _putenv_s("GGML_BACKEND_PATH", "");
-  const auto text = [](const std::filesystem::path& path) {
-    const auto name = path.u8string();
-    return std::string(name.begin(), name.end());
-  };
-  const auto folder = std::filesystem::path(std::u8string(program.begin(), program.end())).parent_path();
   std::mutex log_mutex;
-  Models models(
-      [&](const std::filesystem::path& file) {
-        return Models::Commands{{program, "worker", text(file), text(folder / "vulkan"), text(folder), "4"}, {program, "worker", text(file), "", text(folder), "4"}};
-      },
-      [&](const std::string& event) {
-        const std::lock_guard lock(log_mutex);
-        write(log, event);
-      });
+  Models models(program, [&](const std::string& event) {
+    const std::lock_guard lock(log_mutex);
+    write(log, event);
+  });
   std::atomic<int> jobs = 0;
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
@@ -105,9 +96,8 @@ void serve(const std::string& program, std::ofstream& log) {
     // A setting is never ignored in silence.
     static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords"};
     for (const auto& [name, value] : request.form.fields)
-      if (!known.contains(name)) return fail(response, 400, "This version does not know this field.", name);
-    for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
-      if (value != "word") return fail(response, 400, "Only word.", "timestamp_granularities[]");
+      if (!known.contains(name) || request.form.get_field_count(name) > 1) return fail(response, 400, "This version does not know this field, or it comes two times.", name);
+    if (request.form.files.size() != 1) return fail(response, 400, "The form must have one file.", "file");
     const auto field = [&](const char* name, const char* other) {
       const auto value = request.form.get_field(name);
       return value.empty() ? std::string(other) : value;
@@ -120,13 +110,16 @@ void serve(const std::string& program, std::ofstream& log) {
     // A web form makes "\r\n" of a new line.
     std::replace_if(job.hotwords.begin(), job.hotwords.end(), [](char c) { return c == '\r' || c == '\n'; }, ',');
     if (format != "json" && format != "verbose_json") return fail(response, 400, "It must be json or verbose_json.", "response_format");
+    for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
+      if (value != "word" || format == "json") return fail(response, 400, "Only word, with verbose_json.", "timestamp_granularities[]");
     if (priority == "live") job.priority = Priority::live;
     else if (priority == "background") job.priority = Priority::background;
     else if (priority != "interactive") return fail(response, 400, "It must be live, interactive or background.", "priority");
     if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "It must be verbatim or clean.", "transcript_mode");
-    if (!std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; }))
+    // The pipe to a worker takes 1 MiB at once: 30 s of sound, the language and the list. So nothing waits for a worker that
+    // stands still.
+    if (job.language.size() > 35 || !std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; }))
       return fail(response, 400, "This is no language.", "language");
-    // The pipe to a worker takes 1 MiB at once: 30 s of sound and this list. So nothing waits for a worker that stands still.
     if (job.hotwords.size() > 64'000) return fail(response, 400, "The list is longer than 64,000 bytes.", "hotwords");
     try {
       job.pcm = read_wav(request.form.get_file("file").content);

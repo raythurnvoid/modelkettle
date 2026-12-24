@@ -37,9 +37,10 @@ Everything else is here, one line each. A line comes back when a real case shows
 | An own hard link for each file, and removing it after 30 days | When an app deletes the file, the next load gives 409, and the app gets the file again |
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
 | Remember which files were checked | The check runs at each load, next to the load |
+| Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |
-| Try a broken card again after 1, 2, 4 … minutes | After two failures in a row the card is out until the service ends |
+| Try a broken card again after 1, 2, 4 … minutes | After two failures in a row the card is out until the model leaves the memory |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
 | A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer |
 | A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |

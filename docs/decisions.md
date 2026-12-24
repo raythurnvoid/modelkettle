@@ -54,8 +54,8 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
 1,650 new lines (estimate), and its owner decides. Our own program had the order of jobs, the stop and the backup
-already, in 910 lines. The sharing on Windows took 373 more, 99 in the examples and 532 in the tests (counted without
-comments and empty lines).
+already, in about 900 lines. The sharing on Windows took about 400 more, 100 in the examples and 500 in the tests
+(without comments and empty lines).
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
 our patch gets small. We have not asked the owner of CrispASR anything.
@@ -79,8 +79,8 @@ known.
 
 ## 2. C++, one program
 
-**Chosen:** C++20. The front and the worker are one program. Our own code is 1,283 lines (without comments and empty
-lines). It uses 12,800 lines of CrispASR and a web library of 26,000 lines,
+**Chosen:** C++20. The front and the worker are one program. Our own code is about 1,300 lines (without comments and
+empty lines). It uses 12,800 lines of CrispASR and a web library of 26,000 lines,
 [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT), which Lemonade and CrispASR use too.
 
 **Else:** Go or Rust for the front. That is possible and safer against memory bugs, because the front talks to the
@@ -150,7 +150,8 @@ counts four times, a service that hangs. With one command this code exists once,
 
 **One file for the lock and the address.** The service holds `service.txt` open while it lives. So there can be only one
 service, other programs can read the file but not change it, and Windows deletes it when the service ends, also after a
-crash. The first plan had two lock files, a list of crashes and rules to repair them. All of that is gone.
+crash. On other systems `flock` can do the same. The first plan had two lock files, a list of crashes and rules to
+repair them. All of that is gone.
 
 **Few rules on purpose.** Four reviews of the plan each found holes that the last fix had made. So we cut the plan of
 `connect` from 20 rows to 8. [later.md](later.md) lists what we left out, and what happens without it.
@@ -262,8 +263,8 @@ keep its own copy there.
 
 ## 8. Vulkan for every card, CUDA as the exception
 
-**Chosen:** one card library for all: Vulkan. It comes with the program. A table lists the cards that need CUDA. It is
-empty today: on the one card that we tested, CUDA was not faster in the two biggest tests.
+**Chosen:** one card library for all: Vulkan. It comes with the program. A card that needs CUDA gets it as an exception.
+There is none today: on the one card that we tested, CUDA was not faster in the two biggest tests.
 
 **Else:**
 
@@ -341,7 +342,7 @@ processor then works more often: on a normal evening this computer has about 1,3
 does the work.
 
 **What would change it:** slow starts with the switch. Or a card where Vulkan gives wrong text or half the speed of
-CUDA: that card gets its line in the table, and the files as an extra download.
+CUDA: that card becomes the first exception, and gets the files as an extra download.
 
 ## 9. The processor as the backup, inside the service
 
@@ -367,7 +368,10 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   25 s. After a driver update it does this again (not tested), so we allow a minute.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- After two failures in a row a card is left out until the service ends. A good job on the card sets the count back.
+- After two failures in a row a card is left out until the model leaves the memory. A good job on the card sets the
+  count back.
+- A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
+  at the clock.
 - A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. The program itself takes 500
   to 681 MiB, or up to 980 MiB and more with CUDA. We ask the NVIDIA driver for the free memory, because on Windows the
   card libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).

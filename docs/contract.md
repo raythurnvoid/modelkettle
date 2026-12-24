@@ -63,13 +63,14 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - Always the exact file, no short names. The service checks the SHA-256 each time it loads the file. **It never uses
   another model instead.**
 - Your app gets the file first, into the user's normal Hugging Face folder (`HF_HUB_CACHE`, `HF_HOME/hub` or
-  `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`. If your app keeps it in another place,
-  put a hard link there. (A hard link is a second name for the same file and uses no extra space.) A service with its
-  own `MODELKETTLE_HOME` looks into `hub` in that folder first.
+  `.cache/huggingface/hub`), as `models--owner--repo/snapshots/<commit>/<file>`.
+- If your app keeps the file in another place, put a hard link to it into `.modelkettle/hub`, with the same folders
+  below `hub`. The service looks there first. (A hard link is a second name for the same file and uses no extra space.)
+  Another file there: replace it with yours. If that is refused, the service uses it, so it is the right one.
 - One loaded copy per SHA-256. The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
-- While a model is loaded, nobody can change or delete its file, and also not the file behind a hard link.
-- Draft 0.1 loads only files of Kiita Nano.
+- While a model is loaded, nobody can change its file, under any of its names, or delete the name that the service uses.
+- Draft 0.1 loads only files of Kiita Nano. With another model, each job gets 503.
 
 ## 4. Speech to text
 
@@ -81,13 +82,13 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 | `model` | See part 3 |
 | `language` | For example `en`. Left out, or `auto`: automatic |
 | `response_format` | `verbose_json` gives the answer below. `json` (default) is the same without `words` |
-| `timestamp_granularities[]` | `word`. You can leave it out: `verbose_json` always has word times |
+| `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
-| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes |
+| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes. A new line counts as two. Do not use `^`, the model reads it as a weight |
 
-A field that is not in this table, or a value that the model cannot do, gives error 400. **It is never ignored in
-silence.** A setting changes nothing for other jobs.
+A field that is not in this table or comes two times, or a value that the model cannot do, gives error 400. **It is
+never ignored in silence.** A setting changes nothing for other jobs.
 
 ```json
 {"text":"Hello world.","language":"en","duration":1.4,
@@ -114,8 +115,8 @@ the text repeats itself, or the model did not stop by itself. It can be wrong or
 - To stop your own job, close the connection.
 - A `background` job can wait for many minutes. Turn off the time limit of your web library. (`fetch` in Node gives up
   after 5 minutes, so use `node:http` there.)
-- **Goal:** next to the work of other apps, a dictation comes about as fast as with an own copy of the model. No time is
-  promised: a game or a render on the same computer can make it late, with an own copy too.
+- No time is promised: a game or a render on the same computer can make a dictation late, with an own copy of the model
+  too.
 
 ## 6. When something fails
 
@@ -130,7 +131,7 @@ seconds, and go on waiting.
 |---|---|
 | **The service is gone.** `connect` gives an error, the proof is wrong or missing, the connection is refused or lost, or status 401 or 503 | Runs `connect`, does step 2 and sends the sound again: at once, then every 10 seconds, until the text is there. When the job itself had a refused or lost connection two times with the same sound: stops |
 | **Too many jobs wait.** 429 | Sends it again after 2 seconds |
-| **The job does not fit.** 400: `param` names a field that this version does not know, or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file, cuts the sound. Never sends the same again |
+| **The job does not fit.** 400: `param` names a field that this version does not know, or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file or replaces the wrong one (part 3), cuts the sound. Never sends the same again |
 | **This sound fails.** 500, or anything else | Stops |
 
 **"Stops" means:** keeps the sound, tells the user, and does not send it again by itself. The user can.

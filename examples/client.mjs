@@ -24,16 +24,21 @@ function request(url, options, body) {
   })
 }
 
-// Gives the service the model file of your app: a second name for the same file, in the Hugging Face folder of the user.
-// It needs no extra space. Both folders must be on the same drive. `name` is the full name of part 3 of the contract.
+// Gives the service the model file of your app: a second name for the same file, in the folder of the service. It needs
+// no extra space. Both folders must be on the same drive. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {
   const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
-  const { MODELKETTLE_HOME, HF_HUB_CACHE, HF_HOME = path.join(os.homedir(), '.cache/huggingface') } = process.env
-  const hub = MODELKETTLE_HOME ? path.join(MODELKETTLE_HOME, 'hub') : HF_HUB_CACHE ?? path.join(HF_HOME, 'hub')
-  const place = path.join(hub, `models--${owner}--${repo}`, 'snapshots', commit, base)
-  if (fs.existsSync(place)) return
+  const home = process.env.MODELKETTLE_HOME ?? path.join(os.homedir(), '.modelkettle')
+  const place = path.join(home, 'hub', `models--${owner}--${repo}`, 'snapshots', commit, base)
   fs.mkdirSync(path.dirname(place), { recursive: true })
-  fs.linkSync(file, place)
+  try {
+    // The file of another app can be there, and that app can have changed it.
+    fs.rmSync(place, { force: true })
+    fs.linkSync(file, place)
+  } catch (error) {
+    // The service holds a file that it uses, and it has checked that one.
+    if (!fs.existsSync(place)) throw error
+  }
 }
 
 export class Client {

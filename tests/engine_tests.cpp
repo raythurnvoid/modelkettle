@@ -8,12 +8,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
-#ifdef _WIN32
 #include <process.h>
-#define getpid _getpid
-#else
-#include <unistd.h>
-#endif
 
 using namespace std::chrono_literals;
 
@@ -85,7 +80,7 @@ void many_stops() {
   std::atomic<bool> done = false;
   const auto begun = std::chrono::steady_clock::now();
   std::thread saved([&] {
-    check(ask(engine, "second", Priority::background).status == 200, "a job that is stopped many times gets its answer");
+    check(ask(engine, "slow", Priority::background).status == 200, "a job that is stopped many times gets its answer");
     done = true;
   });
   while (!done && std::chrono::steady_clock::now() - begun < 6s) {
@@ -155,7 +150,7 @@ void computer_sleeps() {
     check(ask(engine, "en").status == 200, "a job after the sleep gets its answer");
   });
   const auto begun = std::chrono::steady_clock::now();
-  check(ask(engine, ("sleep-" + std::to_string(getpid())).c_str()).device == "card", "a job goes on after the computer slept");
+  check(ask(engine, ("sleep-" + std::to_string(_getpid())).c_str()).device == "card", "a job goes on after the computer slept");
   check(std::chrono::steady_clock::now() - begun > 6s, "this program was frozen");
   other.join();
 }
