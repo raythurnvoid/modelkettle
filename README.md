@@ -27,7 +27,7 @@ Card memory after 45 seconds of the same work, measured on one laptop (NVIDIA RT
 | 2 | 1,189 to 1,292 MiB | **630 to 667 MiB** |
 | 10 | about 6,300 MiB (ten times one, not measured) | **630 MiB** |
 
-Measured on 24 December 2026. One app: 2 runs. Two apps: 5 runs with own copies, 3 with modelkettle. Ten apps: 1 run.
+Measured on 24 December 2026. One app: 4 runs. Two apps: 7 runs with own copies, 5 with modelkettle. Ten apps: 3 runs.
 
 The second app saves 522 to 662 MiB. More apps took no extra memory. "Its own copy" is this same program, started once
 for each app. **With one app it saves nothing.** With two apps it saves memory only while both use the model.
@@ -63,15 +63,15 @@ The very first time on a computer the card can need up to a minute, and the line
 of a real run:
 
 ```
-terminal 1 | http://127.0.0.1:54206  190 ms on vulkan  |  card: 636 MiB in 1 loaded model(s)  |  …
-terminal 2 | http://127.0.0.1:54206  271 ms on vulkan  |  card: 630 MiB in 1 loaded model(s)  |  …
+terminal 2 | http://127.0.0.1:51768  425 ms on vulkan  |  card: 635 MiB in 1 loaded model(s)  |  …
+terminal 1 | http://127.0.0.1:51768  537 ms on vulkan  |  card: 635 MiB in 1 loaded model(s)  |  …
 ```
 
 Both apps have the same address, and there is one model. Close one terminal: the other goes on. To see the difference,
 add the word `own` at the end of the command in a third terminal. This app brings its own copy, as apps do today:
 
 ```
-terminal 3 | http://127.0.0.1:54314  125 ms on vulkan  |  card: 1,132 MiB in 2 loaded model(s)  |  …
+terminal 3 | http://127.0.0.1:51947  367 ms on vulkan  |  card: 1,138 MiB in 2 loaded model(s)  |  …
 ```
 
 A new copy starts with 502 MiB and grows to about 630 MiB with its work.
@@ -150,13 +150,18 @@ out on purpose: [later](docs/later.md).
 
 ## What is tested
 
-| Tested | On |
-|---|---|
-| Card memory with one, two and ten apps | One laptop: Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24 |
-| Two apps start in the same moment, then the first one is closed: the other one got all its texts in 20 of 20 rounds | The same laptop |
-| A dictation while another test program works: about as fast as with own copies, but not always fast, see [Limits](#limits) | The same laptop, with 3D renders running |
-| Text and word times, speed, full card, crash of the worker | The same laptop |
+All on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running, on 24 December 2026:
 
+| Test | Result |
+|---|---|
+| Card memory with one, two and ten apps | See [What it saves](#what-it-saves) |
+| Two apps start at the same moment, then the first one is closed | One loaded model, and the other app got all its texts, in 25 of 25 rounds |
+| A dictation while another app works | See [Limits](#limits) |
+| The worker ends in the middle of a job, at 10 different moments | 10 of 10 jobs got the same text from the processor |
+| The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (3 runs). The card was used again about 31 s after it had room |
+| The card gets full after the model is loaded | 20 of 20 jobs right, and as fast as before |
+| Wrong model file, wrong key, a web page, another program on the old port | All refused. The other program got no key and no sound |
+| Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build
