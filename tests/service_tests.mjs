@@ -95,7 +95,7 @@ const tests = {
     fs.copyFileSync(program, reader)
     const line = read(), rights = path.join(folder, 'rights')
     execFileSync('icacls.exe', [file, '/save', rights])
-    assert.match(fs.readFileSync(rights, 'utf16le'), /\nD:P\(A;;FA;;;OW\)S:/)
+    assert.match(fs.readFileSync(rights, 'utf16le'), /\nD:P\(A;;FA;;;OW\)(?!\()/)
     assert(line && read() === line)
     // The same program again, now with low rights.
     fs.copyFileSync(program, reader + '.exe')
