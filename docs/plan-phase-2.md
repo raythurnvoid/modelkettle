@@ -146,15 +146,14 @@ Write each pass line down before the run. Each run saves its raw values. Only on
 |---|---|---|---|
 | 1 | Card memory with one client, two clients, and two private copies, after the same work | Two clients take at most 100 MiB more than one, and at least 300 MiB less than two private copies | 1 |
 | 2 | Two clients start at the same moment, and the first one closes | One service, one loaded model. The second one gets all its texts. 20 rounds | 1 |
-| 3 | A dictation during background pieces of 30 s, and during captions of two speakers | On a card with room, 190 of 200 start within 100 ms and none later than 250 ms. With a render: write down, no promise | 1 |
+| 3 | A dictation during background pieces of 30 s, and during captions of two speakers | Next to the same work, not clearly later than with own copies ([decision 7](decisions.md#7-three-priorities-and-a-stop-inside-a-piece) has the numbers for "clearly"). 200 dictations for each way and load, in turns | 1 |
 | 4 | End the worker in the middle of a piece | Status 200 from the processor, the same text as the processor alone. 10 moments | 3 |
 | 5 | Fill the card before the load. Then free it. Then fill it after the load | Before: the processor answers in 5 s, and the card is back in 60 s. After: jobs go on, at any speed. No slow card stays in use | 3 |
 | 6 | Wrong file, wrong key, web page, foreign program on the old port | Refused, and the foreign program got no sound and no key | 3 |
 | 7 | Text and word times | The same as from the program before phase 2, also after a stop and after a job with a word list | 3 |
 | 8 | Search for the spoken words in all files of the service | Nothing. First the test writes one of the words into `log.txt`, and the search must find it | 3 |
 
-**Stop rule.** Test 1 saves less than 300 MiB, test 3 fails on a card with room, or another one fails: no app uses the
-service. Say so at once.
+**Stop rule.** Test 1 saves less than 300 MiB, or another test fails: no app uses the service. Say so at once.
 
 **Reviews.** After each slice, on a fixed commit. Each reviewer gets one question, and one of them only this: what can
 be removed? A finding counts only with a failing test or a run that shows it. At most three rounds for each slice.

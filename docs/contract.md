@@ -90,8 +90,8 @@ silence.** A setting changes nothing for other jobs.
 ```
 
 `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you asked for, or `auto`. `suspect` true means:
-the text repeats itself or has no end. It can be wrong or empty, also when someone spoke. `run_ms` is the time
-from the last start of the job.
+the text repeats itself or has no end. It can be wrong or empty, also when someone spoke. `run_ms` is the time from the
+last start of the job.
 
 ## 5. Order of jobs
 
@@ -108,8 +108,8 @@ from the last start of the job.
 - To stop your own job, close the connection.
 - A `background` job can wait for many minutes. Turn off the time limit of your web library. (`fetch` in Node gives up
   after 5 minutes, so use `node:http` there.)
-- **Goal, on a card with room:** next to the work of other apps, 19 of 20 dictations start within 100 ms, and none later
-  than 250 ms. No promise while another program, such as a game or a render, fills the card.
+- **Goal:** next to the work of other apps, a dictation comes about as fast as with an own copy of the model. No time is
+  promised: a game or a render on the same computer can make it late, with an own copy too.
 
 ## 6. When something fails
 

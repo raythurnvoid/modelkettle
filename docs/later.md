@@ -26,7 +26,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Remove control characters before an administrator app types a text | A bad program that poses as the service can press Enter in that app |
 | **Service** | |
 | `X-App-Id`: turns between apps, a limit for each app, own places for `live` | An app that sends many jobs at once makes the others wait. The contract asks for one or two at a time |
-| `prepare`: load a model early, and hold background work while a key is down | A short silent sound loads the model. A dictation stops background work within 100 ms in 279 of 280 tests |
+| `prepare`: load a model early, and hold background work while a key is down | A short silent sound loads the model. A dictation stops background work within 100 ms in 98 of 100 cases |
 | `GET /v1/service` with the key: loaded models and limits | The app learns the version from `connect`, and the card from each answer |
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Own error codes next to the HTTP status | The status and the message say enough |
@@ -41,4 +41,5 @@ Everything else is here, one line each. A line comes back when a real case shows
 | **Jobs** | |
 | Try a broken card again after 1, 2, 4 … minutes | After two failures in a row the card is out until the service ends |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
-| A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s. That is within the goal |
+| A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer |
+| A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |
