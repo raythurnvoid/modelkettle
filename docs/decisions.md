@@ -221,16 +221,16 @@ the normal time of this sound (105 ms for 4 s, 190 ms for 10 s):
 
 | The other app does | With | Dictations | Late by more than 100 ms | Late by more than 250 ms | Middle | 95 of 100 under | Worst |
 |---|---|---|---|---|---|---|---|
-| Saved sound, pieces of 30 s | own copies | 200 | 46 | **16** (8.0%) | 25 ms | 482 ms | 1025 ms |
+| Saved sound, pieces of 30 s | own copies | 250 | 61 | **16** (6.4%) | 30 ms | 356 ms | 1025 ms |
 | Saved sound, pieces of 30 s | one shared model | 300 | 41 | **19** (6.3%) | 11 ms | 349 ms | 856 ms |
-| Captions of two speakers | own copies | 175 | 14 | **2** (1.1%) | 3 ms | 149 ms | 360 ms |
+| Captions of two speakers | own copies | 225 | 21 | **2** (0.9%) | 2 ms | 151 ms | 360 ms |
 | Captions of two speakers | one shared model | 225 | 22 | **1** (0.4%) | 0 ms | 141 ms | 296 ms |
-| Nothing | own copies | 100 | 5 | **0** (0.0%) | -7 ms | 105 ms | 195 ms |
+| Nothing | own copies | 125 | 9 | **0** (0.0%) | -7 ms | 114 ms | 195 ms |
 | Nothing | one shared model | 125 | 7 | **0** (0.0%) | 6 ms | 100 ms | 179 ms |
 
 Both ways have late dictations, and about as many. So the sharing is not the reason. In each way one block of 25 ran on
 the processor, because the card was nearly full when the service started. Most of the late ones are from there. On the
-card alone, 1 of 175 were late by more than 250 ms with own copies, and 2 of 275 with the shared model. A render ran
+card alone, 1 of 225 were late by more than 250 ms with own copies, and 2 of 275 with the shared model. A render ran
 during all of it, so we do not know the same for a calm computer.
 
 **The goal: next to the same work, a dictation with the shared model is not clearly later than with an own copy.**
