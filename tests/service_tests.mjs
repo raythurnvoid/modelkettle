@@ -84,6 +84,7 @@ const listen_as_fake = async (answer = (_, response) => response.end('{"proof":"
 const tests = {
   async 'ten programs that start at once get the same service'() {
     const lines = await Promise.all(Array.from({ length: 10 }, () => connect()))
+    assert.equal(spawnSync(program, ['serve'], { cwd: home, timeout: 10_000 }).status, 3, 'a second service ends at once')
     assert.equal(new Set(lines).size, 1)
     assert.deepEqual(Object.keys(JSON.parse(lines[0])), ['contract', 'version', 'url', 'key', 'proof_key', 'pid'])
     const clients = [new Client(program), new Client(next)]
