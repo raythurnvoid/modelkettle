@@ -145,8 +145,9 @@ out on purpose: [later](docs/later.md).
 
 - **On a busy computer a dictation can come late.** Next to the work of another app and 3D renders, 20 of 525 dictations
   came more than 0.25 s later than normal with the shared model, and 18 of 475 with own copies. In a later test it was
-  none of 400, both ways. In another test the worst one of 2,725 started 8 s late
-  ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+  none of 400, both ways. While a render kept the card full and busy, it was 22 of 200 with the shared model (worst 5.6
+  s) and 25 of 200 with own copies (worst 4.0 s). In another test the worst one of 2,725 started 8 s late ([decision
+  7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
 - After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
   in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
   measure it.)

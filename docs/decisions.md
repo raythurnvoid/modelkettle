@@ -254,6 +254,18 @@ It reaches the goal. Own copies had no late ones this time either, so we do not 
 the first 100 next to saved sound, "95 of 100" was 56 ms higher with the shared model, more than the 50 ms of the goal.
 The goal asks for 200, so we ran 100 more for each line and counted all of them.
 
+**On a full and busy card** (24 December, a render took the card to about 100% and nearly all of its memory, 200
+dictations for each line next to saved sound). The normal time in this state was 167 ms for 4 s and 331 ms for 10 s.
+
+| With | Late by more than 100 ms | Late by more than 250 ms | Middle | 95 of 100 under | Worst |
+|---|---|---|---|---|---|
+| own copies | 34 | **25** (12.5%) | -4 ms | 549 ms | 3964 ms |
+| one shared model | 53 | **22** (11%) | -4 ms | 372 ms | 5643 ms |
+
+Here a dictation is often late, both ways. Most likely the render is the reason: without another app that sends work, 30
+of 150 were late by more than 250 ms with own copies and 12 of 150 with the shared model. After the first 100 the shared
+model was clearly later (10 against 4). Here too we ran 100 more for each line and counted all of them.
+
 **From another program** with the same model, on CUDA, 22 December: half of 22 stops took 8 ms or less. The worst took
 558 ms, while a render used the card.
 
