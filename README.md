@@ -81,7 +81,7 @@ Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the sa
 
 ```js
 const client = new Client('<your app>/modelkettle/modelkettle.exe')
-await client.connect() // once, when your app starts: an error here says why the service did not start
+await client.connect() // once, when your app starts: an error here means that the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
   model: 'kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf', // later: the full name from the contract
   response_format: 'verbose_json',
@@ -90,7 +90,9 @@ const { text, words } = await client.transcribe(await readFile('speech.wav'), {
 ```
 
 *Until models have full names, set `MODELKETTLE_MODEL=<full path>` in the environment of **every** app. Any app can be
-the one that starts the service. Today `connect` also loads the model, so the card memory is in use from then on.*
+the one that starts the service. Today `connect` also loads the model, so the card memory is in use from then on. When
+the service does not start, the reason is in the error or in `log.txt`, in the folder `.modelkettle` in your home
+folder.*
 
 What the client does for you:
 
@@ -105,7 +107,8 @@ and when a `live` text is not there after 10 seconds.
 A library for the OpenAI speech API can work too. It must send a WAV file with 16 kHz, one channel, 16 bit and at most
 30 seconds, and follow [part 1 of the contract](docs/contract.md#1-connect): a proof before each job, no proxy, and no
 sending again by itself (`maxRetries: 0`). **Without `maxRetries: 0` it can send the key and the sound to another
-program.** Also set a long time limit, for example 24 hours. A limit of `0` ends each job at once.
+program.** Also set a long time limit, for example 24 hours. A limit of `0` ends each job at once. In Node, do not use
+such a library for `background` jobs: `fetch` gives up after 5 minutes.
 
 ## How it works
 
