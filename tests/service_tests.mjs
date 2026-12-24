@@ -228,6 +228,8 @@ const tests = {
     const slow = one.transcribe(wav, { ...fields, language: 'slow', priority: 'background' }).then(() => { done = true })
     await until('the job runs', () => fs.existsSync(log) && events('ready').length)
     await other.transcribe(wav, { ...fields, priority: 'live' })
+    // Without a stop, the slow job is done before the live one, and its answer comes at the same moment.
+    await sleep(300)
     assert(!done, 'the live job did not wait')
     await slow
     const left = one.transcribe(wav, { ...fields, language: 'slower' }, { signal: stop.signal })
