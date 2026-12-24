@@ -236,11 +236,16 @@ const tests = {
     await other.transcribe(wav, fields)
     assert(Date.now() - begun < 4000, 'the job without an app stopped')
   },
+  async 'a word list goes to the worker with each job'() {
+    const client = new Client(program), list = { ...fields, language: 'hotwords', hotwords: 'Zoë, Rossi\nNguyễn' }
+    assert.equal((await client.transcribe(wav, list)).text, 'Zoë, Rossi,,Nguyễn')
+    assert.equal((await client.transcribe(wav, { ...list, hotwords: '' })).text, '')
+  },
   async 'a field or value that the service cannot use is refused'() {
     const client = new Client(program), other = add_model('other.gguf', 'other')
     const wrong = {
       temperature: '0.5', language: 'xx', response_format: 'srt', priority: 'high', transcript_mode: 'short', 'timestamp_granularities[]': 'segment',
-      model: 'model.gguf'
+      model: 'model.gguf', hotwords: 'x'.repeat(64_001)
     }
     for (const [name, value] of Object.entries(wrong))
       await assert.rejects(client.transcribe(wav, { ...fields, [name]: value }), (error) => error.status === 400 && error.param === name, name)

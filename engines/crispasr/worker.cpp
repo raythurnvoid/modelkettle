@@ -3,6 +3,7 @@
 #include "hooks.h"
 #include "json.h"
 #include "child.h"
+#include "core/asr_context_bias.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -113,7 +114,7 @@ ggml_backend_dev_t find_card() {
 }
 
 struct Job {
-  std::string id, order, mode, language;
+  std::string id, order, mode, language, hotwords;
   std::vector<float> pcm;
 };
 
@@ -123,6 +124,11 @@ std::string answer(cohere_v2_context* model, const Job& job) {
   // Shorter audio gets silence at its end. The card has other programs for very short audio.
   auto pcm = job.pcm;
   pcm.resize(std::max<std::size_t>(pcm.size(), rate));
+  // Also an empty list. Else the words of the job before stay.
+  const auto list = core_context_bias::parse_hotwords(job.hotwords);
+  std::vector<const char*> hotwords;
+  for (const auto& word : list) hotwords.push_back(word.c_str());
+  cohere_v2_set_hotwords(model, hotwords.data(), static_cast<int>(hotwords.size()), 0);
   hooks::suspect = false;
   const std::unique_ptr<cohere_v2_result, decltype(&cohere_v2_result_free)> result(
       cohere_v2_transcribe_ex(model, pcm.data(), static_cast<int>(pcm.size()), job.language.c_str(), job.mode.c_str()), cohere_v2_result_free);
@@ -173,7 +179,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
   // The longest is first, so the card memory does not grow later.
   if (hooks::card)
     for (const double seconds : {30.0, 10.2, 5.1, 4.0, 2.5, 1.0})
-      answer(model, {"0", "now", "verbatim", "auto", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
+      answer(model, {"0", "now", "verbatim", "auto", "", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
   const auto device = hooks::card ? hooks::card : ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
   const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begun).count();
   std::cout << "ready {\"device\":" << quote(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) << ",\"name\":"
@@ -188,16 +194,17 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
       std::istringstream input(line);
       std::string kind;
       Job job;
-      std::size_t samples = 0;
+      std::size_t samples = 0, bytes = 0;
       input >> kind >> job.id;
       if (kind == "stop") {
         const std::lock_guard lock(mutex);
         if (job.id == running) hooks::stop = true;
         continue;
       }
-      input >> job.order >> job.mode >> job.language >> samples;
+      input >> job.order >> job.mode >> job.language >> samples >> bytes;
       std::vector<std::int16_t> pcm(samples);
-      if (kind != "job" || !input || !std::cin.read(reinterpret_cast<char*>(pcm.data()), static_cast<std::streamsize>(samples * 2))) break;
+      job.hotwords.resize(bytes);
+      if (kind != "job" || !input || !std::cin.read(job.hotwords.data(), static_cast<std::streamsize>(bytes)) || !std::cin.read(reinterpret_cast<char*>(pcm.data()), static_cast<std::streamsize>(samples * 2))) break;
       job.pcm.resize(samples);
       std::transform(pcm.begin(), pcm.end(), job.pcm.begin(), [](std::int16_t value) { return static_cast<float>(value) / 32'768.0F; });
       const std::lock_guard lock(mutex);

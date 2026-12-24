@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #ifdef _WIN32
 #include <process.h>
@@ -121,6 +122,16 @@ void no_start() {
 }
 
 void hang() {
+  Engine still(workers({"card", "processor"}), report);
+  // Its card worker stands still before the largest job comes. The job must fit into the pipe, else this waits forever.
+  auto largest = std::async(std::launch::async, [&] {
+    ask(still, "still");
+    std::this_thread::sleep_for(300ms);
+    Request request;
+    request.pcm = std::string(960'000, '\0');
+    request.hotwords = std::string(64'000, 'x');
+    return still.run(std::move(request), [] { return false; }).device;
+  });
   Engine engine(workers({"card", "processor"}), report);
   const auto asked = std::chrono::steady_clock::now();
   check(ask(engine, "hang").device == "processor" && std::chrono::steady_clock::now() - asked < 10s, "a card that stands still is left out in time");
@@ -132,6 +143,7 @@ void hang() {
   check(ask(other, "en", Priority::live).status == 200 && std::chrono::steady_clock::now() - begun < 10s,
       "a live job does not wait for background work that stands still");
   background.join();
+  check(largest.wait_for(20s) == std::future_status::ready && largest.get() == "processor", "the largest job goes on when the card stands still");
 }
 
 // This whole program freezes for longer than the limit of the job, as when the computer sleeps. Right after

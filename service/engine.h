@@ -18,7 +18,7 @@ struct Request {
   // A higher job goes first. It stops a running lower one, which runs again after it. Only a live job stops the
   // same job a third time.
   Priority priority = Priority::interactive;
-  std::string mode = "verbatim", language = "auto";
+  std::string mode = "verbatim", language = "auto", hotwords;
   std::string pcm;  // 16 kHz mono PCM16
 };
 struct Answer {

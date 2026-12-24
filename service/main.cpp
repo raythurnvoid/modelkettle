@@ -103,7 +103,7 @@ void serve(const std::string& program, std::ofstream& log) {
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     // A setting is never ignored in silence.
-    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode"};
+    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords"};
     for (const auto& [name, value] : request.form.fields)
       if (!known.contains(name)) return fail(response, 400, "This version does not know this field.", name);
     for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
@@ -116,6 +116,9 @@ void serve(const std::string& program, std::ofstream& log) {
     Request job;
     job.mode = field("transcript_mode", "verbatim");
     job.language = field("language", "auto");
+    job.hotwords = field("hotwords", "");
+    // A web form makes "\r\n" of a new line.
+    std::replace_if(job.hotwords.begin(), job.hotwords.end(), [](char c) { return c == '\r' || c == '\n'; }, ',');
     if (format != "json" && format != "verbose_json") return fail(response, 400, "It must be json or verbose_json.", "response_format");
     if (priority == "live") job.priority = Priority::live;
     else if (priority == "background") job.priority = Priority::background;
@@ -123,6 +126,8 @@ void serve(const std::string& program, std::ofstream& log) {
     if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "It must be verbatim or clean.", "transcript_mode");
     if (!std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; }))
       return fail(response, 400, "This is no language.", "language");
+    // The pipe to a worker takes 1 MiB at once: 30 s of sound and this list. So nothing waits for a worker that stands still.
+    if (job.hotwords.size() > 64'000) return fail(response, 400, "The list is longer than 64,000 bytes.", "hotwords");
     try {
       job.pcm = read_wav(request.form.get_file("file").content);
     } catch (const std::invalid_argument& error) {

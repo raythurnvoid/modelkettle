@@ -83,7 +83,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 | `timestamp_granularities[]` | `word`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
-| `hotwords` | Names and rare words to prefer, with commas |
+| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes |
 
 A field that is not in this table, or a value that the model cannot do, gives error 400. **It is never ignored in
 silence.** A setting changes nothing for other jobs.

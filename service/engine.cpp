@@ -205,7 +205,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
   const auto samples = request.pcm.size() / 2;
   const bool processor = &place == &processor_;
   const auto header = "job " + id + (request.priority == Priority::background ? " later " : " now ") + request.mode + ' ' +
-      request.language + ' ' + std::to_string(samples) + '\n';
+      request.language + ' ' + std::to_string(samples) + ' ' + std::to_string(request.hotwords.size()) + '\n' + request.hotwords;
   const auto begun = Clock::now();
   lock.unlock();
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
