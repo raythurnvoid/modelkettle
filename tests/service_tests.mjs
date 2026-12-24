@@ -6,6 +6,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, createHmac } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -278,6 +279,30 @@ const tests = {
     fs.rmSync(model.place)
     assert.throws(() => fs.rmSync(other.place), /EBUSY|EPERM|EACCES/)
     assert.equal(client.service.url, url)
+  },
+  async 'a thousand broken requests do not stop the service'() {
+    const { url, key, proof_key } = JSON.parse(await connect()), form = new FormData()
+    form.set('file', new Blob([wav]))
+    for (const [name, value] of Object.entries(fields)) form.set(name, value)
+    const message = new Response(form), body = Buffer.from(await message.arrayBuffer())
+    const good = Buffer.concat([Buffer.from(`POST /v1/audio/transcriptions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer ${key}\r\n` +
+      `Content-Type: ${message.headers.get('content-type')}\r\nContent-Length: ${body.length}\r\n\r\n`), body])
+    // The same requests in each run.
+    let number = 1
+    const random = (end) => (number = number * 48_271 % 2_147_483_647) % end
+    const send = () => new Promise((resolve) => {
+      const broken = Buffer.from(good)
+      // The first part has the headers, the fields and the start of the sound.
+      for (let i = random(5); i >= 0; i--) broken[random(i % 2 ? broken.length : 900)] = random(256)
+      const end = random(3) ? broken.length : random(broken.length)
+      net.connect(new URL(url).port, '127.0.0.1').on('error', () => {}).on('close', resolve).resume().end(broken.subarray(0, end))
+    })
+    await Promise.all(Array.from({ length: 20 }, async () => { for (let i = 0; i < 50; i++) await send() }))
+    const { proof } = await (await fetch(url + '/v1/service?nonce=1')).json()
+    assert.equal(proof, hmac(proof_key, '1'))
+    const client = new Client(program)
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    assert(client.service.url === url, 'it is still the same service')
   },
   async 'forty-eight jobs can wait, and the service still answers'() {
     const { url, key, proof_key } = JSON.parse(await connect()), clients = Array.from({ length: 6 }, () => new Client(program))
