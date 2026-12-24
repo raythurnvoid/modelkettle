@@ -31,6 +31,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Own error codes next to the HTTP status | The status and the message say enough |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
+| Count a job that runs as use | After a sleep of 15 minutes in the middle of a job, the service ends after that job. The next `connect` starts a new one |
 | Answer waiting jobs when the service ends | It ends only when no job is there |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
 | **Models** | |

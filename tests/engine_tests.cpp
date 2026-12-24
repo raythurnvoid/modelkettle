@@ -76,6 +76,7 @@ void no_start() {
   check(ask(engine, "en").device == "processor", "a card that does not start is left out");
   Engine nothing(workers({"broken"}), report);
   check(ask(nothing, "en").status == 503, "no worker gives an error");
+  check(reports.find("\"reason\":\"It is broken.\"") != std::string::npos, "the log tells why a worker did not start");
   Engine alone(workers({"processor"}), report);
   check(ask(alone, "last").status == 200, "a job gets its answer before its worker ends");
   std::this_thread::sleep_for(1s);

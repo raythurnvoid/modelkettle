@@ -16,7 +16,10 @@ using namespace std::chrono_literals;
 int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
   const auto kind = card.empty() ? "processor" : std::filesystem::path(card).filename().string();
   binary_pipes();
-  if (kind == "broken") return 1;
+  if (kind == "broken") {
+    std::cout << "error It is broken.\n" << std::flush;
+    return 1;
+  }
   if (kind.starts_with("full") && !std::filesystem::exists(room)) {
     std::cout << "full\n" << std::flush;
     return 1;

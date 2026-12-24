@@ -6,7 +6,7 @@
 // Input:  job <id> <now|later> <verbatim|clean> <language|auto> <samples>\n and 16 kHz mono
 //         PCM16 samples. The next job comes after the answer. A job for later runs at normal priority.
 //         stop <id>\n
-// Output: ready <JSON>\n once, then for each job one of
+// Output: error <reason>\n when it does not start. Else ready <JSON>\n once, then for each job one of
 //         done <id> <text as JSON>\t<words as JSON>\n
 //         stopped <id>\n
 //         error <id> <HTTP status> <message>\n

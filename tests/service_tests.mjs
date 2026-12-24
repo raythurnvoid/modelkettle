@@ -32,21 +32,31 @@ const crash = () => {
   return service_ends()
 }
 
-// 0.1 s of silence. The fake worker looks only at the language.
-const wav = Buffer.alloc(44 + 3200)
-wav.write('RIFF', 0), wav.writeUInt32LE(36 + 3200, 4), wav.write('WAVEfmt ', 8), wav.writeUInt32LE(16, 16), wav.writeUInt16LE(1, 20), wav.writeUInt16LE(1, 22)
-wav.writeUInt32LE(16_000, 24), wav.writeUInt32LE(32_000, 28), wav.writeUInt16LE(2, 32), wav.writeUInt16LE(16, 34), wav.write('data', 36), wav.writeUInt32LE(3200, 40)
+// The fake worker looks only at the language.
+const silence = (seconds) => {
+  const size = seconds * 32_000, wav = Buffer.alloc(44 + size)
+  wav.write('RIFF', 0), wav.writeUInt32LE(36 + size, 4), wav.write('WAVEfmt ', 8), wav.writeUInt32LE(16, 16), wav.writeUInt16LE(1, 20), wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(16_000, 24), wav.writeUInt32LE(32_000, 28), wav.writeUInt16LE(2, 32), wav.writeUInt16LE(16, 34), wav.write('data', 36), wav.writeUInt32LE(size, 40)
+  return wav
+}
+const wav = silence(0.1)
 const fields = { model: 'model.gguf', language: 'en' }
 
+// A file of a service that is gone, as after a power cut.
+const write_old_address = (port) => {
+  fs.mkdirSync(home)
+  fs.writeFileSync(file, `{"contract":"0.1","version":"0.1.0","url":"http://127.0.0.1:${port}","key":"${'a'.repeat(64)}","proof_key":"${'b'.repeat(64)}"}\n`)
+}
+
 // A program that takes the port of the service and saves all that it gets.
-const listen_as_fake = async () => {
+const listen_as_fake = async (answer = (_, response) => response.end('{"proof":"' + '0'.repeat(64) + '"}')) => {
   const got = []
   const server = http.createServer((request, response) => {
     let body = ''
     request.on('data', (data) => { body += data })
     request.on('end', () => {
       got.push(request.method + ' ' + request.url + ' ' + JSON.stringify(request.headers) + body)
-      response.end('{"proof":"' + '0'.repeat(64) + '"}')
+      answer(request, response)
     })
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -108,9 +118,7 @@ const tests = {
   },
   async 'an old address does not lead to a wrong program'() {
     const fake = await listen_as_fake()
-    fs.mkdirSync(home)
-    // As after a power cut.
-    fs.writeFileSync(file, `{"contract":"0.1","version":"0.1.0","url":"http://127.0.0.1:${fake.port}","key":"${'a'.repeat(64)}","proof_key":"${'b'.repeat(64)}"}\n`)
+    write_old_address(fake.port)
     assert.notEqual(new URL(JSON.parse(await connect()).url).port, String(fake.port))
     fake.got_only_proofs('a'.repeat(64))
     fake.end()
@@ -124,6 +132,27 @@ const tests = {
     fake.got_only_proofs(key)
     assert.equal(text, 'verbatim')
     fake.end()
+  },
+  async 'a program that never answers does not stop an app'() {
+    const client = new Client(program), fake = await listen_as_fake(() => {})
+    write_old_address(fake.port)
+    client.service = JSON.parse(await connect())
+    client.service.url = 'http://127.0.0.1:' + fake.port
+    let text
+    client.transcribe(wav, fields).then((answer) => { text = answer.text })
+    await until('the app waits 1 second for a proof', () => text)
+    fake.end()
+  },
+  async 'an app looks for the service again after 401 and 503'() {
+    for (const status of [401, 503]) {
+      const client = new Client(program), fake = await listen_as_fake((request, response) => {
+        if (request.method === 'POST') response.writeHead(status).end('{"error":{"message":"no"}}')
+        else response.end(JSON.stringify({ proof: createHmac('sha256', 'its key').update(request.url.split('=')[1]).digest('hex') }))
+      })
+      client.service = { url: 'http://127.0.0.1:' + fake.port, key: 'x', proof_key: 'its key' }
+      assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+      fake.end()
+    }
   },
   async 'a job goes on in a new service after a crash'() {
     const client = new Client(program)
@@ -157,12 +186,21 @@ const tests = {
     assert.equal((await client.transcribe(wav, { ...fields, priority: 'live' })).words, undefined)
     await slow
     await assert.rejects(client.transcribe(wav, { ...fields, model: 'other.gguf' }), { status: 400 })
+    // The web library refuses the second one by itself.
+    for (const seconds of [31, 70]) await assert.rejects(client.transcribe(silence(seconds), fields), { status: 413 })
   },
   async 'it ends after some time without a job'() {
     const client = new Client(program)
     // This job takes longer than that time, and gets its text.
     assert.equal((await client.transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
     await client.transcribe(wav, fields)
+    const { url } = client.service
+    // Each job starts that time again.
+    for (let i = 0; i < 5; i++) {
+      await sleep(1000)
+      await client.transcribe(wav, fields)
+    }
+    assert.equal(client.service.url, url, 'it is still the same service')
     const begun = Date.now()
     await service_ends()
     assert(Date.now() - begun > 2000 && Date.now() - begun < 10_000 && !fs.existsSync(file))

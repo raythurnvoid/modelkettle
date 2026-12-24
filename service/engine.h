@@ -66,7 +66,7 @@ class Engine {
     std::unique_ptr<Process> process;
     std::thread reader;
     std::deque<std::string> lines;
-    std::string ready, name;
+    std::string ready, name, error = "The worker ended.";
     Clock::time_point begun;
     bool full = false, ended = false;
   };
@@ -74,7 +74,7 @@ class Engine {
   void loop();
   void start(Lock& lock, Place& place, const std::vector<std::string>& command);
   void end(Lock& lock, Place& place);
-  void failed(Lock& lock, Place& place, const char* when, const char* reason);
+  void failed(Lock& lock, Place& place, const char* when, const std::string& reason);
   bool ready(Lock& lock, Place& place);
   void work(Lock& lock, Place& place, const std::shared_ptr<Job>& job);
   void refuse_all(const char* reason);

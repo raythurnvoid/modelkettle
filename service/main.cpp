@@ -110,6 +110,10 @@ void serve(const std::string& program, ServiceFile& address, Log& log) {
     fail(response, 401, "The key is missing or wrong.");
     return httplib::Server::HandlerResponse::Handled;
   });
+  // The library refuses some requests by itself, for example one with more than 2 MiB. Its answer is empty.
+  server.set_error_handler([](const httplib::Request&, httplib::Response& response) {
+    if (response.body.empty()) fail(response, response.status, "The request is not valid or too large.");
+  });
   // Without the key: an app asks this before it sends the key.
   server.Get("/v1/service", [&](const httplib::Request& request, httplib::Response& response) {
     response.set_content(proof(proof_key, request.get_param_value("nonce")), "application/json");

@@ -155,7 +155,7 @@ void Engine::end(Lock& lock, Place& place) {
   lock.lock();
 }
 
-void Engine::failed(Lock& lock, Place& place, const char* when, const char* reason) {
+void Engine::failed(Lock& lock, Place& place, const char* when, const std::string& reason) {
   const bool full = place->full;
   // A card can stay full for hours. That is told once.
   if (!full || !told_full_)
@@ -179,6 +179,7 @@ bool Engine::ready(Lock& lock, Place& place) {
   // A driver can write its own lines first.
   while (!worker.lines.empty() && !worker.lines.front().starts_with("ready ")) {
     if (worker.lines.front() == "full") worker.full = true;
+    if (worker.lines.front().starts_with("error ")) worker.error = worker.lines.front().substr(6);
     if (worker.lines.front() == "looks full") help_at_ = std::min(help_at_, Clock::now());
     worker.lines.pop_front();
   }
@@ -190,8 +191,7 @@ bool Engine::ready(Lock& lock, Place& place) {
     report_("{\"event\":\"ready\",\"device\":" + worker.ready + "}");
     return true;
   }
-  if (worker.full && worker.ended) failed(lock, place, "start", "The card has not enough free memory.");
-  else if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", "The worker ended.");
+  if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", worker.error);
   else if (Clock::now() >= worker.begun + start_limit) failed(lock, place, "start", "The worker did not start in time.");
   return false;
 }

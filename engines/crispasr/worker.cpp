@@ -221,7 +221,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
     std::cout << answer(model, job) + '\n' << std::flush;
   }
 } catch (const std::exception& error) {
-  std::cerr << error.what() << std::endl;
+  std::cout << "error " << error.what() << std::endl;
   // No clean up: a broken card library can wait forever there.
   std::_Exit(1);
 }

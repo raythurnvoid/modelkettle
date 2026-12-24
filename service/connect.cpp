@@ -49,5 +49,5 @@ int connect(const std::string& program) {
     std::this_thread::sleep_for(200ms);
     service.reset();
   }
-  throw std::runtime_error("The service did not answer in time.");
+  throw std::runtime_error("The service did not answer in time. This program must be able to write in its folder: " + home.string());
 }
