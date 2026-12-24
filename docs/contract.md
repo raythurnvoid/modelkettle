@@ -123,8 +123,8 @@ stopped, only the last run counts.
 - With the same priority, the oldest job is next. So send only one or two `background` jobs at a time. Then the other
   apps get their turn.
 - To stop your own job, close the connection.
-- A `background` job can wait for many minutes. Turn off the time limit of your web library. (`fetch` in Node gives up
-  after 5 minutes, so use `node:http` there.)
+- A `background` job can wait for many minutes. Give your web library a time limit of 24 hours. (`0` can mean "at once",
+  as in the OpenAI library. `fetch` in Node gives up after 5 minutes, so use `node:http` there.)
 - No time is promised: a game or a render on the same computer can make a dictation late, with an own copy of the model
   too.
 

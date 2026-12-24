@@ -1,5 +1,5 @@
 #pragma once
-// What the patched model code (patches/crispasr.patch) asks of this program.
+// What the patched model code (crispasr.patch) asks of this program.
 #include "ggml-backend.h"
 #include "ggml.h"
 #include <atomic>

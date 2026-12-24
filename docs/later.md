@@ -30,8 +30,7 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Own error codes next to the HTTP status | The status and the message say enough |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
-| Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)) |
-| Answer waiting jobs when the service ends | It ends only when no job is there |
+| Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The Windows counter "GPU Process Memory, Shared Usage" shows it, `QueryVideoMemoryInfo` does not |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
 | Describe `service.txt`, its lock and the exit codes in the contract | Only our program can be the service. For the apps nothing changes |
 | **Models** | |

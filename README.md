@@ -34,6 +34,7 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 
 ## What works today, and what does not
 
+A *job* is one piece of sound to turn into text.
 | Part | State |
 |---|---|
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
@@ -44,8 +45,8 @@ for each app. **With one app it saves nothing.** With two apps it saves memory o
 | Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs wait | **works** |
-| A list of names and rare words for each job, and a mark for a text that repeats itself (`suspect`) | **works** |
-| Linux and macOS, installers, ready programs to download | **not built yet**. The code for each system is in one file, and only the one for Windows exists |
+| A word list for each job (names and rare words), and a mark for a text that repeats itself (`suspect`) | **works** |
+| Linux and macOS, installers, ready programs to download | **not built yet** |
 
 ## See it
 
@@ -116,8 +117,7 @@ and when a `live` text is not there after 10 seconds.
 A library for the OpenAI speech API can work too. It must send a WAV file with 16 kHz, one channel, 16 bit and at most
 30 seconds, and follow [part 1 of the contract](docs/contract.md#1-connect): a proof before each job, no proxy, and no
 sending again by itself (`maxRetries: 0`). **Without `maxRetries: 0` it can send the key and the sound to another
-program.** Also set a long time limit, for example 24 hours. A limit of `0` ends each job at once. In Node, do not use
-such a library for `background` jobs: `fetch` gives up after 5 minutes.
+program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-jobs) about the time limit.
 
 ## How it works
 
@@ -125,10 +125,10 @@ such a library for `background` jobs: `fetch` gives up after 5 minutes.
   card. The *worker* holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job
   runs again on the processor.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
-  captions. `background`: nobody waits. A higher job stops a lower one, which runs again later.
-- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. If a card needs another
-  library, we can add that one for this card. There is none today: we tested one NVIDIA card, and CUDA, the library of
-  NVIDIA, was not faster there in the two biggest tests.
+  captions. `background`: nobody waits.
+- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. A card that works better with
+  another library becomes an exception. There is none today: on the one NVIDIA card that we tested, CUDA, the library of
+  NVIDIA, was not faster in the two biggest tests.
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job.
 
@@ -137,16 +137,12 @@ out on purpose: [later](docs/later.md).
 
 ## Limits
 
-- **On a busy computer a dictation can come late.** We sent 2,725 dictations next to the work of another test program.
-  98.5% started within 0.1 s, 17 started more than 0.25 s late, and the worst one 8 s. In a second test we compared the
-  time to the text, next to 3D renders: 20 of 525 came more than 0.25 s later than normal with the shared model, and 18
-  of 475 with own copies ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
+- **On a busy computer a dictation can come late.** Next to the work of another app and 3D renders, 20 of 525 dictations
+  came more than 0.25 s later than normal with the shared model, and 18 of 475 with own copies. In another test the
+  worst one of 2,725 started 8 s late ([decision 7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
 - After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
   in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
   measure it.)
-- On Windows a program that loads a model on a nearly full card can become 3 to 9 times slower. One setting for Vulkan
-  stopped this in our tests: 31 of 31 starts were good ([decision
-  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
 - A word list helps, but it is no promise. With 1,000 words in the list, 63 of 71 names were right in our test, and 59
   without a list.
 - Any program of the same user can read the key and use the service. Other users cannot read it.

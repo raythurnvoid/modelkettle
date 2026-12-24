@@ -54,8 +54,7 @@ We also read speech.cpp, transcribe.cpp and siren. siren has an order of jobs, b
 with word times. Two of 21 words were wrong, and a word list corrected one of them. So it can do the speech part, and
 that is why it is our engine. It misses the part that several apps need. To add that to CrispASR takes about 1,050 to
 1,650 new lines (estimate), and its owner decides. Our own program had the order of jobs, the stop and the backup
-already, in about 900 lines. The sharing on Windows took about 400 more, 100 in the examples and 500 in the tests
-(without comments and empty lines).
+already, in about 900 lines.
 
 **A third way, not decided:** offer only our stop to CrispASR (100 to 200 lines, estimate) and keep our own front. Then
 our patch gets small. We have not asked the owner of CrispASR anything.
@@ -150,15 +149,10 @@ counts four times, a service that hangs. With one command this code exists once,
 
 **One file for the lock and the address.** The service holds `service.txt` open while it lives. So there can be only one
 service, other programs can read the file but not change it, and Windows deletes it when the service ends, also after a
-crash. On other systems `flock` can do the same. The first plan had two lock files, a list of crashes and rules to
-repair them. All of that is gone.
-
-**Few rules on purpose.** Four reviews of the plan each found holes that the last fix had made. So we cut the plan of
-`connect` from 20 rows to 8. [later.md](later.md) lists what we left out, and what happens without it.
-
-**Costs:** each app starts a program once, and again when the service is gone. And about 15 lines for the proof, with
-one short request before each job. An app that may not start programs cannot use the service. When no service runs, the
-first text comes 2.5 s after the start (the middle of 20 rounds with two apps, worst 3.9 s).
+crash. On other systems `flock` can do the same. **Costs:** each app starts a program once, and again when the service
+is gone. And about 15 lines for the proof, with one short request before each job. An app that may not start programs
+cannot use the service. When no service runs, the first text comes 2.5 s after the start (the middle of 20 rounds with
+two apps, worst 3.9 s).
 
 **Two keys, not one.** A review found a hole in the first draft: with one key for both, a program of another user on our
 old port could get the key from one job and then sign every proof. The second key is never sent.
@@ -168,10 +162,6 @@ too. And there is a short moment between the proof and the job. When the service
 another user takes its port, that program gets this one job and the old key.
 
 **What would change it:** a simple way in every language to see which user answers.
-
-**Windows detail:** rights go to the user ID (SID), never to a user name. On a computer with the same name as its user,
-Windows gives the right to the computer, and the user is locked out. This happened to us in another program.
-
 ## 6. A model is a file with a SHA-256
 
 **Chosen:** `owner/repo@<commit>/<file>#sha256:<hash>`. The service never uses another model. It looks first in its own
@@ -307,34 +297,18 @@ had room again, Windows moved the model back by itself, and it was fast again. W
 | 1,650 to 3,000 MiB | 0 of 2 slow | not tested |
 | 1,050 to 1,650 MiB | **15 of 38 slow** (0.9 to 2.4 s for 30 s of sound) | **0 of 31 slow** |
 
-- In the test runs that had both kinds in turns, on the nearly full card: 8 of 25 slow without the switch, 0 of 19 with
-  it.
-- *Slow* means at least three times the normal time. In 12 of the slow starts 400 to 520 MiB of the program were in the
-  memory of the computer at the end, in each good start about 50 MiB. The model file has 350 MiB. In the other 3 the
-  model was on the card at the end: one had come back during the test, and for the other two a render or the same way
-  back can be the reason.
-- We do not know why some starts with the same free memory are slow and others not. A render ran, and it takes and frees
-  card memory within a second.
-- A model that started well stayed fast when another program took the card down to 740 MiB (one test).
-- A bigger text model in another program had the same problem with Vulkan. A good Vulkan start and CUDA had the same
-  speed there.
-- CUDA was never slow in 24 starts, but all of them had more than 2,200 MiB free.
+*Slow* means at least three times the normal time. We do not know why some starts with the same free memory are slow and
+others not. CUDA was never slow in 24 starts, but all of them had more than 2,200 MiB free. **What we do about it:** we
+set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the processor cannot see. It costs
+nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The slowest start with it took 771 ms,
+with a render on the card. The text stayed the same: 34 clips, 789 words, no difference. The finished service had 12
+good starts of 12 on the nearly full card (24 December). In 3 more tries another program took the rest of the card
+first, and the processor did the first job.
 
-**What we do about it:** we set `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1`. The model then goes to card memory that the
-processor cannot see. It costs nothing that we could measure: 252 against 271 ms on a free card, 5 starts each. The
-slowest start with it took 771 ms, with a render on the card. The text stayed the same: 34 clips, 789 words, no
-difference. The finished service had 12 good starts of 12 on the nearly full card (24 December). In 3 more tries another
-program took the rest of the card first, and the processor did the first job.
-
-**What we do not do:** look for slow starts and start again. We planned it: the Windows counter "GPU Process Memory,
-Shared Usage" shows a slow start (3 of 3 in a test copy, no false alarm in 6 good starts). But with the switch there was
-no slow start left, so only a made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s for 30 s of
-sound, and the processor takes 1.3 to 4.2 s for 27 s. (The function made for this,
-[`QueryVideoMemoryInfo`](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo),
-does not see a slow start: it said 54 MiB when the counter said 404.)
-
-**Or** a higher limit for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the
-processor then works more often: on a normal evening this computer has about 1,300 MiB free.
+**What we do not do:** look for slow starts and start again. With the switch there was no slow start left, so only a
+made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s for 30 s of sound. **Or** a higher limit
+for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the processor then works
+more often: on a normal evening this computer has about 1,300 MiB free.
 
 **Costs:** the slow answers of Vulkan. And on a nearly full NVIDIA card CUDA may be better. That is not tested.
 

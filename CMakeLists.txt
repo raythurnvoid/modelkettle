@@ -31,7 +31,7 @@ endfunction()
 add_front(modelkettle ${PROJECT_VERSION})
 target_link_libraries(modelkettle PRIVATE crispasr-worker)
 install(TARGETS modelkettle RUNTIME DESTINATION .)
-install(FILES LICENSE NOTICE README.md DESTINATION .)
+install(FILES LICENSE NOTICE DESTINATION .)
 install(FILES licenses/cpp-httplib.txt DESTINATION licenses)
 
 if(BUILD_TESTING)
