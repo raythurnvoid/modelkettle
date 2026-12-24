@@ -192,7 +192,8 @@ const tests = {
     const job = client.transcribe(wav, { ...fields, language: 'slower' })
     const lost = assert.rejects(job, (error) => !error.status)
     for (let i = 0, last; i < 2; i++) {
-      await until('the job runs', () => fs.existsSync(file) && events('ready').length && events('start')[0].pid !== last)
+      // A new service begins a new log, also between two looks. So first the start, then the rest of the same log.
+      await until('the job runs', () => fs.existsSync(file) && events('start')[0]?.pid !== last && events('ready').length)
       await sleep(500)
       last = await crash()
     }
