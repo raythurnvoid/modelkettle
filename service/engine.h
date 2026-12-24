@@ -25,6 +25,7 @@ struct Answer {
   int status = 500;            // as in HTTP
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
+  bool suspect = false;        // the text repeats itself, or the model did not stop by itself
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
   std::string param;           // the field that is wrong, when the status is 400 or 409

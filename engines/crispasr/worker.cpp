@@ -123,6 +123,7 @@ std::string answer(cohere_v2_context* model, const Job& job) {
   // Shorter audio gets silence at its end. The card has other programs for very short audio.
   auto pcm = job.pcm;
   pcm.resize(std::max<std::size_t>(pcm.size(), rate));
+  hooks::suspect = false;
   const std::unique_ptr<cohere_v2_result, decltype(&cohere_v2_result_free)> result(
       cohere_v2_transcribe_ex(model, pcm.data(), static_cast<int>(pcm.size()), job.language.c_str(), job.mode.c_str()), cohere_v2_result_free);
   if (hooks::stop) return "stopped " + job.id;
@@ -138,7 +139,7 @@ std::string answer(cohere_v2_context* model, const Job& job) {
     std::snprintf(times, sizeof(times), ",\"start\":%.3f,\"end\":%.3f}", from, to);
     words += (words.size() > 1 ? ",{\"word\":" : "{\"word\":") + quote(word.text) + times;
   }
-  return "done " + job.id + ' ' + quote(result->text) + '\t' + words + ']';
+  return "done " + job.id + (hooks::suspect ? " suspect " : " good ") + quote(result->text) + '\t' + words + ']';
 }
 }
 

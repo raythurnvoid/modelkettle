@@ -141,7 +141,7 @@ void serve(const std::string& program, std::ofstream& log) {
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
         (format == "json" ? "" : ",\"words\":" + answer.words) + ",\"service\":{\"device\":" + quote(device) +
-        ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
+        ",\"suspect\":" + (answer.suspect ? "true" : "false") + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
   write_address("{\"contract\":\"0.1\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +

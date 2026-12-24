@@ -42,9 +42,9 @@ std::string settings() {
 }
 
 // It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
-// file `room` is there. The language of a job tells the fake worker what to do: "second" takes 1 s, "slow" 2 s, "slower" 8 s,
+// file `room` is there. The language of a job tells the fake worker what to do: "second" takes 1 s, "slow" 2 s, "slower" 10 s,
 // "crash" ends it, "last" ends it after the answer, "hang" gives no answer, also not to a stop, "settings" tells some of
-// its environment, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
+// its environment, "suspect" gives a suspect text, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
 int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
   const auto kind = card.empty() ? "processor" : std::filesystem::path(card).filename().string();
   binary_pipes();
@@ -87,11 +87,11 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
         freeze(std::stoul(language.substr(number + 1)), language.starts_with("sleep"));
         std::this_thread::sleep_for(1500ms);
       }
-      const int parts = language == "second" ? 100 : language == "slow" ? 200 : language == "slower" ? 800 : 0;
+      const int parts = language == "second" ? 100 : language == "slow" ? 200 : language == "slower" ? 1000 : 0;
       for (int i = 0; i < parts && !stop; ++i) std::this_thread::sleep_for(10ms);
       if (stop) std::cout << "stopped " + id + '\n' << std::flush;
       else if (language == "xx") std::cout << "error " + id + " 400 Unknown language.\n" << std::flush;
-      else std::cout << "done " + id + ' ' + quote(language == "settings" ? settings() : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
+      else std::cout << "done " + id + (language == "suspect" ? " suspect " : " good ") + quote(language == "settings" ? settings() : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
       if (language == "last") std::_Exit(0);
     });
   }

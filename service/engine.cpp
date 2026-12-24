@@ -237,6 +237,8 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
       }
       if (kind == "done") {
         job->answer.status = 200;
+        std::getline(line, kind, ' ');
+        job->answer.suspect = kind == "suspect";
         std::getline(line, job->answer.text, '\t');
         std::getline(line, job->answer.words);
         if (!processor) failures_[index_] = 0;

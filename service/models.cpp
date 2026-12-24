@@ -10,7 +10,7 @@ Answer Models::run(const std::string& name, Request request, const std::function
   // No part can leave the Hugging Face folder: it has no slash and no colon.
   static const std::regex form("([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)@([0-9a-f]{40})/([A-Za-z0-9._-]+)#sha256:([0-9a-f]{64})");
   std::smatch part;
-  if (!std::regex_match(name, part, form)) return {400, "The model must be owner/repo@commit/file#sha256:hash.", {}, {}, {}, "model"};
+  if (!std::regex_match(name, part, form)) return {.status = 400, .text = "The model must be owner/repo@commit/file#sha256:hash.", .param = "model"};
   const std::string sha256 = part[5];
   std::unique_lock lock(mutex_);
   auto& place = models_[sha256];
@@ -26,7 +26,7 @@ Answer Models::run(const std::string& name, Request request, const std::function
     }
     if (!file) {
       models_.erase(sha256);
-      return {409, "The model file is not in the Hugging Face folder of the user, or another program writes it.", {}, {}, {}, "model"};
+      return {.status = 409, .text = "The model file is not in the Hugging Face folder of the user, or another program writes it.", .param = "model"};
     }
     // The model loads during the check, so the check costs no time.
     auto right = std::async(std::launch::async, [file, sha256] { return sha256_of(file.get()) == sha256; }).share();
@@ -37,7 +37,7 @@ Answer Models::run(const std::string& name, Request request, const std::function
   if (!model->right.get()) {
     lock.lock();
     if (const auto at = models_.find(sha256); at != models_.end() && at->second == model) models_.erase(at);
-    return {409, "The model file is another file: its SHA-256 is not the one in the name.", {}, {}, {}, "model"};
+    return {.status = 409, .text = "The model file is another file: its SHA-256 is not the one in the name.", .param = "model"};
   }
   const auto answer = model->engine.run(std::move(request), gone);
   lock.lock();

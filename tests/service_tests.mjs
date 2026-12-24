@@ -203,13 +203,21 @@ const tests = {
     const { service, words, duration } = await client.transcribe(wav, { ...fields, response_format: 'verbose_json' })
     assert(service.device === 'vulkan' && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
     assert.equal((await client.transcribe(wav, fields)).words, undefined)
+    assert.equal(service.suspect, false)
+    assert.equal((await client.transcribe(wav, { ...fields, language: 'suspect' })).service.suspect, true)
     await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
     // The web library refuses this one by itself.
     const { url, key } = client.service, other = await fetch(url + '/v1/other', { headers: { authorization: 'Bearer ' + key } })
     assert(other.status === 404 && (await other.json()).error.message, 'each refused request gets a message')
   },
   async 'a job that takes longer than the time without a job gets its text'() {
-    assert.equal((await new Client(program).transcribe(wav, { ...fields, language: 'slower' })).text, 'verbatim')
+    const client = new Client(program), begun = Date.now()
+    await client.connect()
+    const job = client.transcribe(wav, { ...fields, language: 'slower', priority: 'background' })
+    await sleep(begun + 8500 - Date.now())
+    assert.equal((await client.transcribe(wav, { ...fields, priority: 'background' })).text, 'verbatim')
+    assert.equal((await job).text, 'verbatim')
+    assert(events('start')[0].pid === client.service.pid && events('ready').length === 1, 'the model stays while a job runs')
   },
   async 'a live job stops the job of another app, and an app can stop its own'() {
     const [one, other] = [new Client(program), new Client(program)], stop = new AbortController()
@@ -376,7 +384,10 @@ const tests = {
     assert.equal(client.service.url, url, `it is still the same service. This computer paused ${pauses} ms, and the service ends after 6000`)
     const begun = Date.now()
     await service_ends()
-    assert(Date.now() - begun > 5000 && Date.now() - begun < 12_000 && !fs.existsSync(file))
+    const time = Date.now() - begun
+    assert(time > 5000 && time < 12_000, `it ended after ${time} ms`)
+    // Windows closes the files of a program a moment after its end.
+    await until('the address is gone', () => !fs.existsSync(file))
     assert.equal(events('end').length, 1)
   }
 }

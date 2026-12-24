@@ -119,6 +119,14 @@ index 2cc296d..a9ee5b1 100644
 +            if (!hooks::repair || !excessive_repetition(st.ids)) {
                  done.push_back(std::move(st));
                  continue;
+@@ -4263,4 +4288,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+         }
+         for (auto& st : done) {
++            // Only the text that is kept: it repeats itself, or greedy() came to its limit before the end of the text.
++            hooks::suspect |= excessive_repetition(st.ids) ||
++                              (int)st.ids.size() >= std::min(hp.max_length, (int)c->kv_k->ne[1] - (int)prompt.size());
+             const auto t_ts = clk::now();
+             const std::string t = !st.verified_text_override.empty() ? st.verified_text_override : detok(c->m, st.ids);
 diff --git a/src/core/ggml_cpu_backend.h b/src/core/ggml_cpu_backend.h
 index 5b10235..7ac8b71 100644
 --- a/src/core/ggml_cpu_backend.h

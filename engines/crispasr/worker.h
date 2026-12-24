@@ -7,7 +7,7 @@
 //         PCM16 samples. The next job comes after the answer. A job for later runs at normal priority.
 //         stop <id>\n
 // Output: error <reason>\n when it does not start. Else ready <JSON>\n once, then for each job one of
-//         done <id> <text as JSON>\t<words as JSON>\n
+//         done <id> <good|suspect> <text as JSON>\t<words as JSON>\n   suspect: the text repeats itself or has no end
 //         stopped <id>\n
 //         error <id> <HTTP status> <message>\n
 //
