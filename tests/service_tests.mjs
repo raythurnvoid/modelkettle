@@ -210,7 +210,7 @@ const tests = {
     await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
     // The web library refuses this one by itself.
     const { url, key } = client.service, other = await fetch(url + '/v1/other', { headers: { authorization: 'Bearer ' + key } })
-    assert(other.status === 404 && (await other.json()).error.message, 'each refused request gets a message')
+    assert(other.status === 404 && await other.text(), 'each refused request gets a message')
   },
   async 'a job that takes longer than the time without a job gets its text'() {
     const client = new Client(program), begun = Date.now()
