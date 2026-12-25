@@ -43,6 +43,7 @@ for word lists, and a new copy in place of a damaged one.
 | **Models** | |
 | Remove model files that no app uses, after 30 days | An app that is removed without deleting its name in `.modelkettle/hub` leaves the file on the disk (367 MB) |
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
+| Remove CUDA files that no app uses | An app that is removed leaves its files in `.modelkettle/cuda` (1.39 GB). The user can delete this folder when no app holds a model |
 | Remember which files were checked | The check runs at each load, next to the load |
 | Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
 | Make the unused reserve of the engine smaller | For each loaded model, Windows promises 631 MiB to the engine, which uses less than 0.1 MiB of them. The rest takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |
@@ -51,7 +52,7 @@ for word lists, and a new copy in place of a damaged one.
 | Sound as 32-bit numbers | An app that has such sound makes 16-bit sound of it first. Nobody measured yet if that changes a text |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
 | A place where the driver keeps the programs of CUDA | The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver first builds them: 165 s on an RTX 2060, and an app measured up to 5 minutes. Our limit is 10 minutes. The driver keeps these programs, but only up to a size that the user can change |
-| Try CUDA again while Vulkan works | When CUDA did not start or had no room, the model stays on Vulkan until it leaves the memory. With an app that holds it, this can be days. The texts are the same, but can come later |
+| Try CUDA again while Vulkan works | When CUDA did not start, had no room or failed two times in 10 minutes, the model stays on Vulkan until it leaves the memory or Vulkan fails. With an app that holds it, this can be days. The texts are the same, but can come later |
 | Two workers for the card at the same time, so that Vulkan works while CUDA starts for the first time | The processor does the jobs in these minutes |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
 | A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then the processor takes it |

@@ -59,7 +59,7 @@ A *job* is one piece of sound to turn into text.
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. The service tries the card again after 30 seconds, and after 1, 2, 4 … minutes when it fails again and again |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After one failure the card starts again at once, later after 30 seconds, 1, 2, 4 … minutes |
 | An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | Two apps that bring two versions of the program: the newest one wins, as soon as no job runs and no app holds a model. A broken version, a damaged copy or a service that hangs is replaced | **works** (Windows) |

@@ -48,21 +48,31 @@ const cudaFiles = {
 }
 
 // Gives the service the CUDA files that your app has in `folder`, as second names for the same files. Call it before connect().
-// Without them, or when the service has its folder on another drive, an NVIDIA card works too, but slower.
+// Without them an NVIDIA card works too, but slower. So after an error, which means that a file is damaged, go on with connect().
 export async function shareCuda(folder, files = cudaFiles) {
   const place = path.join(home(), 'cuda', 'b13146'), missing = Object.keys(files).filter((name) => !fs.existsSync(path.join(place, name)))
-  // This reads 1.4 GB, but only when a file is missing.
+  if (!missing.length) return
+  fs.mkdirSync(place, { recursive: true })
+  // Is there something to share, and does Windows allow it? Not for another drive. Else each start of the app reads 1.4 GB for nothing.
+  const attempt = path.join(place, 'try-' + randomBytes(8).toString('hex'))
+  try {
+    for (const name of missing) {
+      fs.linkSync(path.join(folder, name), attempt)
+      fs.rmSync(attempt)
+    }
+  } catch {
+    return
+  }
   for (const name of missing) {
     const hash = createHash('sha256')
     for await (const data of fs.createReadStream(path.join(folder, name))) hash.update(data)
     if (hash.digest('hex') !== files[name]) throw Error(name + ' is not the file of the contract.')
   }
-  if (missing.length) fs.mkdirSync(place, { recursive: true })
   for (const name of missing) {
     try {
       fs.linkSync(path.join(folder, name), path.join(place, name))
     } catch {
-      // Another app was faster, or Windows refuses it, for example for another drive.
+      // Another app was faster.
     }
   }
 }
@@ -136,7 +146,7 @@ export class Client {
       try {
         ({ service, agent } = await this.#find())
         const answer = await new Promise((resolve, reject) => {
-          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key, connection: 'close' } }, resolve).on('error', reject)
+          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
         })
         let text = ''
         for await (const data of answer) {
@@ -151,6 +161,8 @@ export class Client {
         if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })
       } catch (error) {
         if (error.status || signal?.aborted) throw error
+      } finally {
+        agent?.destroy()
       }
       if (this.service === service) this.service = undefined
     }

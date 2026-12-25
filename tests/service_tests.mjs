@@ -146,13 +146,15 @@ const tests = {
     for (const [name] of cuda) assert.equal(fs.statSync(cuda_file(name)).ino, fs.statSync(path.join(folder, 'cuda', name)).ino)
     fs.rmSync(cuda_file('cudart64_12.dll'))
     await assert.rejects(shareCuda(path.join(folder, 'cuda'), { 'cudart64_12.dll': sha256('other') }), /not the file/)
+    await shareCuda(path.join(folder, 'no app'), { 'cudart64_12.dll': sha256('four') })
     // Windows refuses a link to another drive.
-    const link = fs.linkSync
-    fs.linkSync = () => { throw Object.assign(Error('EXDEV'), { code: 'EXDEV' }) }
+    const { linkSync, createReadStream } = fs
+    fs.linkSync = () => { throw Error('EXDEV') }
+    fs.createReadStream = () => assert.fail('it reads 1.4 GB for nothing')
     try {
       await share()
     } finally {
-      fs.linkSync = link
+      Object.assign(fs, { linkSync, createReadStream })
     }
     assert(!fs.existsSync(cuda_file('cudart64_12.dll')), 'no wrong file and no copy')
   },
@@ -192,13 +194,13 @@ const tests = {
     const client = new Client(program), late = add_model('late.gguf', 'two').name, stop = new AbortController(), lines = []
     await client.connect()
     client.connect = () => assert.fail('a second connect')
-    client.hold(late, { signal: stop.signal, onDevice: (...line) => lines.push(line) }).catch(() => {})
+    client.hold(late, { signal: stop.signal, onDevice: (...line) => lines.push([...line, Date.now()]) }).catch(() => {})
     const device = async () => (await client.transcribe(wav, { ...fields, model: late })).service.device
     assert.equal(await device(), 'processor')
     await until('the hold tells that the card starts', () => lines.some(([name, starts]) => name === 'processor' && starts))
     await until('the card takes over', () => lines.at(-1)[0] === 'cuda')
-    assert.deepEqual(lines[0], [null, false])
-    assert.deepEqual(lines.at(-1), ['cuda', false])
+    assert(lines.find(([, starts]) => starts)[2] > lines[0][2] + 3000, 'only a long start is told')
+    assert.deepEqual(lines.at(-1).slice(0, 2), ['cuda', false])
     assert.equal(await device(), 'cuda')
     stop.abort()
   },

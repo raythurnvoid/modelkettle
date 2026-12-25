@@ -124,14 +124,20 @@ downloads them, because they take 1.39 GB.
 - When your app starts, before `connect`: for each name that is missing there, check the SHA-256 of your own file, then
   make a hard link to it under this name. When the name is there by now, another app was faster. When all four names are
   there, do nothing.
-- When Windows refuses the link, for example because the folder is on another drive, do nothing. Do not copy the files.
+- First try the link under another name, and delete it again. When Windows refuses it, for example because the folder is
+  on another drive, stop: do not copy the files. Without this try, your app reads 1.39 GB at each start for nothing.
+- When one of your files is missing or wrong, share none and go on with `connect`.
 - **Never write into one of these files.** For an update, put a new file in the place of the old one. Delete only the
   names in the folder of your own app, never those in `.modelkettle`. You can do both while the service uses the files.
 - The service looks for the files each time it loads the model. It uses them only when all four are there. It removes a
   file with a wrong size, and one with a wrong SHA-256 after CUDA did not start.
 - The files fit only this build of the service. A later version can name other ones.
-- Three of the files belong to NVIDIA, and its [terms](https://docs.nvidia.com/cuda/eula/index.html) are for the app that
-  brings them. Read part 1.1.2 there before you share them.
+- **For now, share them only on your own computers.** Three of the files belong to NVIDIA. Part 1.1.2 of its
+  [terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5) says: "The distributable portions of the SDK shall
+  only be accessed by your application." Read word for word, this speaks against two programs that use one set of files.
+  We are not lawyers, and nobody asked NVIDIA yet ([decision
+  8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). Until this is answered, an app for other people does not
+  share its files, and the service uses Vulkan.
 
 ## 4. Speech to text
 
@@ -190,10 +196,11 @@ stopped, only the last run counts.
 ## 6. When something fails
 
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
-the processor (CPU), and `device` says so. The service tries the card again after 30 seconds, also when no job comes.
-After each more failure in a row it waits two times as long, up to about an hour. A card that is too full for the model
-does not count as a failure. When CUDA does not start, the service uses Vulkan on the same card, and stays with it until
-the model leaves the memory.
+the processor (CPU), and `device` says so. When the card fails in a job, the processor does this job, and then the card
+starts again. When it fails again within 10 minutes, or does not start, the service tries it again after 30 seconds, also
+when no job comes. After each more failure in a row it waits two times as long, up to about an hour. A card that is too
+full for the model does not count as a failure. When CUDA does not start or must wait, the service uses Vulkan on the
+same card, and stays with it as long as Vulkan works.
 
 **The first use of a card, or of a new driver, can take some minutes.** The service never starts two ways to use the card
 at the same time, so the processor does the jobs until then. The change to the card comes by itself: your app needs no new

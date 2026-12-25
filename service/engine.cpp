@@ -5,8 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
-Engine::Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds again, std::chrono::milliseconds start)
-    : workers_(std::move(workers)), report_(std::move(report)), broken_(std::move(broken)), again_(again), start_(start), again_at_(workers_.size() - 1), failures_(workers_.size() - 1), loop_([this] { loop(); }) {}
+Engine::Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds again, std::chrono::milliseconds start, std::chrono::milliseconds calm)
+    : workers_(std::move(workers)), report_(std::move(report)), broken_(std::move(broken)), again_(again), start_(start), calm_(calm), again_at_(workers_.size() - 1), failed_at_(workers_.size() - 1, Clock::time_point::min()), failures_(workers_.size() - 1), loop_([this] { loop(); }) {}
 
 Engine::~Engine() {
   {
@@ -77,11 +77,14 @@ void Engine::loop() {
     });
     answered_.notify_all();
     if (!card_) {
-      const auto next = std::find_if(again_at_.begin(), again_at_.end(), [&](const auto& time) { return Clock::now() >= time; });
+      // A job that broke a card could break the next one too. The processor does it before a card starts again.
+      const bool wait = std::any_of(waiting_.begin(), waiting_.end(), [](const auto& job) { return job->broke_card; });
+      const auto next = std::find_if(again_at_.begin(), again_at_.end(), [&](const auto& time) { return !wait && Clock::now() >= time; });
       index_ = static_cast<std::size_t>(next - again_at_.begin());
       if (index_ < last) {
         start(lock, card_, workers_[index_]);
-        help_at_ = Clock::now() + patience;
+        // Not again for the next card of the list: a job waits this time only once.
+        if (index_ == 0) help_at_ = Clock::now() + patience;
       }
     }
     const bool on_card = ready(lock, card_);
@@ -182,11 +185,12 @@ void Engine::failed(Lock& lock, Place& place, const char* when, const std::strin
     // Not at once: the same job could end it again.
     help_at_ = Clock::now() + patience;
   } else {
-    // 30 s, 1, 2, 4 ... 64 minutes. A full card can have room at any time.
-    again_at_[index_] = Clock::now() + again_ * (full ? 1 : 1 << std::min(failures_[index_]++, 7));
-    if (broken_ && !full && when == std::string("start")) broken_();
-    // The first time that it ends without a job, it starts again at once.
-    if (when == std::string("idle") && failures_[index_] == 1) again_at_[index_] = {};
+    // At once when it is the first failure in a long time and the start was good. Else 30 s, 1, 2, 4 ... 64 minutes. A full card
+    // can have room at any time.
+    const bool at_once = !full && when != std::string("start") && Clock::now() >= failed_at_[index_] + calm_;
+    again_at_[index_] = Clock::now() + again_ * (at_once ? 0 : full ? 1 : 1 << std::min(failures_[index_]++, 7));
+    if (!full) failed_at_[index_] = Clock::now();
+    if (broken_ && index_ == 0 && !full && when == std::string("start")) broken_();
   }
   end(lock, place);
 }
@@ -302,5 +306,6 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
     answered_.notify_all();
     return;
   }
+  job->broke_card = !processor;
   waiting_.push_front(job);
 }

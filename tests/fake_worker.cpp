@@ -50,7 +50,8 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
   const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "processor" : name == "b13146" ? "cuda" : name;
   const auto model = std::filesystem::path(room).filename().string();
   binary_pipes();
-  if (kind == "broken") {
+  if (kind.starts_with("broken")) {
+    if (kind == "broken late") std::this_thread::sleep_for(3s);
     std::cout << "error It is broken.\n" << std::flush;
     return 1;
   }
