@@ -70,7 +70,8 @@ void serve(const std::string& program, std::ofstream& log) {
   server.set_socket_options([](socket_t socket) {
     // Else another program can open the same port, and get the sound.
     httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
-    // Room for a whole job. Else the app waits for room again and again, about 30 ms for 25 s of sound.
+    // Room for a whole job. Else an app can wait for room again and again. For 25 s of sound that took 30 ms on one computer, and
+    // no time on another one.
     httplib::set_socket_opt(socket, SOL_SOCKET, SO_RCVBUF, 2 << 20);
   });
   const int port = server.bind_to_any_port("127.0.0.1");
@@ -121,12 +122,10 @@ void serve(const std::string& program, std::ofstream& log) {
     auto model = models.hold(request.get_param_value("model"), answer);
     if (!model) return fail(response, answer.status, answer.text, answer.param);
     // Before each call the library looks if the app is still there and if the service ends.
-    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string("-")](std::size_t, httplib::DataSink& sink) mutable {
-      if (const auto device = device_name(model->device()); device != last) {
-        const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + "}\n";
-        last = device;
-        return sink.write(line.data(), line.size());
-      }
+    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
+      const auto device = device_name(model->device());
+      const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (model->card_starts() ? ",\"card_starts\":true" : "") + "}\n";
+      if (line != last) return sink.write((last = line).data(), line.size());
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       return true;
     });

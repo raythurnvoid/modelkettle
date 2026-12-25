@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, createHmac } from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
@@ -11,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { Client, shareModel } from '../examples/client.mjs'
+import { Client, shareCuda, shareModel } from '../examples/client.mjs'
 
 const [, , fake, fake_next, only] = process.argv, folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
 const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt'), versions = path.join(home, 'versions')
@@ -34,6 +35,20 @@ const add_model = (file, text) => {
   return { place, name }
 }
 const model = add_model('model.gguf', 'one')
+// An app with the CUDA files that the fake worker wants. `share` gives them to the service.
+const cuda = Object.entries({ 'ggml-cuda.dll': 'one', 'cublas64_12.dll': 'two', 'cublasLt64_12.dll': 'three', 'cudart64_12.dll': 'four' })
+const cuda_file = (name) => path.join(home, 'cuda/b13146', name)
+const share = () => {
+  const from = path.join(folder, 'cuda')
+  fs.mkdirSync(from, { recursive: true })
+  for (const [name, text] of cuda) if (!fs.existsSync(path.join(from, name))) fs.writeFileSync(path.join(from, name), text)
+  return shareCuda(from, Object.fromEntries(cuda.map(([name, text]) => [name, sha256(text)])))
+}
+// Puts another file in the place of a right one.
+const put = (name, text) => {
+  fs.rmSync(cuda_file(name))
+  fs.writeFileSync(cuda_file(name), text)
+}
 const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.event === event)
 const until = async (what, done) => {
   for (const end = Date.now() + 15_000; !done(); await sleep(50)) assert(Date.now() < end, what)
@@ -93,6 +108,100 @@ const listen_as_fake = async (answer = (_, response) => response.end('{"proof":"
 }
 
 const tests = {
+  async 'an NVIDIA card works with the CUDA files of an app, only when all four are there with the right size'() {
+    // Each time a new service.
+    const device = async (what) => {
+      const { service } = await new Client(program).transcribe(wav, fields)
+      assert.equal(events('ready').length, 1, what)
+      return service.device
+    }
+    assert.equal(await device('no files'), 'vulkan')
+    await crash()
+    await share()
+    assert.equal(await device('all files'), 'cuda')
+    await crash()
+    fs.rmSync(cuda_file('cudart64_12.dll'))
+    // The size is right, the bytes are not. Without a bad start nobody reads them.
+    put('cublas64_12.dll', 'xxx')
+    assert.equal(await device('one is missing'), 'vulkan')
+    await sleep(500)
+    assert.equal(events('removed').length, 0, 'a missing file is no reason to read the others')
+    await crash()
+    fs.rmSync(cuda_file('cublas64_12.dll'))
+    await share()
+    put('cublas64_12.dll', 'longer')
+    assert.equal(await device('one is longer'), 'vulkan')
+    assert(!fs.existsSync(cuda_file('cublas64_12.dll')), 'a file with a wrong size is gone')
+    await crash()
+    await share()
+    put('cublas64_12.dll', 'xxx')
+    assert.equal(await device('an app shared them again'), 'cuda')
+    await new Client(program).transcribe(wav, { ...fields, language: 'crash' })
+    await sleep(500)
+    assert.equal(events('removed').length, 0, 'a crash in a job is no reason to read the files')
+  },
+  async 'an app shares only the right CUDA files, and no copies'() {
+    // Two apps at the same time.
+    await Promise.all([share(), share()])
+    for (const [name] of cuda) assert.equal(fs.statSync(cuda_file(name)).ino, fs.statSync(path.join(folder, 'cuda', name)).ino)
+    fs.rmSync(cuda_file('cudart64_12.dll'))
+    await assert.rejects(shareCuda(path.join(folder, 'cuda'), { 'cudart64_12.dll': sha256('other') }), /not the file/)
+    // Windows refuses a link to another drive.
+    const link = fs.linkSync
+    fs.linkSync = () => { throw Object.assign(Error('EXDEV'), { code: 'EXDEV' }) }
+    try {
+      await share()
+    } finally {
+      fs.linkSync = link
+    }
+    assert(!fs.existsSync(cuda_file('cudart64_12.dll')), 'no wrong file and no copy')
+  },
+  async 'after a bad start of CUDA the files are checked, once in each run, and Vulkan does the work'() {
+    await share()
+    const client = new Client(program), device = async (name) => (await client.transcribe(wav, { ...fields, model: add_model(name, name).name })).service.device
+    // The size is right, the bytes are not.
+    put('cublas64_12.dll', 'xxx')
+    assert.equal(await device('full.gguf'), 'vulkan')
+    await sleep(500)
+    assert.equal(events('removed').length, 0, 'a full card is no reason')
+    assert.equal(await device('crash.gguf'), 'vulkan')
+    await until('the wrong file is gone', () => !fs.existsSync(cuda_file('cublas64_12.dll')))
+    assert(cuda.every(([name]) => name === 'cublas64_12.dll' || fs.existsSync(cuda_file(name))), 'the right files stay')
+    await share()
+    put('cublas64_12.dll', 'xxx')
+    assert.equal(await device('crash2.gguf'), 'vulkan')
+    await sleep(500)
+    assert.equal(events('removed').length, 1, 'once in each run')
+    assert(events('ready').every((line) => line.device.device === 'vulkan'), 'the processor never starts')
+  },
+  async 'a wrong CUDA file that a program has loaded gets another name'() {
+    await share()
+    fs.rmSync(cuda_file('cudart64_12.dll'))
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/version.dll'), cuda_file('cudart64_12.dll'))
+    const loads = spawn('powershell.exe', ['-NoProfile', '-Command', `Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string f);'
+      [W.K]::LoadLibraryW('${cuda_file('cudart64_12.dll')}') -ne 0; Start-Sleep 60`], { stdio: ['ignore', 'pipe', 'inherit'] })
+    assert.match(String((await once(loads.stdout, 'data'))[0]), /True/)
+    await new Client(program).transcribe(wav, fields)
+    await until('the wrong file is gone', () => !fs.existsSync(cuda_file('cudart64_12.dll')))
+    assert(fs.existsSync(cuda_file('cudart64_12.dll.wrong')))
+    loads.kill()
+    await once(loads, 'exit')
+  },
+  async 'after a long start the card takes over by itself, and each answer tells what ran it'() {
+    await share()
+    const client = new Client(program), late = add_model('late.gguf', 'two').name, stop = new AbortController(), lines = []
+    await client.connect()
+    client.connect = () => assert.fail('a second connect')
+    client.hold(late, { signal: stop.signal, onDevice: (...line) => lines.push(line) }).catch(() => {})
+    const device = async () => (await client.transcribe(wav, { ...fields, model: late })).service.device
+    assert.equal(await device(), 'processor')
+    await until('the hold tells that the card starts', () => lines.some(([name, starts]) => name === 'processor' && starts))
+    await until('the card takes over', () => lines.at(-1)[0] === 'cuda')
+    assert.deepEqual(lines[0], [null, false])
+    assert.deepEqual(lines.at(-1), ['cuda', false])
+    assert.equal(await device(), 'cuda')
+    stop.abort()
+  },
   async 'ten programs that start at once get the same service'() {
     const lines = await Promise.all(Array.from({ length: 10 }, () => connect()))
     assert.equal(spawnSync(program, ['serve'], { cwd: home, timeout: 10_000 }).status, 3, 'a second service ends at once')

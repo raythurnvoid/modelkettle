@@ -43,18 +43,19 @@ struct Answer {
 // without free memory did not fail.
 class Engine {
  public:
-  // The command line of each worker, best first. `report` gets one line of JSON for each start and failure.
-  Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report,
-         std::chrono::milliseconds again = std::chrono::seconds(30));
+  // The command line of each worker, best first. `report` gets one line of JSON for each start and failure. `broken` is called when
+  // a card does not start, but not when it is only full.
+  Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken = {},
+         std::chrono::milliseconds again = std::chrono::seconds(30), std::chrono::milliseconds start = std::chrono::minutes(10));
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
   // What the next job runs on. Empty while the model starts.
   std::string device();
+  // True when a card needs longer than usual to start. The processor does the jobs until then.
+  bool card_starts();
 
-  // How long a worker can take to start, and to answer a job with this many seconds of audio. At the very first start the
-  // card driver builds its programs, which can take minutes. The processor works in that time, and gets a tenth of it for its own start.
-  static constexpr std::chrono::minutes start_limit{10};
+  // How long a worker can take to answer a job with this many seconds of audio.
   static std::chrono::milliseconds limit(double seconds, bool slow);
   // After this time a job does not wait longer for a card that starts.
   static constexpr std::chrono::seconds patience{5};
@@ -91,7 +92,10 @@ class Engine {
 
   std::vector<std::vector<std::string>> workers_;
   std::function<void(const std::string&)> report_;
-  const std::chrono::milliseconds again_;
+  std::function<void()> broken_;
+  // `start_`: how long a card can take to start. At the very first start its driver builds its programs, which can take minutes.
+  // The processor works in that time, and gets a tenth of it for its own start.
+  const std::chrono::milliseconds again_, start_;
   std::mutex mutex_;
   std::condition_variable wake_, answered_;
   std::list<std::shared_ptr<Job>> waiting_;

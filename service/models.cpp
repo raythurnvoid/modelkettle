@@ -1,5 +1,7 @@
 #include "models.h"
+#include "json.h"
 #include "system.h"
+#include "worker.h"
 #include <regex>
 #include <utility>
 
@@ -36,8 +38,15 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& ans
       return std::string(name.begin(), name.end());
     };
     const auto folder = std::filesystem::path(std::u8string(program_.begin(), program_.end())).parent_path();
-    model.reset(new Model{std::move(file), std::move(right),
-        {{{program_, "worker", text(path), text(folder / "vulkan"), text(folder), "4"}, {program_, "worker", text(path), "", text(folder), "4"}}, report_}, Clock::now()});
+    const auto worker = [&](const std::string& card) { return std::vector<std::string>{program_, "worker", text(path), card, text(folder), "4"}; };
+    std::vector<std::vector<std::string>> workers{worker(text(folder / "vulkan")), worker("")};
+    std::function<void()> broken;
+    if (cuda_is_right(false)) {
+      workers.insert(workers.begin(), worker(text(std::filesystem::absolute(cuda_folder))));
+      // Once in each run: it reads 1.4 GB.
+      broken = [this] { std::call_once(checked_, [this] { check_ = std::async(std::launch::async, [this] { cuda_is_right(true); }); }); };
+    }
+    model.reset(new Model{std::move(file), std::move(right), {std::move(workers), report_, std::move(broken)}, Clock::now()});
     models_[sha256] = model;
   }
   lock.unlock();
@@ -47,6 +56,23 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& ans
   // The last job ends the worker here. Other models do not wait for that.
   lock.unlock();
   return refuse(409, "The model file is another file: its SHA-256 is not the one in the name.");
+}
+
+bool Models::cuda_is_right(bool read) {
+  bool right = true;
+  for (const auto& wanted : cuda_files) {
+    const auto path = std::filesystem::path(cuda_folder) / wanted.name;
+    std::error_code error;
+    bool wrong = std::filesystem::file_size(path, error) != wanted.size;
+    if (const auto file = read && !wrong ? hold_file(path) : nullptr) wrong = sha256_of(file.get()) != wanted.sha256;
+    if (wrong) right = false;
+    // An app brings a missing file when it starts.
+    if (!wrong || error) continue;
+    report_("{\"event\":\"removed\",\"file\":" + quote(wanted.name) + "}");
+    // Windows does not delete the last name of a file that a program has loaded. It can get another name.
+    if (!std::filesystem::remove(path, error)) std::filesystem::rename(path, path.string() + ".wrong", error);
+  }
+  return right;
 }
 
 void Models::used(Model& model) {

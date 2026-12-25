@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -31,12 +32,23 @@ std::string settings() {
 }
 }
 
+// Four small files in place of the real ones: "one", "two", "three" and "four".
+const std::string cuda_folder = "cuda/b13146";
+const std::vector<CardFile> cuda_files{
+    {"ggml-cuda.dll", 3, "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"},
+    {"cublas64_12.dll", 3, "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"},
+    {"cublasLt64_12.dll", 5, "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"},
+    {"cudart64_12.dll", 4, "04efaf080f5a3e74e1c29d1ca6a48569382cbbcd324e8d59d2b83ef21c039f00"}};
+
 // It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
 // file `room` is there. The language of a job tells the fake worker what to do: "slow" takes 2 s, "slower" 10 s,
 // "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang" gives no answer, also not to a stop, "settings" tells some of
-// its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that takes 4 s, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
+// its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that takes 4 s, "laterepair" tells a repair after the stop and then hangs, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
+// With CUDA it needs 8 s to start for the model file "late...", ends at the start for "crash..." and when "ggml-cuda.dll" is not the
+// right file, and has no room for "full...".
 int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
-  const auto kind = card.empty() ? "processor" : std::filesystem::path(card).filename().string();
+  const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "processor" : name == "b13146" ? "cuda" : name;
+  const auto model = std::filesystem::path(room).filename().string();
   binary_pipes();
   if (kind == "broken") {
     std::cout << "error It is broken.\n" << std::flush;
@@ -52,6 +64,13 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
     std::this_thread::sleep_for(3s);
   }
   if (kind == "late") std::this_thread::sleep_for(7s);
+  if (kind == "cuda" && model.starts_with("late")) std::this_thread::sleep_for(8s);
+  if (kind == "cuda") {
+    std::string library;
+    std::getline(std::ifstream(std::filesystem::path(card) / "ggml-cuda.dll"), library);
+    if (model.starts_with("full")) std::cout << "full\n" << std::flush;
+    if (model.starts_with("full") || model.starts_with("crash") || library != "one") return 1;
+  }
   std::cout << "A line of the driver.\nready {\"device\":" << quote(kind) << "}\n" << std::flush;
   if (kind == "ends") return 1;
   std::atomic<bool> stop = false;
@@ -74,7 +93,12 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
     if (language == "hang" && kind != "processor") continue;
     if (running.joinable()) running.join();
     stop = false;
-    running = std::thread([&stop, id, language, repair, mode, hotwords, room] {
+    running = std::thread([&stop, id, language, repair, mode, hotwords, room, kind] {
+      if (language == "laterepair" && kind != "processor") {
+        while (!stop) std::this_thread::sleep_for(10ms);
+        std::cout << "repair " + id + '\n' << std::flush;
+        return;
+      }
       if (const auto number = language.find('-'); number != std::string::npos) {
         freeze(std::stoul(language.substr(number + 1)), language.starts_with("sleep"));
         std::this_thread::sleep_for(1500ms);

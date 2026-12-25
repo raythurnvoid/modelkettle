@@ -5,8 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
-Engine::Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::chrono::milliseconds again)
-    : workers_(std::move(workers)), report_(std::move(report)), again_(again), again_at_(workers_.size() - 1), failures_(workers_.size() - 1), loop_([this] { loop(); }) {}
+Engine::Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds again, std::chrono::milliseconds start)
+    : workers_(std::move(workers)), report_(std::move(report)), broken_(std::move(broken)), again_(again), start_(start), again_at_(workers_.size() - 1), failures_(workers_.size() - 1), loop_([this] { loop(); }) {}
 
 Engine::~Engine() {
   {
@@ -60,6 +60,11 @@ std::string Engine::device() {
   for (const auto* place : {&card_, &processor_})
     if (*place && !(*place)->ended && !(*place)->ready.empty()) return (*place)->name;
   return {};
+}
+
+bool Engine::card_starts() {
+  const Lock lock(mutex_);
+  return card_ && !card_->ended && card_->ready.empty() && now() >= card_->begun + patience;
 }
 
 void Engine::loop() {
@@ -179,6 +184,7 @@ void Engine::failed(Lock& lock, Place& place, const char* when, const std::strin
   } else {
     // 30 s, 1, 2, 4 ... 64 minutes. A full card can have room at any time.
     again_at_[index_] = Clock::now() + again_ * (full ? 1 : 1 << std::min(failures_[index_]++, 7));
+    if (broken_ && !full && when == std::string("start")) broken_();
     // The first time that it ends without a job, it starts again at once.
     if (when == std::string("idle") && failures_[index_] == 1) again_at_[index_] = {};
   }
@@ -206,7 +212,7 @@ bool Engine::ready(Lock& lock, Place& place) {
     return true;
   }
   if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", worker.error);
-  else if (now() >= worker.begun + (&place == &processor_ ? start_limit / 10 : start_limit)) failed(lock, place, "start", "The worker did not start in time.");
+  else if (now() >= worker.begun + (&place == &processor_ ? start_ / 10 : start_)) failed(lock, place, "start", "The worker did not start in time.");
   return false;
 }
 

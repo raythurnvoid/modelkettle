@@ -28,9 +28,14 @@ class Models {
   // The model of this name, with the right file. Null: `answer` tells why not.
   std::shared_ptr<Model> open(const std::string& name, Answer& answer);
   void used(Model& model);
+  // True when all CUDA files are there. It removes a file with a wrong size, and with `read` also one with wrong bytes.
+  bool cuda_is_right(bool read);
 
   const std::string program_;
   const std::function<void(const std::string&)> report_;
+  // Before the models: an engine can still ask for the check while it ends.
+  std::once_flag checked_;
+  std::future<void> check_;
   std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Model>> models_;  // by SHA-256
   const Clock::time_point begun_ = Clock::now();

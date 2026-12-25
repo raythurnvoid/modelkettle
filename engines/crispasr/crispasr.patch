@@ -95,8 +95,8 @@ index 2cc296d..c5630f0 100644
      // (+6..13% on 25 s) and KSTEP (+6..12%) are slower there, so only the batch options are the CUDA default.
      const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;
 -    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
-+    // On Vulkan it is as fast and needs 170 MiB less card memory.
-+    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", !cuda);
++    // It needs 170 to 220 MiB less card memory. On Vulkan it is as fast, on CUDA much faster.
++    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", true);
      c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal);
      // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
 @@ -3409,8 +3432,10 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,

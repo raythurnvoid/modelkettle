@@ -1,6 +1,6 @@
 // How an app uses the shared service. It follows docs/contract.md. Copy this file into your app. It needs Node 22.
 import { execFile } from 'node:child_process'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -36,13 +36,42 @@ function request(url, options, body) {
   })
 }
 
+// Not os.homedir(): the app can have another USERPROFILE than the service.
+const home = () => process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homedir, '.modelkettle')
+
+// The CUDA files of part 3 of the contract, with their SHA-256.
+const cudaFiles = {
+  'ggml-cuda.dll': 'a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99',
+  'cublas64_12.dll': 'e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c',
+  'cublasLt64_12.dll': '2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f',
+  'cudart64_12.dll': 'd28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc'
+}
+
+// Gives the service the CUDA files that your app has in `folder`, as second names for the same files. Call it before connect().
+// Without them, or when the service has its folder on another drive, an NVIDIA card works too, but slower.
+export async function shareCuda(folder, files = cudaFiles) {
+  const place = path.join(home(), 'cuda', 'b13146'), missing = Object.keys(files).filter((name) => !fs.existsSync(path.join(place, name)))
+  // This reads 1.4 GB, but only when a file is missing.
+  for (const name of missing) {
+    const hash = createHash('sha256')
+    for await (const data of fs.createReadStream(path.join(folder, name))) hash.update(data)
+    if (hash.digest('hex') !== files[name]) throw Error(name + ' is not the file of the contract.')
+  }
+  if (missing.length) fs.mkdirSync(place, { recursive: true })
+  for (const name of missing) {
+    try {
+      fs.linkSync(path.join(folder, name), path.join(place, name))
+    } catch {
+      // Another app was faster, or Windows refuses it, for example for another drive.
+    }
+  }
+}
+
 // Gives the service the model file of your app. Call it when a job gives 409, then send the job again. It makes a second
 // name for the same file, in the folder of the service. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {
   const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
-  // Not os.homedir(): the app can have another USERPROFILE than the service.
-  const home = process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homedir, '.modelkettle')
-  const place = path.join(home, 'hub', `models--${owner}--${repo}`, 'snapshots', commit, base)
+  const place = path.join(home(), 'hub', `models--${owner}--${repo}`, 'snapshots', commit, base)
   const next = place + '.' + randomBytes(8).toString('hex')
   fs.mkdirSync(path.dirname(place), { recursive: true })
   try {
@@ -95,7 +124,8 @@ export class Client {
   }
 
   // Keeps the model loaded until `signal` ends it, also when no job comes. When the service is gone, it starts it and holds
-  // the model again. `onDevice` gets what the next job runs on: a name, or null while the model starts.
+  // the model again. `onDevice` gets what the next job runs on: a name, or null while the model starts. Its
+  // second value is true when a card needs longer than usual to start.
   // An error with a status means: correct it and call this again. For 409 call shareModel() first.
   async hold(model, { signal, onDevice } = {}) {
     for (let last = 0; ;) {
@@ -113,9 +143,9 @@ export class Client {
           const lines = (text += data).split('\n')
           text = lines.pop()
           for (const line of lines) {
-            const { device } = JSON.parse(line)
+            const { device, card_starts = false } = JSON.parse(line)
             // A later service can send lines that this app does not know.
-            if (onDevice && device !== undefined) process.nextTick(onDevice, device)
+            if (onDevice && device !== undefined) process.nextTick(onDevice, device, card_starts)
           }
         }
         if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })

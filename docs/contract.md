@@ -99,11 +99,39 @@ When your app ends or crashes, the system closes the connection. After the last 
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
   `{"device":"vulkan"}`, `{"device":"cpu"}`, or `{"device":null}` while the model starts. **Leave out a line that you do
   not know:** later versions can send other ones.
+- `"card_starts":true` in such a line: the card is not ready yet and needs longer than 5 seconds. At its very first start
+  that can be some minutes (part 6). The processor does the jobs until then, so texts come later.
 - **When the connection ends, the service is gone.** Run `connect` and hold the model again: at once, then every 10
   seconds.
 - 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
 - Turn off the time limit of your web library for this one. (`fetch` in Node ends it after 5 minutes.)
 - To free the memory, close the connection.
+
+### Share your CUDA files
+
+**Only for an app that already has these four files on the computer,** from the release `b13146` of llama.cpp (Windows,
+CUDA 12.4). All other apps do nothing: each card works without them. With them the service uses CUDA on an NVIDIA card,
+which can be faster ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The service never
+downloads them, because they take 1.39 GB.
+
+| File in `.modelkettle/cuda/b13146/` | Bytes | SHA-256 |
+|---|---|---|
+| `ggml-cuda.dll` | 815,307,776 | `a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99` |
+| `cublas64_12.dll` | 100,033,536 | `e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c` |
+| `cublasLt64_12.dll` | 473,551,360 | `2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f` |
+| `cudart64_12.dll` | 553,984 | `d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc` |
+
+- When your app starts, before `connect`: for each name that is missing there, check the SHA-256 of your own file, then
+  make a hard link to it under this name. When the name is there by now, another app was faster. When all four names are
+  there, do nothing.
+- When Windows refuses the link, for example because the folder is on another drive, do nothing. Do not copy the files.
+- **Never write into one of these files.** For an update, put a new file in the place of the old one. Delete only the
+  names in the folder of your own app, never those in `.modelkettle`. You can do both while the service uses the files.
+- The service looks for the files each time it loads the model. It uses them only when all four are there. It removes a
+  file with a wrong size, and one with a wrong SHA-256 after CUDA did not start.
+- The files fit only this build of the service. A later version can name other ones.
+- Three of the files belong to NVIDIA, and its [terms](https://docs.nvidia.com/cuda/eula/index.html) are for the app that
+  brings them. Read part 1.1.2 there before you share them.
 
 ## 4. Speech to text
 
@@ -164,8 +192,12 @@ stopped, only the last run counts.
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
 the processor (CPU), and `device` says so. The service tries the card again after 30 seconds, also when no job comes.
 After each more failure in a row it waits two times as long, up to about an hour. A card that is too full for the model
-does not count as a failure. The first use of a card, or of a new driver, can take some minutes. Until then, jobs run on
-the processor.
+does not count as a failure. When CUDA does not start, the service uses Vulkan on the same card, and stays with it until
+the model leaves the memory.
+
+**The first use of a card, or of a new driver, can take some minutes.** The service never starts two ways to use the card
+at the same time, so the processor does the jobs until then. The change to the card comes by itself: your app needs no new
+`connect` and no new hold. Each answer names the `device` that did this job.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
 seconds, and go on waiting.
@@ -189,8 +221,8 @@ Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.
 
-**New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, and a newer
-version that takes over when no app holds a model. An app that knows only 0.1 goes on without a change.
+**New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, the CUDA files
+of an app, and a newer version that takes over when no app holds a model. An app that knows only 0.1 goes on without a change.
 
 **Not in draft 0.2:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists
