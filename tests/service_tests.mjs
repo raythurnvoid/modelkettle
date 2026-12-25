@@ -553,7 +553,7 @@ const tests = {
     await sleep(300)
     const newer = connect(next)
     // The old service sees the newer version, but it still takes jobs until none runs.
-    await sleep(1300)
+    await sleep(1000)
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     assert.equal((await job).text, 'verbatim')
     assert.equal(client.service.pid, pid, 'both jobs got their text from the old service')

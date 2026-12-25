@@ -243,7 +243,7 @@ void back_to_the_card() {
   check(comes_back(engine), "a card is used again when it has room");
   check(comes_back(two), "a broken card does not end the tries of the next one");
   // Two failures with a good job in between can happen in a long day.
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 6; ++i) {
     const auto begun = std::chrono::steady_clock::now();
     check(ask(engine, "crash").device == "processor", "a job goes on after a crash");
     check(comes_back(engine) && std::chrono::steady_clock::now() < begun + 2s, "after a good job the pauses are short again");
@@ -275,19 +275,19 @@ void one_failure() {
   std::filesystem::remove(room("full first"));
 }
 
-// Two streams of captions keep the processor busy all the time.
+// Two streams of captions wait while a background job hangs in the card. After that they keep the processor busy all the time.
 void captions_after_a_failure() {
   Engine engine(workers({"card", "processor"}), report);
   ask(engine, "en");
   std::atomic<bool> done = false, late = false;
   std::thread saved([&] {
-    ask(engine, "crash", Priority::background);
+    ask(engine, "hang", Priority::background);
     done = true;
   });
-  std::this_thread::sleep_for(100ms);
+  std::this_thread::sleep_for(300ms);
   std::vector<std::thread> captions;
   for (int i = 0; i < 2; ++i)
-    captions.emplace_back([&, end = std::chrono::steady_clock::now() + 5s] {
+    captions.emplace_back([&, end = std::chrono::steady_clock::now() + 10s] {
       while (!done && !late) {
         ask(engine, "slow");
         if (!done && std::chrono::steady_clock::now() > end) late = true;
@@ -298,10 +298,19 @@ void captions_after_a_failure() {
   check(!late, "a job that broke a card does not wait for captions");
 }
 
+// Its second pause is longer than the calm time.
+void no_good_job() {
+  Engine engine(workers({"card", "processor"}), report, {}, 3s, 600s, 2s);
+  for (int i = 0; i < 2; ++i) check(ask(engine, "crash").device == "processor" && comes_back(engine, "card"), "a card that failed comes back");
+  ask(engine, "crash");
+  std::this_thread::sleep_for(1500ms);
+  check(engine.device() != "card", "a card without a good job does not start again at once");
+}
+
 void longer_pauses() {
   std::atomic<int> failures = 0;
-  Engine engine(workers({"card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; }, {}, 200ms, 600s, 500ms);
-  // The pauses are 0, 0.2, 0.4, 0.8 and 1.6 seconds, also when a pause is longer than the 500 ms. Without a longer pause it is 15 failures.
+  Engine engine(workers({"card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; }, {}, 200ms);
+  // The pauses are 0, 0.2, 0.4, 0.8 and 1.6 seconds. Without a longer pause it is 15 failures.
   for (const auto begun = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() < begun + 3s; std::this_thread::sleep_for(20ms))
     check(ask(engine, "crash").device == "processor", "a job goes on after each crash");
   check(failures >= 3 && failures <= 5, "a card that fails again and again gets longer pauses");
@@ -334,7 +343,7 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 3) return run_worker(argv[1], argv[2], "", 0);
   std::vector<std::thread> tests;
-  for (const auto test : {queue_and_crash, many_stops, no_start, hang, long_repair, late_card, slow_processor, looks_full, processor_ends, back_to_the_card, one_failure, captions_after_a_failure, longer_pauses, without_a_job}) tests.emplace_back(test);
+  for (const auto test : {queue_and_crash, many_stops, no_start, hang, long_repair, late_card, slow_processor, looks_full, processor_ends, back_to_the_card, one_failure, captions_after_a_failure, no_good_job, longer_pauses, without_a_job}) tests.emplace_back(test);
   for (auto& test : tests) test.join();
   // Alone, because it freezes all threads.
   computer_sleeps();

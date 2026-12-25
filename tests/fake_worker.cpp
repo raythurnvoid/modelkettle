@@ -109,8 +109,8 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
         std::cout << "repair " + id + '\n' << std::flush;
         std::this_thread::sleep_for(4s);
       }
-      const int parts = language == "slow" ? 200 : language == "slower" ? 1000 : 0;
-      for (int i = 0; i < parts && !stop; ++i) std::this_thread::sleep_for(10ms);
+      const auto end = std::chrono::steady_clock::now() + (language == "slow" ? 2s : language == "slower" ? 10s : 0s);
+      while (std::chrono::steady_clock::now() < end && !stop) std::this_thread::sleep_for(10ms);
       if (stop) std::cout << "stopped " + id + '\n' << std::flush;
       else if (language == "xx") std::cout << "error " + id + " 400 Unknown language.\n" << std::flush;
       else std::cout << "done " + id + (language == "repeats" && repair == "once" ? " repeats " : " good ") + quote(language == "settings" ? settings() + room : language == "hotwords" ? hotwords : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
