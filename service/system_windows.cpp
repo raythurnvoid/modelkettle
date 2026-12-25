@@ -97,7 +97,8 @@ void* start_service(const std::filesystem::path& program, const std::filesystem:
   PROCESS_INFORMATION info{};
   // It gets no handles: else the app waits for the output of `connect` until the service ends.
   // It works in its own folder: else Windows does not let the app delete or move its folder.
-  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, settings, home.c_str(), &start, &info)) return nullptr;
+  // It gets normal priority: else it has the low one of an app that works in the background.
+  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS, settings, home.c_str(), &start, &info)) return nullptr;
   CloseHandle(info.hThread);
   return info.hProcess;
 }

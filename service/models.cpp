@@ -5,11 +5,15 @@
 
 Models::Models(std::string program, std::function<void(const std::string&)> report) : program_(std::move(program)), report_(std::move(report)) {}
 
-Answer Models::run(const std::string& name, Request request, const std::function<bool()>& gone) {
+std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& answer) {
+  const auto refuse = [&](int status, const char* text) {
+    answer = {.status = status, .text = text, .param = "model"};
+    return nullptr;
+  };
   // No part can leave the Hugging Face folder: it has no slash and no colon.
   static const std::regex form("([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)@([0-9a-f]{40})/([A-Za-z0-9._-]+)#sha256:([0-9a-f]{64})");
   std::smatch part;
-  if (!std::regex_match(name, part, form)) return {.status = 400, .text = "The model must be owner/repo@commit/file#sha256:hash.", .param = "model"};
+  if (!std::regex_match(name, part, form)) return refuse(400, "The model must be owner/repo@commit/file#sha256:hash.");
   const std::string sha256 = part[5];
   std::unique_lock lock(mutex_);
   const auto known = models_.find(sha256);
@@ -24,7 +28,7 @@ Answer Models::run(const std::string& name, Request request, const std::function
       path = std::filesystem::canonical(hub / ("models--" + part[1].str() + "--" + part[2].str()) / "snapshots" / part[3].str() / part[4].str(), missing);
       if (!missing && (file = hold_file(path))) break;
     }
-    if (!file) return {.status = 409, .text = "The model file is not in .modelkettle/hub or the Hugging Face folder of the user, or another program writes it.", .param = "model"};
+    if (!file) return refuse(409, "The model file is not in .modelkettle/hub or the Hugging Face folder of the user, or another program writes it.");
     // The model loads during the check, so the check costs no time.
     auto right = std::async(std::launch::async, [file, sha256] { return sha256_of(file.get()) == sha256; }).share();
     const auto text = [](const std::filesystem::path& path) {
@@ -37,26 +41,41 @@ Answer Models::run(const std::string& name, Request request, const std::function
     models_[sha256] = model;
   }
   lock.unlock();
-  if (!model->right.get()) {
-    lock.lock();
-    if (const auto at = models_.find(sha256); at != models_.end() && at->second == model) models_.erase(at);
-    // The last job ends the worker here. Other models do not wait for that.
-    lock.unlock();
-    return {.status = 409, .text = "The model file is another file: its SHA-256 is not the one in the name.", .param = "model"};
-  }
-  const auto answer = model->engine.run(std::move(request), gone);
+  if (model->right.get()) return model;
   lock.lock();
-  model->used = Clock::now();
+  if (const auto at = models_.find(sha256); at != models_.end() && at->second == model) models_.erase(at);
+  // The last job ends the worker here. Other models do not wait for that.
+  lock.unlock();
+  return refuse(409, "The model file is another file: its SHA-256 is not the one in the name.");
+}
+
+void Models::used(Model& model) {
+  const std::lock_guard lock(mutex_);
+  model.used = Clock::now();
+}
+
+Answer Models::run(const std::string& name, Request request, const std::function<bool()>& gone) {
+  Answer answer;
+  if (const auto model = open(name, answer)) {
+    answer = model->engine.run(std::move(request), gone);
+    used(*model);
+  }
   return answer;
 }
 
-void Models::wait_until_unused(std::chrono::seconds time) {
-  for (;; std::this_thread::sleep_for(std::chrono::seconds(1))) {
+std::shared_ptr<Engine> Models::hold(const std::string& name, Answer& answer) {
+  const auto model = open(name, answer);
+  if (!model) return nullptr;
+  return {&model->engine, [this, model](Engine*) { used(*model); }};
+}
+
+void Models::wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough) {
+  for (; !enough(); std::this_thread::sleep_for(std::chrono::seconds(1))) {
     // The workers end after the lock is free again.
     std::vector<std::shared_ptr<Model>> old;
     const std::lock_guard lock(mutex_);
     const auto now = Clock::now();
-    // A job that runs holds its model too.
+    // A job that runs holds its model too, as an app does.
     std::erase_if(models_, [&](auto& entry) {
       if (entry.second.use_count() > 1 || now < entry.second->used + time) return false;
       old.push_back(std::move(entry.second));

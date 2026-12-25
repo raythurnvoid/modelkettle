@@ -14,18 +14,23 @@
 
 // A person waits for exactly this answer, a person watches, or nobody waits.
 enum class Priority { background, interactive, live };
+// How the word list helps. Boost: each step prefers its words. Checked: the text is written a second time with the words
+// that the sound can have, and a word stays only when the sound fits it.
+enum class Words { boost, checked };
 struct Request {
   // A higher job goes first. It stops a running lower one, which runs again after it. Only a live job stops the
   // same job a third time.
   Priority priority = Priority::interactive;
   std::string mode = "verbatim", language = "auto", hotwords;
+  Words words = Words::boost;
+  bool repair = false;  // write a text that repeats itself again, in slow ways
   std::string pcm;  // 16 kHz mono PCM16
 };
 struct Answer {
   int status = 500;            // as in HTTP
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
-  bool suspect = false;        // the text repeats itself, or the model did not stop by itself
+  std::string suspect;         // why the text can be wrong: "repeats" itself, has "no_end", or empty
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
   std::string param;           // the field that is wrong, when the status is 400 or 409
@@ -34,8 +39,9 @@ struct Answer {
 // Runs one job at a time in a worker process that holds the loaded model. A worker that ends,
 // stands still or answers too late is ended, and the same job goes to the next worker in the list.
 // The last one is the processor. It also works while a card needs long to start. While only the
-// processor works, the cards are tried again from time to time. A card that failed twice without a
-// good job in between is left out: it is broken. A card without free memory is not broken.
+// processor works, the cards are tried again from time to time, also when no job comes: an app can hold
+// the model for days. The pause gets longer with each failure without a good job in between. A card
+// without free memory did not fail.
 class Engine {
  public:
   // The command line of each worker, best first. `report` gets one line of JSON for each start and failure.
@@ -44,12 +50,16 @@ class Engine {
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
+  // What the next job runs on. Empty while the model starts.
+  std::string device();
 
   // How long a worker can take to start, and to answer a job with this many seconds of audio.
   static constexpr std::chrono::seconds start_limit{60};
   static std::chrono::milliseconds limit(double seconds, bool slow);
   // After this time a job does not wait longer for a card that starts.
   static constexpr std::chrono::seconds patience{5};
+  // The longest pause before a card that failed is tried again.
+  static constexpr std::chrono::hours longest_pause{1};
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -89,13 +99,13 @@ class Engine {
   std::list<std::shared_ptr<Job>> waiting_;
   std::uint64_t ids_ = 0;
   bool closing_ = false;
-  // The card in use is workers_[index_]. At the end of the list only the processor is left.
+  // The card in use, or the next one to try, is workers_[index_]. At the end of the list only the processor is left.
   std::size_t index_ = 0;
   Place card_, processor_;
   // When the processor starts to help a card that is not ready.
   Clock::time_point help_at_;
-  // When the cards are tried again, and how often each one failed.
-  Clock::time_point again_at_;
+  // When each card is tried again, and how often it failed.
+  std::vector<Clock::time_point> again_at_;
   std::vector<int> failures_;
   // The time for the limits of the workers. See now().
   Clock::time_point now_, looked_ = Clock::now();

@@ -1,11 +1,9 @@
 #include "connect.h"
 #include "system.h"
 #include <httplib.h>
-#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 #include <thread>
 
@@ -34,7 +32,7 @@ bool is_real(const std::string& line) {
 
 // Copies the folder of this program to its place in `versions`. Other apps can do the same at this moment, and this
 // program can end in the middle. So the copy gets its name when it is complete. Gives the reason when it did not work.
-std::string install(const std::filesystem::path& program, const std::filesystem::path& versions) {
+std::string install(const std::filesystem::path& program, const std::filesystem::path& versions, bool& copied) {
   const auto place = versions / MODELKETTLE_VERSION;
   if (std::filesystem::exists(place)) return {};
   std::filesystem::create_directories(versions);
@@ -42,17 +40,18 @@ std::string install(const std::filesystem::path& program, const std::filesystem:
   std::error_code error;
   std::filesystem::copy(program.parent_path(), copy, std::filesystem::copy_options::recursive, error);
   if (!error) std::filesystem::rename(copy, place, error);
-  if (!error) return {};
+  copied = !error;
+  if (copied) return {};
   std::error_code ignored;
   std::filesystem::remove_all(copy, ignored);
   return " The program was not copied: " + error.message();
 }
+}
 
-// The version folders by number, newest first.
-using Versions = std::map<std::array<int, 3>, std::filesystem::path, std::greater<>>;
 Versions installed(const std::filesystem::path& versions) {
   Versions found;
-  for (const auto& folder : std::filesystem::directory_iterator(versions)) {
+  std::error_code missing;
+  for (const auto& folder : std::filesystem::directory_iterator(versions, missing)) {
     std::array<int, 3> number{};
     char more = 0;
     const auto name = folder.path().filename().u8string();
@@ -60,20 +59,22 @@ Versions installed(const std::filesystem::path& versions) {
   }
   return found;
 }
-}
 
 int connect(const std::filesystem::path& program) {
   const auto begun = std::chrono::steady_clock::now();
   const auto home = home_folder(), versions = home / "versions";
   // Every program of the user can change the files in `versions`. So nothing starts from there with administrator rights.
   const bool high_rights = has_high_rights();
-  const auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : install(program, versions);
+  bool copied = false;
+  const auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : install(program, versions, copied);
   auto next = high_rights ? Versions() : installed(versions);
   void* service = nullptr;
   std::string last;
   for (auto started = begun, seen = begun; std::chrono::steady_clock::now() < begun + 55s; std::this_thread::sleep_for(50ms)) {
     const auto line = read_address(home);
-    if (is_real(line)) {
+    // An older service ends in about a second when it sees the new version, but not when an app holds a model.
+    const bool wait = copied && value(line, "\"version\":\"") != MODELKETTLE_VERSION && std::chrono::steady_clock::now() < begun + 3s;
+    if (!wait && is_real(line)) {
       std::cout << line << std::flush;
       return 0;
     }

@@ -5,15 +5,17 @@
 #include <map>
 
 // The loaded models, one copy for each file. Each one has its own order of jobs, and leaves the memory
-// when no job used it for some time.
+// when no job used it and no app held it for some time.
 class Models {
  public:
   // `program` is the full path of this program: it is the worker too. `report` is the one of Engine.
   Models(std::string program, std::function<void(const std::string&)> report);
   // Runs a job with the model of this name (docs/contract.md, part 3). The first job loads it.
   Answer run(const std::string& name, Request request, const std::function<bool()>& gone);
-  // Ends each model that no job used for this long. Comes back when none is left.
-  void wait_until_unused(std::chrono::seconds time);
+  // Loads the model, and keeps it until the result is gone. Null: `answer` tells why not.
+  std::shared_ptr<Engine> hold(const std::string& name, Answer& answer);
+  // Ends each model that no job used and no app held for this long. Comes back when none is left, or when `enough`.
+  void wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough);
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -23,6 +25,10 @@ class Models {
     Engine engine;
     Clock::time_point used;
   };
+  // The model of this name, with the right file. Null: `answer` tells why not.
+  std::shared_ptr<Model> open(const std::string& name, Answer& answer);
+  void used(Model& model);
+
   const std::string program_;
   const std::function<void(const std::string&)> report_;
   std::mutex mutex_;

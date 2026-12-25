@@ -67,11 +67,41 @@ export class Client {
     this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
   }
 
-  // True when the program at this address is still the service. It gets no key and no sound before that.
-  async #isReal({ url, proof_key }) {
-    const nonce = randomBytes(16).toString('hex')
-    const { body } = await request(`${url}/v1/service?nonce=${nonce}`, { signal: AbortSignal.timeout(1000) })
-    return body.proof === createHmac('sha256', proof_key).update(nonce).digest('hex')
+  // The service, after a proof that the program at this address is still the service. It gets no key and no sound before that.
+  async #find() {
+    if (!this.service) await this.connect()
+    const service = this.service, nonce = randomBytes(16).toString('hex')
+    const { body } = await request(`${service.url}/v1/service?nonce=${nonce}`, { signal: AbortSignal.timeout(1000) })
+    if (body.proof !== createHmac('sha256', service.proof_key).update(nonce).digest('hex')) throw Error('Another program has the address of the service.')
+    return service
+  }
+
+  // Keeps the model loaded until `signal` ends it, also when no job comes. When the service is gone, it starts it and holds
+  // the model again. `onDevice` gets what the next job runs on: a name, or null while the model starts.
+  // An error with a status means: correct it and call this again. For 409 call shareModel() first.
+  async hold(model, { signal, onDevice } = {}) {
+    for (let last = 0; ;) {
+      // At once, but only one try in 10 seconds.
+      await sleep(Math.max(0, last + 10_000 - Date.now()), undefined, { signal })
+      last = Date.now()
+      let service
+      try {
+        service = await this.#find()
+        const answer = await new Promise((resolve, reject) => {
+          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent: false, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
+        })
+        let text = ''
+        for await (const data of answer) {
+          const lines = (text += data).split('\n')
+          text = lines.pop()
+          for (const line of lines) onDevice?.(JSON.parse(line).device)
+        }
+        if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })
+      } catch (error) {
+        if (error.status || signal?.aborted) throw error
+      }
+      if (this.service === service) this.service = undefined
+    }
   }
 
   // Gives the answer of part 4 of the contract. `wav` is a Buffer. `fields` are the form fields: model, priority, language and so on.
@@ -86,9 +116,7 @@ export class Client {
       if (tries > 1) await sleep(10_000, undefined, { signal })
       let sent = false
       try {
-        if (!this.service) await this.connect()
-        const service = this.service
-        if (!await this.#isReal(service)) throw Error('Another program has the address of the service.')
+        const service = await this.#find()
         sent = true
         const answer = await request(service.url + '/v1/audio/transcriptions',
           { method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type } }, body)

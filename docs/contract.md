@@ -1,6 +1,6 @@
 # The contract: how apps share one loaded model
 
-**Draft 0.1. The table in the [README](../README.md) says what works today.**
+**Draft 0.2. The table in the [README](../README.md) says what works today.**
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
@@ -17,7 +17,7 @@ and put nothing else in it: `connect` copies the whole folder.
    or starts it. Run it once, before the first job, and again only when this page says so. It prints one line and ends:
 
    ```json
-   {"contract":"0.1","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
+   {"contract":"0.2","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
    ```
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
@@ -39,10 +39,12 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when it is not there, and
   starts the newest version. When that one does not start, it takes the next older one. (`MODELKETTLE_HOME` names
   another folder in place of `.modelkettle`, with its full path, for an app that wants its own service.)
+- When an older service runs, the newer version takes its place as soon as no app holds a model (part 3) and no job runs.
+  Until then your app gets the older one. `version` says which one it is.
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
-  app. A model leaves the memory 15 minutes after its last job, and the service ends with the last model. No app can end
-  it earlier.
+  app. A model leaves the memory 15 minutes after its last job, or after the last app that held it (part 3). The service
+  ends with the last model. No app can end it earlier.
 - With administrator rights it only finds a running service and starts nothing. Every program of the user can change
   files in that folder, and would get these rights.
 
@@ -81,7 +83,23 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. If your app has another
   name of the same file, it can still delete that one, or rename a new file over it. For an update never write into the
   old file.
-- Draft 0.1 loads only files of Kiita Nano. Do not name another model: each job gets 503, for ever.
+- Draft 0.2 loads only files of Kiita Nano. Do not name another model: each job gets 503, for ever.
+
+### Keep a model loaded
+
+For an app that must answer fast also after hours without a job, such as a dictation app. Other apps do not need it.
+
+Send `GET <url>/v1/hold?model=<name>` with the key, after step 2 of part 1. Encode the name for a web address (`#` is
+`%23`). **The answer does not end. The model stays loaded as long as the connection is open.** When your app ends or
+crashes, the system closes the connection. After the last one the normal 15 minutes begin.
+
+- The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
+  `{"device":"vulkan"}`, `{"device":"cpu"}`, or `{"device":null}` while the model starts.
+- **When the connection ends, the service is gone.** Run `connect` and hold the model again: at once, then every 10
+  seconds.
+- 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
+- Turn off the time limit of your web library for this one. (`fetch` in Node ends it after 5 minutes.)
+- To free the memory, close the connection.
 
 ## 4. Speech to text
 
@@ -97,7 +115,9 @@ break just when you send, for example with `fetch` in Node.
 | `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
-| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 64,000 bytes. A new line can count as two. Do not use `^`, the model reads it as a weight |
+| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 256,000 bytes. A new line can count as two. Do not use `^`, the model reads it as a weight |
+| `hotwords_mode` | `boost` (default): each word of the list gets a small plus. `checked`: the model writes the text a second time with the words that it seems to hear, and a word stays only when it fits the sound. This finds a little more names and takes longer. After 1 second the first text stays. Here only a new line ends a word, so a name can have a comma |
+| `repair` | `true`: when the text repeats itself, the model writes it again in slower ways. That can take longer than the sound. `false` is the default, but a `background` job on the card always does it |
 
 A field that is not in this table or comes two times, or a value that the model cannot do, gives error 400. **It is
 never ignored in silence.** An empty value counts as left out, but not for `timestamp_granularities[]`. A setting
@@ -110,8 +130,9 @@ changes nothing for other jobs.
 ```
 
 `duration`, `start` and `end` are in seconds. `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you
-asked for, or `auto`. `suspect` true means: the text repeats itself, or the model did not stop by itself. It can be
-wrong or empty, also when someone spoke. `run_ms` is how long the job ran, without the time it waited. When it was
+asked for, or `auto`. `suspect` true means that the text can be wrong or empty, also when someone spoke. Then
+`suspect_reason` says why: `repeats` (the text repeats itself) or `no_end` (the model did not stop by itself, so the end
+can be missing). `run_ms` is how long the job ran, without the time it waited. When it was
 stopped, only the last run counts.
 
 ## 5. Order of jobs
@@ -126,7 +147,8 @@ stopped, only the last run counts.
   can stop it, so it gets done.
 - With the same priority, the oldest job is next. So send only one or two `background` jobs at a time. Then the other
   apps get their turn.
-- To stop your own job, close the connection.
+- To stop your own job, close the connection. Do that with an early draft when the final job starts. Else the draft runs
+  again after it.
 - A `background` job can wait for many minutes. Give your web library a time limit of 24 hours. (`0` can mean "at once",
   as in the OpenAI library. `fetch` in Node gives up after 5 minutes, so use `node:http` there.)
 - No time is promised: a game or a render on the same computer can make a dictation late, with an own copy of the model
@@ -135,8 +157,9 @@ stopped, only the last run counts.
 ## 6. When something fails
 
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
-the processor (CPU), and `device` says so. The service tries the card again later. After two failures in a row it waits
-until the model has left the memory. A card that is too full for the model does not count as a failure. The first use of
+the processor (CPU), and `device` says so. The service tries the card again after 30 seconds, also when no job comes.
+After each more failure in a row it waits two times as long, at most an hour. A card that is too full for the model does
+not count as a failure. The first use of
 a card, or of a new driver, can take up to a minute. Until then, jobs run on the processor.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
@@ -146,12 +169,13 @@ seconds, and go on waiting.
 |---|---|
 | **The service is gone.** `connect` gives an error, the proof is wrong or missing, the connection is refused or lost, or status 401 or 503 | Runs `connect`, does step 2 and sends the sound again: at once, then every 10 seconds, until the text is there. When the job itself had a refused or lost connection two times with the same sound: stops |
 | **Too many jobs wait.** 429 | Sends it again after 2 seconds |
-| **The job does not fit.** 400: `param` names a field that this version does not know, or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file or replaces the wrong one (part 3), cuts the sound. Never sends the same again |
+| **The job does not fit.** 400: `param` names a field that this version does not know (an older one can run, see part 1), or a wrong value. 409: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file or replaces the wrong one (part 3), cuts the sound. Never sends the same again |
 | **This sound fails.** 500, or anything else | Stops |
 
 **"Stops" means:** keeps the sound, tells the user, and does not send it again by itself. The user can.
 
-An empty text means that the model heard nobody. With `suspect` true, show the text with a mark and keep the sound.
+An empty text means that the model heard nobody. With `suspect` true, keep the sound. For `repeats`, send it once more
+with `repair`. When the text is still suspect, show it with a mark.
 
 Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` can be missing.
 
@@ -160,6 +184,9 @@ Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.
 
-**Not in draft 0.1:** downloads by the service, text models, live streams, speech output, models with several files,
+**New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, and a newer
+version that takes over when no app holds a model. An app that knows only 0.1 goes on without a change.
+
+**Not in draft 0.2:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists
 the rules that we left out on purpose.

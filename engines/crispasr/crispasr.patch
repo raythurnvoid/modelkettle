@@ -17,7 +17,7 @@ index 8ff928b..35dd94d 100644
      }
  
 diff --git a/src/cohere_v2.cpp b/src/cohere_v2.cpp
-index 2cc296d..a9ee5b1 100644
+index 2cc296d..8fedbf9 100644
 --- a/src/cohere_v2.cpp
 +++ b/src/cohere_v2.cpp
 @@ -10,4 +10,5 @@
@@ -49,7 +49,7 @@ index 2cc296d..a9ee5b1 100644
              return gf;
          });
 -    if (!e || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
-+    if (!e || hooks::stop || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
++    if (!e || hooks::stop || hooks::late() || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
          return false;
 -    set_decoder_inputs(e->graph, {tok}, n_past, e->lk); // every input, every call (gallocr reuses buffers)
 -    if (ggml_backend_graph_compute(c->backend, e->graph) != GGML_STATUS_SUCCESS)
@@ -83,7 +83,7 @@ index 2cc296d..a9ee5b1 100644
 +    using set_abort = void (*)(ggml_backend_t, ggml_abort_callback, void*);
 +    if (auto set = (set_abort)ggml_backend_reg_get_proc_address(
 +            ggml_backend_dev_backend_reg(ggml_backend_get_device(c->backend_cpu)), "ggml_backend_set_abort_callback"))
-+        set(c->backend_cpu, [](void*) { return hooks::stop.load(); }, nullptr);
++        set(c->backend_cpu, [](void*) { return hooks::stop || hooks::late(); }, nullptr);
 +    c->backend = params.use_gpu ? ggml_backend_dev_init(hooks::card, nullptr) : c->backend_cpu;
 +    if (!c->backend) {
 +        cohere_v2_free(c);
@@ -112,19 +112,33 @@ index 2cc296d..a9ee5b1 100644
 +    c->step_cache.width = 128;
      c->kstep = metal ? 4 : 0; // Metal: K=4 measured fastest (25 s: -6.5% Q8_0, -8.1% F16; K=8 less)
      if (const char* v = std::getenv("CRISPASR_COHERE_V2_KSTEP"); v && *v)
-@@ -4233,5 +4258,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4178,9 +4203,12 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+                                                     : encode_ctc_labels_internal(c->m, txt, lang.c_str());
+                             };
++                            hooks::deadline = hooks::Clock::now() + std::chrono::seconds(1);
+                             const std::string final_text = cohere_v2_verified::run_verified_precision_chunk(
+                                 base_text, bw, *c->spotter, chunk_sr, lang,
+                                 !spot_buf.empty() ? spot_buf.data() : nullptr, chunk_valid_f, spot_V,
+                                 c->spotter->blank_id, false, vcfg, vcb, nullptr);
+-                            if (final_text != base_text) {
++                            const bool in_time = !hooks::late();
++                            hooks::deadline = hooks::Clock::time_point::max();
++                            if (final_text != base_text && in_time) {
+                                 st.verified_text_override = final_text;
+                                 st.ids = vcb.tokenize_aed(final_text);
+@@ -4233,5 +4261,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
              // output we already have (this also covers batched greedy output),
              // then in parts. Never truncate repetitions and call that recovery.
 -            if (!excessive_repetition(st.ids)) {
 +            if (!hooks::repair || !excessive_repetition(st.ids)) {
                  done.push_back(std::move(st));
                  continue;
-@@ -4263,4 +4288,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4263,4 +4291,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
          }
          for (auto& st : done) {
 +            // Only the text that is kept: it repeats itself, or greedy() came to its limit before the end of the text.
-+            hooks::suspect |= excessive_repetition(st.ids) ||
-+                              (int)st.ids.size() >= std::min(hp.max_length, (int)c->kv_k->ne[1] - (int)prompt.size());
++            hooks::repeats |= excessive_repetition(st.ids);
++            hooks::no_end |= (int)st.ids.size() >= std::min(hp.max_length, (int)c->kv_k->ne[1] - (int)prompt.size());
              const auto t_ts = clk::now();
              const std::string t = !st.verified_text_override.empty() ? st.verified_text_override : detok(c->m, st.ids);
 diff --git a/src/core/ggml_cpu_backend.h b/src/core/ggml_cpu_backend.h
@@ -151,7 +165,7 @@ index 07f631d..3e5a46d 100644
  
  void apply_weight_usage(ggml_tensor* tensor, WeightUsagePolicy policy) {
 diff --git a/src/core/sched_prof.h b/src/core/sched_prof.h
-index b56e3e5..cf3f7da 100644
+index b56e3e5..39b4dea 100644
 --- a/src/core/sched_prof.h
 +++ b/src/core/sched_prof.h
 @@ -3,4 +3,5 @@
@@ -163,7 +177,7 @@ index b56e3e5..cf3f7da 100644
 @@ -115,4 +116,6 @@ inline bool callback(ggml_tensor* tensor, bool ask, void* user_data) {
  inline ggml_status compute(ggml_backend_sched_t sched, ggml_cgraph* graph, const char* label,
                             const char* legacy_env = nullptr) {
-+    if (hooks::stop)
++    if (hooks::stop || hooks::late())
 +        return GGML_STATUS_ABORTED;
      if (!enabled(legacy_env))
          return ggml_backend_sched_graph_compute(sched, graph);

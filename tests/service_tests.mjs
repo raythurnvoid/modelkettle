@@ -49,6 +49,17 @@ const crash = () => {
   return service_ends()
 }
 
+// Another program that holds the model until it is killed. `devices` is what the service told it.
+const holder = async (from = program) => {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `import { Client } from '${new URL('../examples/client.mjs', import.meta.url)}'
+    await new Client(process.argv[1]).hold(process.argv[2], { onDevice: (device) => console.log(device) })`, from, model.name], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const devices = []
+  child.stdout.on('data', (data) => devices.push(...String(data).trim().split('\n')))
+  await until('the held model is on the card', () => devices.at(-1) === 'vulkan')
+  return { devices, end: () => { child.kill(); return new Promise((resolve) => child.on('exit', resolve)) } }
+}
+const running = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+
 // The fake worker looks only at the language.
 const silence = (seconds) => {
   const size = seconds * 32_000, wav = Buffer.alloc(44 + size)
@@ -87,7 +98,7 @@ const tests = {
     assert.equal(spawnSync(program, ['serve'], { cwd: home, timeout: 10_000 }).status, 3, 'a second service ends at once')
     assert.equal(new Set(lines).size, 1)
     assert.deepEqual(Object.keys(JSON.parse(lines[0])), ['contract', 'version', 'url', 'key', 'proof_key', 'pid'])
-    const clients = [new Client(program), new Client(next)]
+    const clients = [new Client(program), new Client(app('other'))]
     for (const client of clients) assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     assert.equal(events('ready').length, 1, 'one worker for two apps')
     assert(await connect() === lines[0])
@@ -97,7 +108,11 @@ const tests = {
     const line = await connect(program, { cwd: path.dirname(program) })
     assert(fs.existsSync(file), 'the output closes while the service runs')
     fs.rmSync(path.dirname(program), { recursive: true })
-    assert(await connect(next) === line)
+    assert(await connect(app('other')) === line)
+  },
+  async 'an app with low priority starts a service with normal priority'() {
+    os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL)
+    assert.equal(os.getPriority(JSON.parse(await connect()).pid), os.constants.priority.PRIORITY_NORMAL)
   },
   async 'nobody can change or delete the address'() {
     await connect()
@@ -207,7 +222,11 @@ const tests = {
     assert(service.device === 'vulkan' && service.run_ms < 500 && words.length === 1 && duration === 0.1, JSON.stringify(service))
     assert.equal((await client.transcribe(wav, fields)).words, undefined)
     assert.equal(service.suspect, false)
-    assert.equal((await client.transcribe(wav, { ...fields, language: 'suspect' })).service.suspect, true)
+    assert.equal(service.suspect_reason, undefined)
+    const { suspect, suspect_reason } = (await client.transcribe(wav, { ...fields, language: 'repeats' })).service
+    assert.deepEqual({ suspect, suspect_reason }, { suspect: true, suspect_reason: 'repeats' })
+    for (const more of [{ repair: 'true', priority: 'live' }, { priority: 'background' }])
+      assert.equal((await client.transcribe(wav, { ...fields, ...more, language: 'repeats' })).service.suspect, false, 'the text is repaired')
     await assert.rejects(client.transcribe(silence(70), fields), { status: 413 })
     // The web library refuses this one by itself.
     const { url, key } = client.service, other = await fetch(url + '/v1/other', { headers: { authorization: 'Bearer ' + key } })
@@ -245,12 +264,16 @@ const tests = {
     const client = new Client(program), list = { ...fields, language: 'hotwords', hotwords: 'Zoë, Rossi\nNguyễn' }
     assert.equal((await client.transcribe(wav, list)).text, 'Zoë, Rossi,,Nguyễn')
     assert.equal((await client.transcribe(wav, { ...list, hotwords: '' })).text, '')
+    // A checked list has one name on each line, and a comma belongs to the name.
+    assert.equal((await client.transcribe(wav, { ...list, hotwords: 'Rossi, Inc\nZoë', hotwords_mode: 'checked' })).text, 'checked Rossi, Inc\nZoë')
+    const long = 'x'.repeat(256_000)
+    assert.equal((await client.transcribe(silence(30), { ...list, hotwords: long })).text, long)
   },
   async 'a field or value that the service cannot use is refused'() {
     const client = new Client(program), other = add_model('other.gguf', 'other')
     const wrong = {
       temperature: '0.5', language: 'xx', response_format: 'srt', priority: 'high', transcript_mode: 'short', 'timestamp_granularities[]': 'segment',
-      model: 'model.gguf', hotwords: 'x'.repeat(64_001)
+      model: 'model.gguf', hotwords: 'x'.repeat(256_001), hotwords_mode: 'strict', repair: 'yes'
     }
     for (const [name, value] of Object.entries(wrong))
       await assert.rejects(client.transcribe(wav, { ...fields, response_format: 'verbose_json', [name]: value }), (error) => error.status === 400 && error.param === name, name)
@@ -342,6 +365,11 @@ const tests = {
     await sleep(1500)
     const { proof } = await fetch(url + '/v1/service?nonce=1', { signal: AbortSignal.timeout(1000) }).then((answer) => answer.json()).catch(() => ({}))
     assert.equal(proof, hmac(proof_key, '1'), 'the proof comes in a second')
+    // Apps that hold the model take no place of a job. The answer of a hold does not end.
+    const end = new AbortController()
+    const holds = await Promise.all(Array.from({ length: 40 }, () => fetch(url + '/v1/hold?model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key }, signal: end.signal }).then(({ status }) => status)))
+    assert.equal(holds.filter((status) => status === 200).length, 32, String(holds))
+    end.abort()
     // An app that gets 429 asks again until there is room.
     const late = new Client(program).transcribe(wav, fields)
     const all = await Promise.all(answers)
@@ -349,7 +377,7 @@ const tests = {
     assert.equal((await late).text, 'verbatim')
   },
   async 'the service has the settings of the user, not of the app that started it'() {
-    const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', HF_HOME: 'app' }, client = new Client(program)
+    const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', CRISPASR_COHERE_V2_VERIFIED_TRACE: 'app', HF_HOME: 'app' }, client = new Client(program)
     await connect(program, { env })
     assert.doesNotMatch((await client.transcribe(wav, { ...fields, language: 'settings' })).text, /app/)
     await crash()
@@ -359,16 +387,82 @@ const tests = {
     const { text } = await client.transcribe(wav, { ...fields, language: 'settings' })
     assert.match(text, /F16=app.*HF_HOME=app/)
     assert.doesNotMatch(text, /GGML_BACKEND_PATH/, 'this one can load a wrong library')
+    assert.doesNotMatch(text, /TRACE/, 'this one writes words of the lists')
   },
-  async 'the newest version wins at the next start'() {
-    const line = await connect()
-    assert.equal(JSON.parse(line).version, '0.1.0')
-    assert(await connect(next) === line, 'a running service goes on')
+  async 'a newer version starts when no job runs'() {
+    const client = new Client(program)
+    await client.transcribe(wav, fields)
+    const { pid, version } = client.service, job = client.transcribe(wav, { ...fields, language: 'slow' })
+    assert.equal(version, '0.1.0')
+    await sleep(300)
+    const newer = connect(next)
+    // The old service sees the newer version, but it still takes jobs until none runs.
+    await sleep(1300)
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    assert.equal((await job).text, 'verbatim')
+    assert.equal(client.service.pid, pid, 'both jobs got their text from the old service')
+    const line = await newer
+    assert.equal(JSON.parse(line).version, '0.10.0')
     assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.10.0'])
     // As a text 0.9.0 is higher than 0.10.0. This one has the old program.
     fs.cpSync(path.join(versions, '0.1.0'), path.join(versions, '0.9.0'), { recursive: true })
+    await sleep(2500)
+    assert(await connect() === line, 'an older version does not end a newer one')
     await crash()
     assert.equal(JSON.parse(await connect()).version, '0.10.0')
+  },
+  async 'a newer version waits for the last app that holds a model'() {
+    const app = await holder(), line = await connect()
+    assert(await connect(next) === line, 'the newer app uses the old service')
+    await sleep(2500)
+    assert.equal((await new Client(next).transcribe(wav, fields)).text, 'verbatim')
+    assert(await connect() === line)
+    await app.end()
+    await service_ends()
+    assert.equal(JSON.parse(await connect()).version, '0.10.0')
+  },
+  async 'a newer version that does not start ends the old one only once'() {
+    const { pid } = JSON.parse(await connect()), broken = path.join(versions, '0.11.0')
+    fs.mkdirSync(broken)
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/license.rtf'), path.join(broken, 'modelkettle.exe'))
+    await service_ends()
+    const line = await connect()
+    assert.notEqual(JSON.parse(line).pid, pid)
+    assert.equal(JSON.parse(line).version, '0.1.0')
+    await sleep(2500)
+    assert(await connect() === line)
+  },
+  async 'a model stays while an app holds it, and leaves later than the last one'() {
+    const apps = [await holder(), await holder()], { pid, url, key } = running()
+    await apps[0].end()
+    await sleep(9000)
+    assert.equal(running().pid, pid, 'no job came, and one app still holds the model')
+    const client = new Client(program)
+    await client.transcribe(wav, fields)
+    assert.equal(events('ready').length, 1, 'the model was loaded all the time')
+    const hold = (name, headers) => fetch(url + '/v1/hold?model=' + encodeURIComponent(name), { headers })
+    assert.equal((await hold(model.name)).status, 401)
+    await assert.rejects(client.hold(model.name.replace(/.{8}$/, '00000000')), { status: 409 })
+    assert.equal((await hold('model.gguf', { authorization: 'Bearer ' + key })).status, 400)
+    // The time without a job is over, but it begins when the last app is gone.
+    await sleep(7000)
+    const begun = Date.now()
+    await apps[1].end()
+    await service_ends()
+    const time = Date.now() - begun
+    assert(time > 5000 && time < 12_000, `it ended after ${time} ms`)
+  },
+  async 'a held model comes back after a crash, without a job'() {
+    const app = await holder()
+    // Its worker ends after the answer.
+    await new Client(program).transcribe(wav, { ...fields, language: 'last' })
+    await until('the card is used again', () => events('ready').filter(({ device }) => device.device === 'vulkan').length === 2)
+    app.devices.push('the service ends')
+    const { pid } = running()
+    await crash()
+    await until('the app holds the model in a new service', () => app.devices.at(-1) === 'vulkan')
+    assert.notEqual(running().pid, pid)
+    await app.end()
   },
   async 'a half copy is never used'() {
     // Many files, so that the copy takes some time.

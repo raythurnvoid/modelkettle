@@ -3,11 +3,12 @@
 
 // The program that holds the model. It reads jobs from its input and writes one line per job.
 //
-// Input:  job <id> <now|later> <verbatim|clean> <language|auto> <samples> <bytes>\n, then the word list with commas,
-//         then 16 kHz mono PCM16 samples. The next job comes after the answer. A job for later runs at normal priority.
+// Input:  job <id> <now|later> <once|repair> <verbatim|clean> <boost|checked> <language|auto> <samples> <bytes>\n, then
+//         the word list, then 16 kHz mono PCM16 samples. The next job comes after the answer. A job for later runs at
+//         normal priority. See Request in service/engine.h. A list for boost has commas, one for checked has new lines.
 //         stop <id>\n
 // Output: error <reason>\n when it does not start. Else ready <JSON>\n once, then for each job one of
-//         done <id> <good|suspect> <text as JSON>\t<words as JSON>\n   suspect: the text repeats itself or has no end
+//         done <id> <good|repeats|no_end> <text as JSON>\t<words as JSON>\n
 //         stopped <id>\n
 //         error <id> <HTTP status> <message>\n
 //

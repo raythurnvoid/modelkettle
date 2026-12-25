@@ -113,9 +113,33 @@ ggml_backend_dev_t find_card() {
 }
 
 struct Job {
-  std::string id, order, mode, language, hotwords;
+  std::string id, order, repair, mode, words, language, hotwords;
   std::vector<float> pcm;
 };
+
+// Finds the words of a list that the sound can have. The settings are those of CrispASR's own program for this model.
+struct FreeSpotter { void operator()(cohere_v2_spotter* spotter) const { cohere_v2_spotter_free(spotter); } };
+using Spotter = std::unique_ptr<cohere_v2_spotter, FreeSpotter>;
+Spotter make_spotter(cohere_v2_context* model, const std::vector<const char*>& words, const std::string& language) {
+  std::vector<cohere_v2_spotter_term> terms;
+  for (const auto* word : words) terms.push_back({word, word, COHERE_V2_TIER_LIBRARY, 1.0F, 0});
+  auto settings = cohere_v2_spotter_default_params();
+  settings.stage_a_min_mean_logp = -9.0F;
+  settings.stage_a_top_k = 250;
+  settings.min_llr_per_label = -3.6F;
+  settings.stage_b_top_k = 16;
+  settings.boundary_weight = 0.05F;
+  settings.keep_core_always_active = false;
+  settings.max_always_active_core = 0;
+  settings.max_prompt_terms = 8;
+  settings.max_prompt_tokens = 128;
+  settings.index_non_orthographic_aliases = false;
+  settings.max_internal_blank_frames = 6;
+  settings.max_span_frames_per_label = 4.0F;
+  settings.max_occurrences_per_term = 3;
+  settings.verified_precision = true;
+  return Spotter(cohere_v2_spotter_create(model, terms.data(), static_cast<int>(terms.size()), language.c_str(), settings));
+}
 
 std::string answer(cohere_v2_context* model, const Job& job) {
   if (job.language != "auto" && !cohere_v2_is_supported_language(model, job.language.c_str()))
@@ -123,12 +147,29 @@ std::string answer(cohere_v2_context* model, const Job& job) {
   // Shorter audio gets silence at its end. The card has other programs for very short audio.
   auto pcm = job.pcm;
   pcm.resize(std::max<std::size_t>(pcm.size(), rate));
-  // Also an empty list. Else the words of the job before stay.
-  const auto list = core_context_bias::parse_hotwords(job.hotwords);
+  const bool checked = job.words == "checked";
+  std::vector<std::string> list;
+  if (checked) {
+    std::istringstream lines(job.hotwords);
+    for (std::string word; std::getline(lines, word);) list.push_back(word);
+  } else {
+    list = core_context_bias::parse_hotwords(job.hotwords);
+  }
   std::vector<const char*> hotwords;
   for (const auto& word : list) hotwords.push_back(word.c_str());
-  cohere_v2_set_hotwords(model, hotwords.data(), static_cast<int>(hotwords.size()), 0);
-  hooks::suspect = false;
+  // Also an empty list. Else the words of the job before stay.
+  cohere_v2_set_hotwords(model, hotwords.data(), checked ? 0 : static_cast<int>(hotwords.size()), 0);
+  // An app sends the same list with each job, and a long one takes time.
+  static Spotter spotter;
+  static std::string made_for;
+  if (const auto key = job.language + ' ' + job.hotwords; checked && (!spotter || key != made_for)) {
+    cohere_v2_set_spotter(model, nullptr);
+    spotter = make_spotter(model, hotwords, job.language);
+    if (!spotter) throw std::runtime_error("The word list was not made.");
+    made_for = key;
+  }
+  cohere_v2_set_spotter(model, checked ? spotter.get() : nullptr);
+  hooks::repeats = hooks::no_end = false;
   const std::unique_ptr<cohere_v2_result, decltype(&cohere_v2_result_free)> result(
       cohere_v2_transcribe_ex(model, pcm.data(), static_cast<int>(pcm.size()), job.language.c_str(), job.mode.c_str()), cohere_v2_result_free);
   if (hooks::stop) return "stopped " + job.id;
@@ -144,7 +185,7 @@ std::string answer(cohere_v2_context* model, const Job& job) {
     std::snprintf(times, sizeof(times), ",\"start\":%.3f,\"end\":%.3f}", from, to);
     words += (words.size() > 1 ? ",{\"word\":" : "{\"word\":") + quote(word.text) + times;
   }
-  return "done " + job.id + (hooks::suspect ? " suspect " : " good ") + quote(result->text) + '\t' + words + ']';
+  return "done " + job.id + (hooks::repeats ? " repeats " : hooks::no_end ? " no_end " : " good ") + quote(result->text) + '\t' + words + ']';
 }
 }
 
@@ -178,7 +219,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
   // The longest is first, so the card memory does not grow later.
   if (hooks::card)
     for (const double seconds : {30.0, 10.2, 5.1, 4.0, 2.5, 1.0})
-      answer(model, {"0", "now", "verbatim", "auto", "", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
+      answer(model, {"0", "now", "once", "verbatim", "boost", "auto", "", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
   const auto device = hooks::card ? hooks::card : ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
   const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begun).count();
   std::cout << "ready {\"device\":" << quote(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) << ",\"name\":"
@@ -200,7 +241,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
         if (job.id == running) hooks::stop = true;
         continue;
       }
-      input >> job.order >> job.mode >> job.language >> samples >> bytes;
+      input >> job.order >> job.repair >> job.mode >> job.words >> job.language >> samples >> bytes;
       std::vector<std::int16_t> pcm(samples);
       job.hotwords.resize(bytes);
       if (kind != "job" || !input || !std::cin.read(job.hotwords.data(), static_cast<std::streamsize>(bytes)) || !std::cin.read(reinterpret_cast<char*>(pcm.data()), static_cast<std::streamsize>(samples * 2))) break;
@@ -224,7 +265,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
       next.reset();
     }
     set_priority(job.order == "now");
-    hooks::repair = hooks::card && job.order == "later";
+    hooks::repair = job.repair == "repair";
     std::cout << answer(model, job) + '\n' << std::flush;
   }
 } catch (const std::exception& error) {

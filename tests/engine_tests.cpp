@@ -124,7 +124,7 @@ void hang() {
     std::this_thread::sleep_for(300ms);
     Request request;
     request.pcm = std::string(960'000, '\0');
-    request.hotwords = std::string(64'000, 'x');
+    request.hotwords = std::string(256'000, 'x');
     return still.run(std::move(request), [] { return false; }).device;
   });
   Engine engine(workers({"card", "processor"}), report);
@@ -203,12 +203,35 @@ void back_to_the_card() {
     check(ask(engine, "crash").device == "processor", "a job goes on after a crash");
     check(comes_back(engine), "a card that did a good job after its failure is tried again");
   }
-  for (int i = 0; i < 20; ++i) {
-    check(ask(engine, "crash").device == "processor", "a job goes on after each crash");
-    std::this_thread::sleep_for(50ms);
-  }
-  check(!comes_back(engine), "a card that failed twice in a row is not used again");
   std::filesystem::remove(room("full"));
+}
+
+void longer_pauses() {
+  std::atomic<int> failures = 0;
+  Engine engine(workers({"card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; }, 200ms);
+  // The pauses are 0.2, 0.4, 0.8 and 1.6 seconds. Without a longer pause it is 15 failures.
+  for (const auto begun = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() < begun + 3s; std::this_thread::sleep_for(20ms))
+    check(ask(engine, "crash").device == "processor", "a job goes on after each crash");
+  check(failures >= 3 && failures <= 5, "a card that fails again and again gets longer pauses");
+  std::this_thread::sleep_for(3500ms);
+  check(ask(engine, "en").device == "card", "a card that failed many times is still tried again");
+}
+
+// An app can hold the model for days without a job.
+void without_a_job() {
+  std::filesystem::remove(room("full for a while"));
+  const auto comes_back = [](Engine& engine, const char* card) {
+    for (int i = 0; i < 100 && engine.device() != card; ++i) std::this_thread::sleep_for(50ms);
+    return engine.device() == card;
+  };
+  Engine ends(workers({"card", "processor"}), report), full(workers({"full for a while", "processor"}), report, 200ms);
+  check(ask(ends, "last").device == "card" && ask(full, "en").device == "processor", "both work");
+  std::this_thread::sleep_for(500ms);
+  check(comes_back(ends, "card"), "a card worker that ended starts again without a job");
+  check(full.device() == "processor", "the device of a full card is the processor");
+  std::ofstream(room("full for a while")).put('1');
+  check(comes_back(full, "full for a while"), "a card that has room again is used without a job");
+  std::filesystem::remove(room("full for a while"));
 }
 }
 
@@ -219,7 +242,7 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 3) return run_worker(argv[1], argv[2], "", 0);
   std::vector<std::thread> tests;
-  for (const auto test : {queue_and_crash, many_stops, no_start, hang, late_card, looks_full, processor_ends, back_to_the_card}) tests.emplace_back(test);
+  for (const auto test : {queue_and_crash, many_stops, no_start, hang, late_card, looks_full, processor_ends, back_to_the_card, longer_pauses, without_a_job}) tests.emplace_back(test);
   for (auto& test : tests) test.join();
   // Alone, because it freezes all threads.
   computer_sleeps();

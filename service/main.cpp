@@ -47,6 +47,13 @@ void fail(httplib::Response& response, int status, const std::string& message, c
   response.set_content("{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + "}}", "application/json");
 }
 
+// The name of a device for an app.
+std::string device_name(std::string device) {
+  if (device == "MTL") return "metal";
+  std::transform(device.begin(), device.end(), device.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return device;
+}
+
 // One line of JSON for each start, failure and end, in log.txt. Never sound, text or the name of an app.
 void write(std::ofstream& log, const std::string& event) {
   const auto now = std::time(nullptr);
@@ -71,12 +78,21 @@ void serve(const std::string& program, std::ofstream& log) {
   _putenv_s("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
   // A user can have this one for another program. GGML then loads that library too.
   _putenv_s("GGML_BACKEND_PATH", "");
+  // With this one the engine writes words of the lists to its error output.
+  _putenv_s("CRISPASR_COHERE_V2_VERIFIED_TRACE", "");
+  // The service also ends when an app brings a newer version, but not while an app holds a model or a job runs. A version
+  // that is already here did not start, else it would run now.
+  const auto newest = [] {
+    const auto versions = installed("versions");
+    return versions.empty() ? std::array<int, 3>() : versions.begin()->first;
+  };
+  const auto known = newest();
   std::mutex log_mutex;
   Models models(program, [&](const std::string& event) {
     const std::lock_guard lock(log_mutex);
     write(log, event);
   });
-  std::atomic<int> jobs = 0;
+  std::atomic<int> jobs = 0, holds = 0;
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
   server.set_pre_routing_handler([&](const httplib::Request& request, httplib::Response& response) {
@@ -92,9 +108,27 @@ void serve(const std::string& program, std::ofstream& log) {
   server.Get("/v1/service", [&](const httplib::Request& request, httplib::Response& response) {
     response.set_content("{\"proof\":\"" + hmac_sha256(proof_key, request.get_param_value("nonce")) + "\"}", "application/json");
   });
+  // The model stays loaded as long as this connection is open. When the app ends or crashes, the system closes it.
+  server.Get("/v1/hold", [&](const httplib::Request& request, httplib::Response& response) {
+    auto place = std::shared_ptr<void>(nullptr, [&](void*) { --holds; });
+    if (++holds > 32) return fail(response, 429, "Too many apps hold a model.");
+    Answer answer;
+    auto model = models.hold(request.get_param_value("model"), answer);
+    if (!model) return fail(response, answer.status, answer.text, answer.param);
+    // Before each call the library looks if the app is still there and if the service ends.
+    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string("-")](std::size_t, httplib::DataSink& sink) mutable {
+      if (const auto device = device_name(model->device()); device != last) {
+        const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + "}\n";
+        last = device;
+        return sink.write(line.data(), line.size());
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      return true;
+    });
+  });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     // A setting is never ignored in silence.
-    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords"};
+    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords", "hotwords_mode", "repair"};
     for (const auto& [name, value] : request.form.fields)
       if (!known.contains(name) || request.form.get_field_count(name) > 1) return fail(response, 400, "This version does not know this field, or it comes two times.", name);
     if (request.form.files.size() != 1) return fail(response, 400, "The form must have one file.", "file");
@@ -102,13 +136,11 @@ void serve(const std::string& program, std::ofstream& log) {
       const auto value = request.form.get_field(name);
       return value.empty() ? std::string(other) : value;
     };
-    const auto format = field("response_format", "json"), priority = field("priority", "interactive");
+    const auto format = field("response_format", "json"), priority = field("priority", "interactive"), words = field("hotwords_mode", "boost"), repair = field("repair", "false");
     Request job;
     job.mode = field("transcript_mode", "verbatim");
     job.language = field("language", "auto");
     job.hotwords = field("hotwords", "");
-    // A web form makes "\r\n" of a new line.
-    std::replace_if(job.hotwords.begin(), job.hotwords.end(), [](char c) { return c == '\r' || c == '\n'; }, ',');
     if (format != "json" && format != "verbose_json") return fail(response, 400, "It must be json or verbose_json.", "response_format");
     for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
       if (value != "word" || format == "json") return fail(response, 400, "Only word, with verbose_json.", "timestamp_granularities[]");
@@ -116,11 +148,18 @@ void serve(const std::string& program, std::ofstream& log) {
     else if (priority == "background") job.priority = Priority::background;
     else if (priority != "interactive") return fail(response, 400, "It must be live, interactive or background.", "priority");
     if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "It must be verbatim or clean.", "transcript_mode");
-    // The pipe to a worker takes 1 MiB at once: 30 s of sound, the language and the list. So nothing waits for a worker that
+    if (words == "checked") job.words = Words::checked;
+    else if (words != "boost") return fail(response, 400, "It must be boost or checked.", "hotwords_mode");
+    // A web form makes "\r\n" of a new line. In a checked list a comma belongs to its word.
+    if (job.words == Words::checked) std::erase(job.hotwords, '\r');
+    else std::replace_if(job.hotwords.begin(), job.hotwords.end(), [](char c) { return c == '\r' || c == '\n'; }, ',');
+    if (repair != "true" && repair != "false") return fail(response, 400, "It must be true or false.", "repair");
+    job.repair = repair == "true";
+    // The pipe to a worker takes 2 MiB at once: 30 s of sound, the language and the list. So nothing waits for a worker that
     // stands still.
     if (job.language.size() > 35 || !std::all_of(job.language.begin(), job.language.end(), [](unsigned char c) { return std::isalnum(c) || c == '-'; }))
       return fail(response, 400, "This is no language.", "language");
-    if (job.hotwords.size() > 64'000) return fail(response, 400, "The list is longer than 64,000 bytes.", "hotwords");
+    if (job.hotwords.size() > 256'000) return fail(response, 400, "The list is longer than 256,000 bytes.", "hotwords");
     try {
       job.pcm = read_wav(request.form.get_file("file").content);
     } catch (const std::invalid_argument& error) {
@@ -133,19 +172,23 @@ void serve(const std::string& program, std::ofstream& log) {
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
-    auto device = answer.device == "MTL" ? "metal" : answer.device;
-    std::transform(device.begin(), device.end(), device.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
-        (format == "json" ? "" : ",\"words\":" + answer.words) + ",\"service\":{\"device\":" + quote(device) +
-        ",\"suspect\":" + (answer.suspect ? "true" : "false") + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
+        (format == "json" ? "" : ",\"words\":" + answer.words) + ",\"service\":{\"device\":" + quote(device_name(answer.device)) +
+        ",\"suspect\":" + (answer.suspect.empty() ? "false" : "true,\"suspect_reason\":" + quote(answer.suspect)) + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
-  write_address("{\"contract\":\"0.1\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
+  write_address("{\"contract\":\"0.2\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n");
   std::thread end([&] {
-    models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS));
+    models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
+      const bool old = newest() > known;
+      // Two jobs of the same app can be only some milliseconds apart.
+      for (int i = 0; old && i < 500; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(2)))
+        if (jobs == 0 && holds == 0) return true;
+      return false;
+    });
     server.stop();
   });
   server.listen_after_bind();

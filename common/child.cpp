@@ -42,7 +42,7 @@ Process::Process(const std::vector<std::string>& args) : state_(std::make_unique
   };
   SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
   HANDLE in = nullptr, out = nullptr;
-  check(CreatePipe(&in, &state_->in, &inherit, 1 << 20));
+  check(CreatePipe(&in, &state_->in, &inherit, 1 << 21));
   const std::unique_ptr<void, decltype(&CloseHandle)> close_in(in, CloseHandle);
   check(CreatePipe(&state_->out, &out, &inherit, 0));
   const std::unique_ptr<void, decltype(&CloseHandle)> close_out(out, CloseHandle);
