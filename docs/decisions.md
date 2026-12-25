@@ -448,17 +448,17 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
 - One failure in a job, or without one, can be chance. The processor does this job, before captions and background work,
   and then the card starts again at once. A job that comes while it starts does not wait for it: the processor does it.
-  When the card fails again within 10 minutes, or does not start, it gets a pause of 30 seconds, then 1, 2, 4 … minutes, up to
-  about an hour. A good job on the card sets the pause back, but not the 10 minutes. Else a card that fails in each second
-  job would start again at once each time. The first draft gave up after two failures until the model left the memory. But
-  an app can now hold a model for days, and one bad driver update in the morning would keep its texts slow until the
-  evening.
+  When the card fails again within 10 minutes, or does not start, it gets a pause of 30 seconds, then 1, 2, 4 … minutes,
+  up to about an hour. A good job on the card sets the pause back, but not the 10 minutes. Else a card that fails in
+  each second job would start again at once each time. The first draft gave up after two failures until the model left
+  the memory. But an app can now hold a model for days, and one bad driver update in the morning would keep its texts
+  slow until the evening.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
-- A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. On the first laptop the program
-  took 500 to 681 MiB with Vulkan. On the second one it took 895 to 967 MiB with CUDA, in three runs of the names
-  test with lists of 1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card libraries tell what the program
-  may use, not what is free (7,106 against 3,613 MiB).
+- A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. On the first laptop the
+  program took 500 to 681 MiB with Vulkan. On the second one it took 895 to 967 MiB with CUDA, in three runs of the
+  names test with lists of 1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card
+  libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).
 - With the CUDA files of an app there are three ways: CUDA, then Vulkan, then the processor. When one does not start, the
   next one does the work. While Vulkan works, the service does not try CUDA again ([later](later.md)).
 
@@ -491,19 +491,22 @@ models and does a silent job. Then it writes its address over the old one. We lo
 | **Load the new one first** | Two copies of the model are on the card for some seconds. Without room for two, the change waits |
 
 **Both have the lock during the change.** The new one gets the open file `service.txt` from the old one. So there is no
-moment without a lock, in which a `connect` could start a third service. When the old one crashes, the new one still has
-the lock and goes on. When the new one crashes, the old one writes its address again.
+moment without a lock, in which a `connect` could start a third service. When the old one ends before the new one has
+done its silent job, the new one ends too, and the next `connect` starts a service. When the new one crashes, the old
+one writes its address again.
 
-**Which version starts.** A version gets the mark `works` after its first good job, and `failed` when it was no good in a
-change. `connect` takes the newest version with `works` before all others. So a version that nobody tried never takes the place of
-a good one, also when no service runs. A version that starts and then fails in each job is found by the silent job.
+**Which version starts.** A version gets the mark `works` after its first good job, and `failed` when it was no good in
+a change. After a week it gets one more try: the reason can be a computer that slept in the middle, and without this
+rule that would stop a security fix for ever. `connect` takes the newest version with `works` before all others. So a
+version that nobody tried never takes the place of a good one, also when no service runs. A version that starts and then
+fails in each job is found by the silent job.
 
-**What stays on the disk.** Nothing is deleted before the new version has worked for a day. Then the last two versions that
-worked stay, 70 MB each.
+**What stays on the disk.** Nothing is deleted before a day after the first good job of the version that runs. Then the
+last two versions that worked stay, 70 MB each.
 
-**Costs:** about 25 lines in each app to get the program once ([client.mjs](../examples/client.mjs)). While the new version loads, a job
-takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So the change begins after a
-minute without a job.
+**Costs:** about 25 lines in each app to get the program once ([client.mjs](../examples/client.mjs)). While the new
+version loads, a job takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So
+the change begins after a minute without a job.
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the
@@ -621,9 +624,10 @@ account.
 | A certificate that Windows knows (Authenticode) | Costs money each year. It would also help against Smart App Control ([decision 10](#10-one-program-for-all-apps-and-it-changes-to-a-newer-version-by-itself)) |
 | No updates by the program itself, only by the apps | A security fix waits until the user opens an app that knows the new version |
 
-**What it does not do.** Who controls the network cannot install anything, but can hide a new version. A program of the same
-user can put any file into `.modelkettle`, but it can also change the user's other programs. Who has the private key and the
-account can run a program on each computer.
+**What it does not do.** Who controls the network or the account cannot install anything of their own, but can hide a
+new version. Who has the account can also offer an older release of ours, when it is above the version of the user. A
+program of the same user can put any file into `.modelkettle`, but it can also change the user's other programs. Who has
+the private key and the account can run a program on each computer.
 
 **Without a key** the program never asks for updates. That is the state today. A test shows it.
 

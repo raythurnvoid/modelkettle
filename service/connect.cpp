@@ -26,7 +26,7 @@ std::string install(const std::filesystem::path& program, const std::filesystem:
   const auto copy = versions / ("new-" + random_hex(8));
   std::error_code error;
   std::filesystem::copy(program.parent_path(), copy, std::filesystem::copy_options::recursive, error);
-  if (!error) std::filesystem::rename(copy, place, error);
+  if (!error) error = move_folder(copy, place);
   if (!error) return {};
   std::error_code ignored;
   std::filesystem::remove_all(copy, ignored);
@@ -48,14 +48,19 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
   for (const auto& file : std::filesystem::recursive_directory_iterator(program.parent_path(), error))
     good = good && (file.is_directory() || hash(file.path()) == hash(place / file.path().lexically_relative(program.parent_path())));
   if (good || error) return {};
-  // Another app that tries to start this program, or a virus scanner, has it open for a moment.
-  for (int i = 0; i < 40; ++i, std::this_thread::sleep_for(50ms)) {
-    std::filesystem::rename(place, old, error);
-    if (!error) break;
-  }
+  move_folder(place, old);
   std::filesystem::remove_all(old, error);
   return install(program, versions);
 }
+}
+
+std::error_code move_folder(const std::filesystem::path& from, const std::filesystem::path& to) {
+  std::error_code error;
+  for (int i = 0; i < 40; ++i, std::this_thread::sleep_for(50ms)) {
+    std::filesystem::rename(from, to, error);
+    if (!error || std::filesystem::exists(to)) break;
+  }
+  return error;
 }
 
 // After a power cut the line can be old, and another program can have the port.
@@ -96,13 +101,11 @@ int connect(const std::filesystem::path& program) {
   const auto home = home_folder(), versions = home / "versions";
   // Every program of the user can change the files in `versions`. So nothing starts from there with administrator rights.
   const bool high_rights = has_high_rights();
-  // The program at the promised path has no version folder of its own around it. So there is nothing to copy.
+  // The program at the promised path, also of another home folder, has all versions around it and not only its own files.
   std::error_code missing;
-  const bool promised = std::filesystem::equivalent(program.parent_path(), home, missing);
+  const bool promised = std::filesystem::exists(program.parent_path() / "versions") || std::filesystem::equivalent(program.parent_path(), home, missing);
   bool tried = promised;
-  std::string problem;
-  if (high_rights) problem = " This program has administrator rights, so it can only use a service that runs.";
-  else if (!promised) problem = install(program, versions);
+  auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : promised ? "" : install(program, versions);
   auto next = high_rights ? std::vector<std::filesystem::path>() : installed(versions);
   void* service = nullptr;
   std::string last;

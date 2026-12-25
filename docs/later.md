@@ -18,7 +18,8 @@ for word lists, and a new copy in place of a damaged one.
 | **connect** | |
 | Leave out a version that crashed three times, for 24 hours | A version that worked and then does not start any more is tried by each `connect`. It costs up to 15 seconds |
 | Notice a version that worked and then fails in each job, for example after a new driver | The apps get errors until a new version comes |
-| When the old service crashes in the middle of a change, use the new one before its card is ready | The apps wait until it is ready. That is some seconds, but at the first start of a card it can be some minutes |
+| In a change, take the lock from the old service at once | The old one keeps it until its last job is done. When the new one crashes in this time, the apps wait for the end of these jobs |
+| Refuse many open connections of one program | A program with 600 of them can make `connect` end a good service. The next one starts at once |
 | Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, all jobs run on the processor |
 | Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: 15 minutes after the last job, or days when an app holds a model |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
@@ -29,7 +30,8 @@ for word lists, and a new copy in place of a damaged one.
 | After a change, wait up to 30 days for the CUDA files of the new version | The old version goes on as long as it runs. After the next start the new one uses Vulkan until an app shares the new files |
 | Delete a CUDA file of this version that no app has any more | It takes up to 1.4 GB, and the service uses it for the other apps. It goes with the next version that needs other files, or with modelkettle |
 | **Updates** | |
-| Notice that somebody hides a new release | A person who controls the network can keep a user on the old version. Nothing else happens |
+| Notice that somebody hides a new release, or offers an old one (a date in the signed file) | A person who controls the network can keep a user on the old version. Who has the account with the releases can offer an old one that we signed, above the version of the user |
+| End a download when the user removes modelkettle | `remove` can say that some files are still in use, for at most ten minutes |
 | A message before a change, or a window about updates | The user sees the version only in the Windows list of installed apps |
 | Look for a paid internet connection | A release takes 23 MB of it |
 | The proxy of a company network | The download fails, and the apps bring newer versions |

@@ -56,7 +56,7 @@ class Engine {
   // True when a card needs longer than usual to start. The processor does the jobs until then.
   bool card_starts();
   // True when the last failure was a card without room.
-  bool full();
+  bool full() { const std::lock_guard lock(mutex_); return told_full_; }
 
   // How long a worker can take to answer a job with this many seconds of audio.
   static std::chrono::milliseconds limit(double seconds, bool slow);

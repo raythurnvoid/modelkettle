@@ -63,12 +63,12 @@ void write(std::ofstream& log, const std::string& event) {
   log << "{\"at\":\"" << at << "\"," << event.substr(1) << std::endl;
 }
 
-// `args` has more than two values when an older service started this one: the handle of its address, and the name and the device
-// of each of its models.
+// An older service starts this one with more `args`: two for share_address(), and the name and the device of each of its models.
 int serve(const std::vector<std::string>& args, std::ofstream& log) {
   const std::filesystem::path self = std::u8string(args[0].begin(), args[0].end());
   const auto version = self.parent_path().filename().string();
   write(log, "{\"event\":\"start\",\"version\":" + quote(version) + ",\"pid\":" + std::to_string(process_number()) + "}");
+  const auto older = args.size() > 2 ? share_address(args[2], args[3]) : nullptr;
   load_engine();
   httplib::Server server;
   server.set_tcp_nodelay(true);
@@ -198,11 +198,13 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
-  for (std::size_t i = 3; i + 1 < args.size(); i += 2) {
+  for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
     const auto speed = [](const std::string& device) { return device == "cuda" ? 2 : device == "vulkan" || device == "metal" ? 1 : 0; };
     Answer answer;
     const auto model = models.hold(args[i], answer);
-    while (model && (model->device().empty() || model->card_starts())) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    while (model && model->device().empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // Else nobody could end this one while it waits, and it has the lock.
+    if (exit_code(older)) throw std::runtime_error("The older service is gone.");
     Request silence;
     silence.pcm.resize(32'000);
     if (model) answer = models.run(args[i], std::move(silence), [] { return false; });
@@ -233,11 +235,11 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
 
 // `connect` starts it in the home folder, also the `connect` of an older version. An older service does it too.
 int serve(const std::vector<std::string>& args) {
-  const bool change = args.size() > 2;
-  if (change) share_address(args[2]);
-  else if (!take_address(std::filesystem::current_path())) return another_service;
-  // In a change the older service still writes into it.
-  if (!change) std::ofstream("log.txt");
+  // In a change the older service has the address, and it still writes into the log.
+  if (args.size() == 2) {
+    if (!take_address(std::filesystem::current_path())) return another_service;
+    std::ofstream("log.txt");
+  }
   std::ofstream log("log.txt", std::ios::app);
   try {
     const int code = serve(args, log);

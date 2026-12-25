@@ -100,6 +100,21 @@ const add_version = (version, behaves = '', from = fake) => {
   fs.renameSync(copy, path.join(versions, version))
 }
 const has = (version, mark) => fs.existsSync(path.join(versions, version, mark))
+// As a virus scanner: it has the file `name` of each new folder in `versions` open for a second.
+const scan = (name) => {
+  const seen = new Set(), look = () => {
+    for (const folder of fs.existsSync(versions) ? fs.readdirSync(versions) : []) {
+      if (!folder.startsWith('new-') || seen.has(folder)) continue
+      try {
+        const open = fs.openSync(path.join(versions, folder, name))
+        seen.add(folder)
+        setTimeout(() => fs.closeSync(open), 1000)
+      } catch {}
+    }
+  }
+  const timer = setInterval(look, 2)
+  return () => { clearInterval(timer); return seen.size }
+}
 
 // A web server with releases, and a key that exists only in this test. The program knows both from a file in its home folder.
 const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -648,6 +663,17 @@ const tests = {
     add_version('0.11.0')
     assert.equal(JSON.parse(await connect()).version, '0.10.0')
   },
+  async 'a newer version takes over also when its card starts late or another model cannot start'() {
+    const app = await holder(), end = new AbortController(), dead = add_model('dead.gguf', 'two')
+    new Client(program).hold(dead.name, { signal: end.signal }).catch(() => {})
+    await sleep(1000)
+    // A job waits 5 seconds for the card, then the processor does it.
+    add_version('0.2.0', 'very late')
+    await until('the newer version has the address', () => version_now() === '0.2.0')
+    await until('the held model is on the card', () => app.devices.filter((device) => device === 'vulkan').length === 2)
+    end.abort()
+    await app.end()
+  },
   async 'a newer version waits for a minute without a job, but only for a day'() {
     // A minute has 1 second here, and a day has 5.
     const client = new Client(program), change = async (version) => {
@@ -729,12 +755,17 @@ const tests = {
     }
     // More than a day.
     await sleep(7000)
-    assert.equal(events('change').length, bad.length, 'none is tried a second time')
+    assert.equal(events('change').length, bad.length, 'none is tried again in the first week')
     assert.equal(running().pid, pid)
     assert.equal(app.devices.filter((device) => device === 'vulkan').length, 1, 'the app held the model all the time')
+    // A week later, and the reason is gone.
+    fs.writeFileSync(path.join(versions, '0.5.0/behaves'), '')
+    fs.utimesSync(path.join(versions, '0.5.0/failed'), new Date(Date.now() - 36_000), new Date(Date.now() - 36_000))
+    await until('0.5.0 has the address', () => version_now() === '0.5.0')
+    await service_ends(pid)
     await app.end()
     await crash()
-    assert.equal(JSON.parse(await connect()).version, '0.1.0')
+    assert.equal(JSON.parse(await connect()).version, '0.5.0')
   },
   async 'a version that failed never starts before the one that it failed next to'() {
     // The app only holds the model, so this version has no good job yet.
@@ -776,23 +807,27 @@ const tests = {
       add_version(version, 'late')
       return until(version + ' starts', () => starts(version).length)
     }
-    // The old one crashes: the new one goes on, and an app waits for it.
+    // The old one crashes: the new one ends too, and the next service begins the change again.
     await begins('0.2.0')
     process.kill(running().pid)
-    assert.equal(JSON.parse(await connect()).version, '0.2.0')
+    assert.equal(JSON.parse(await connect()).version, '0.1.0')
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    await service_ends(client.service.pid)
     // The new one crashes before it has the address: nothing changes.
+    await client.transcribe(wav, fields)
     const { pid } = running()
     await begins('0.3.0')
     process.kill(starts('0.3.0')[0].pid)
     await until('0.3.0 has failed', () => has('0.3.0', 'failed'))
     assert.equal(JSON.parse(await connect()).pid, pid)
-    // It crashes in the moment when it writes its address.
-    add_version('0.3.1')
-    for (const end = Date.now() + 10_000; version_now() !== '0.3.1';) assert(Date.now() < end, '0.3.1 has the address')
+    // It crashes after it wrote its address, and the old one has not seen it: this job stops the old one for 7 seconds.
+    await begins('0.3.1')
+    const job = client.transcribe(wav, { ...fields, language: 'sleep-' + pid })
+    await until('0.3.1 has the address', () => version_now() === '0.3.1')
     process.kill(running().pid)
-    assert.notEqual(JSON.parse(await connect(program, { timeout: 10_000 })).pid, undefined, 'a service answers')
-    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    assert.equal(JSON.parse(await connect(program, { timeout: 20_000 })).pid, pid, 'the old one has its address again')
+    assert.equal((await job).text, 'verbatim')
     // The new one crashes after it has the address: the next start takes it again.
     await begins('0.4.0')
     await until('0.4.0 has the address', () => version_now() === '0.4.0')
@@ -808,6 +843,7 @@ const tests = {
     // A server can have its files at another place, as GitHub does.
     files[zip_url('0.2.0')] = (response) => response.writeHead(302, { location: '/the.zip' }).end()
     files['/the.zip'] = zip
+    const scanned = scan('files/modelkettle.exe')
     fs.writeFileSync(path.join(home, 'updates off'), '')
     const app = await holder(), client = new Client(program)
     await client.transcribe(wav, fields)
@@ -817,6 +853,7 @@ const tests = {
     const begun = Date.now()
     await until('the new release has the address', () => version_now() === '0.2.0')
     assert.deepEqual(asked, [info_url, zip_url('0.2.0'), '/the.zip'])
+    assert.equal(scanned(), 1, 'somebody had the new program open')
     assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.2.0'], 'nothing else is left')
     assert.deepEqual(Object.keys(files_in(path.join(versions, '0.2.0'))), ['licenses', path.join('licenses', '0.txt'), 'modelkettle.exe', 'works'])
     // A day has 5 seconds here. The new service does not ask again on the same day.
@@ -889,6 +926,9 @@ const tests = {
     await new Client(program).transcribe(wav, fields)
     await sleep(4000)
     assert.deepEqual(asked, [], 'updates are off')
+    // The clock was wrong when the service looked the last time.
+    fs.writeFileSync(path.join(home, 'update.txt'), '')
+    fs.utimesSync(path.join(home, 'update.txt'), new Date('2099-01-01'), new Date('2099-01-01'))
     assert.equal(await state('on'), 'Updates are on.')
     await until('the server is asked', () => asked.length)
     end()
@@ -950,6 +990,7 @@ const tests = {
       }))
       assert.deepEqual(apps[1].service, apps[0].service, 'both apps have the same service')
       assert.deepEqual(fs.readdirSync(path.join(home, 'versions')), ['0.1.0'])
+      assert.deepEqual(fs.readdirSync(path.join(home, 'versions/0.1.0')), ['licenses', 'modelkettle.exe'])
       assert.equal(fs.readdirSync(path.join(home, 'versions/0.1.0/licenses')).length, 100)
       assert.deepEqual(fs.readdirSync(home), ['log.txt', 'modelkettle.exe', 'service.txt', 'versions'])
       assert.deepEqual(fs.readdirSync(process.env.TEMP), [], 'the temporary folders are gone')
@@ -975,6 +1016,17 @@ const tests = {
     assert(same('0.10.0'))
     await crash()
     assert.equal(JSON.parse(await connect(promised)).version, '0.10.0')
+    await crash()
+    // It repairs no version: its own folder is the home folder.
+    const newest = path.join(versions, '0.10.0/modelkettle.exe')
+    fs.rmSync(newest), fs.writeFileSync(newest, 'damaged')
+    assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
+    assert.equal(fs.readFileSync(newest, 'utf8'), 'damaged')
+    assert.equal(fs.readdirSync(versions).length, 3, 'the folder of versions is as before')
+    // For another home folder it does not copy this one, with the keys and the models.
+    const other = path.join(folder, 'other home')
+    await assert.rejects(connect(promised, { env: { ...process.env, MODELKETTLE_HOME: other } }), { code: 2, stderr: /No version of the service started/ })
+    assert(!fs.existsSync(path.join(other, 'versions')), 'nothing is copied')
     // Without any version it starts nothing, and it does not copy the folder that it is in.
     await crash()
     await until('the versions are gone', () => { try { fs.rmSync(versions, { recursive: true }); return true } catch { return false } })
@@ -997,6 +1049,10 @@ const tests = {
     fs.mkdirSync(older), fs.mkdirSync(gone)
     for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll']) fs.writeFileSync(file, 'x')
     fs.linkSync(older + '/shared.dll', path.join(folder, 'the file of the app.dll'))
+    // An app gave a link to its whole folder.
+    const letter = path.join(folder, 'linked/letter.txt')
+    fs.mkdirSync(path.dirname(letter)), fs.writeFileSync(letter, 'x')
+    fs.symlinkSync(path.dirname(letter), path.join(home, 'cuda/b3'), 'junction')
     const before = Object.keys(files_in(home)).filter((name) => !name.startsWith('hub'))
     const left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
     // A day has 5 seconds here. It begins with the first good job.
@@ -1009,6 +1065,7 @@ const tests = {
     assert.deepEqual(fs.readdirSync(versions), ['0.0.1', '0.0.3', '0.1.0'], 'the last two that work stay')
     assert.deepEqual(fs.readdirSync(path.join(versions, '0.0.1')), ['modelkettle.exe'], 'what is left of another one does not count as good')
     assert.deepEqual(fs.readdirSync(older), ['shared.dll'], 'a file that an app still has stays')
+    assert(fs.existsSync(letter), 'a file behind a link stays')
     assert.deepEqual(fs.readdirSync(cuda_file('')).sort(), cuda.map(([name]) => name).sort(), 'the files of this version stay')
     other.kill()
     await until('the rest goes a day later', () => fs.readdirSync(versions).length === 2)
@@ -1030,14 +1087,22 @@ const tests = {
       assert.match(registry('query', list + '\\' + entry), /DisplayName\s+REG_SZ\s+modelkettle\r?\n/)
       await app.end()
       const outside = () => Object.fromEntries(Object.entries(files_in(folder)).filter(([name]) => !name.startsWith('home')))
-      const files = outside(), pid = running().pid
-      // As the settings of Windows do it.
-      const remove = () => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true }, (_, out, errors) => resolve(out + errors)))
+      const pid = running().pid
+      // As the settings of Windows do it. This user has a MODELKETTLE_HOME for another service.
+      const another = path.join(folder, 'another home')
+      fs.mkdirSync(path.join(another, 'hub'), { recursive: true }), fs.writeFileSync(path.join(another, 'hub/letter.txt'), 'x')
+      const before_remove = outside(), env = { ...process.env, MODELKETTLE_HOME: another }
+      const remove = () => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true, env }, (_, out, errors) => resolve(out + errors)))
+      // Windows does not delete a program that runs, so `remove` has to try again.
+      const busy = path.join(versions, '0.0.1/modelkettle.exe')
+      fs.mkdirSync(path.dirname(busy)), fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), busy)
+      const runs = spawn(busy, ['modelkettle-remove' + process.pid], { stdio: 'ignore' })
+      setTimeout(() => runs.kill(), 1500)
       assert.match(await remove(), /^Removed/)
       assert.throws(() => process.kill(pid, 0), 'the service has ended')
       // This file is not ours.
       assert.deepEqual(fs.readdirSync(home), ['release.txt'])
-      assert.deepEqual(outside(), files, 'nothing outside has changed')
+      assert.deepEqual(outside(), before_remove, 'nothing outside has changed')
       assert.equal(registry('query', list), before, 'the list of Windows is as before')
       fs.rmSync(home, { recursive: true })
       // An app holds the model and starts the service again at once. The user removes modelkettle a second time.
@@ -1049,6 +1114,14 @@ const tests = {
       await sleep(1000)
       assert(!fs.existsSync(home), 'the folder is gone')
       await holding.end()
+      // In the middle of a change two services run.
+      fs.mkdirSync(home)
+      shareModel(path.join(folder, 'model.gguf'), model.name)
+      await new Client(program).transcribe(wav, fields)
+      add_version('0.2.0', 'very late')
+      await until('0.2.0 starts', () => events('start').some(({ version }) => version === '0.2.0'))
+      assert.match(await remove(), /^Removed/, 'both services have ended')
+      assert(!fs.existsSync(home), 'the folder is gone again')
     } finally {
       registry('delete', list + '\\' + entry, '/f')
     }
@@ -1063,7 +1136,8 @@ const tests = {
     first.kill()
     await new Promise((resolve) => first.on('exit', resolve))
     assert(!fs.existsSync(path.join(versions, '0.1.0')), 'it ended in the middle of the copy')
-    const lines = await Promise.all([connect(), connect(), connect()])
+    const scanned = scan('files/0'), lines = await Promise.all([connect(), connect(), connect()])
+    assert(scanned() > 1, 'somebody had files of the copies open')
     assert.equal(new Set(lines).size, 1)
     assert.equal(fs.readdirSync(path.join(versions, '0.1.0', 'files')).length, 1000)
     assert.equal(fs.readdirSync(versions).length, 2, 'only the copy that was ended is left')

@@ -13,6 +13,13 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
 namespace {
+// A time in the future counts as old: the clock was wrong once.
+bool is_new(const std::filesystem::path& file, std::chrono::seconds time) {
+  std::error_code missing;
+  const auto age = std::filesystem::file_time_type::clock::now() - std::filesystem::last_write_time(file, missing);
+  return !missing && age >= 0s && age < time;
+}
+
 bool updates_are_on(const std::filesystem::path& home) { return !release(home).key.empty() && !std::filesystem::exists(home / "updates off"); }
 
 // Runs a program that comes with Windows, in the home folder.
@@ -44,7 +51,7 @@ int uninstall() {
   const auto home = home_folder();
   bool done = false;
   for (const auto end = Clock::now() + 10s; !done; std::this_thread::sleep_for(100ms)) {
-    if (Clock::now() > end) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle and try again.");
+    if (Clock::now() > end) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
     // An app can start the service again until its program is gone.
     const auto line = read_address(home);
     if (const auto at = line.find("\"pid\":"); at != std::string::npos) end_process(std::stoul(line.substr(at + 6)), home / "versions");
@@ -78,8 +85,9 @@ bool Upkeep::look(bool quiet, const std::string& models) try {
   }
   if (quiet) update();
   auto newest = program.parent_path();
+  // The reason for `failed` can be gone, for example a computer that slept. So it gets one more try in a week.
   for (const auto& folder : installed(newest.parent_path()))
-    if (version_of(folder) > version_of(newest) && !std::filesystem::exists(folder / "failed")) newest = folder;
+    if (version_of(folder) > version_of(newest) && !is_new(folder / "failed", 7 * a_day)) newest = folder;
   seen = newest == program.parent_path() ? Clock::time_point::max() : std::min(seen, now);
   // While the new one loads, a job can take a second longer. So nobody should work now, but a day is long enough to wait.
   if (now < seen || newest == tried || models.empty() || !(quiet || now >= seen + a_day)) return false;
@@ -95,7 +103,8 @@ bool Upkeep::look(bool quiet, const std::string& models) try {
 bool Upkeep::change(const std::filesystem::path& folder, const std::string& models) {
   const auto version = quote(folder.filename().string());
   report("{\"event\":\"change\",\"version\":" + version + "}");
-  const auto next = start_program(folder / program.filename(), "serve " + address_handle() + models, std::filesystem::current_path(), true);
+  std::filesystem::remove(folder / "failed");
+  const auto next = start_program(folder / program.filename(), "serve " + address_place() + models, std::filesystem::current_path());
   std::optional<int> code = 1;
   // At the first start of a new version the driver of the card can need minutes.
   for (const auto end = Clock::now() + 10 * a_minute; next && !(code = exit_code(next)) && Clock::now() < end; std::this_thread::sleep_for(50ms)) {
@@ -105,9 +114,8 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
   if (next) end_service(next);
   // It can have ended in the middle of the change.
   write_address(line);
-  if (code == slower_now) return false;
-  std::ofstream{folder / "failed"};
-  report("{\"event\":\"failed\",\"while\":\"change\",\"version\":" + version + "}");
+  if (code != slower_now) std::ofstream{folder / "failed"};
+  report(std::string("{\"event\":\"") + (code == slower_now ? "slower" : "failed") + "\",\"while\":\"change\",\"version\":" + version + "}");
   return false;
 }
 
@@ -115,7 +123,7 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
 void Upkeep::update() {
   std::error_code error;
   // The time of this file tells when the last look was, also one that failed.
-  if (!updates_are_on(std::filesystem::current_path()) || std::filesystem::last_write_time("update.txt", error) > std::filesystem::file_time_type::clock::now() - a_day) return;
+  if (!updates_are_on(std::filesystem::current_path()) || is_new("update.txt", a_day)) return;
   std::ofstream{"update.txt"};
   const auto [entry, address, key] = release(std::filesystem::current_path());
   if (!download(address + "/latest/download/update.txt", "update.txt", "300")) return;
@@ -131,7 +139,7 @@ void Upkeep::update() {
   std::filesystem::create_directories(files);
   bool done = download(address + "/download/v" + version + "/modelkettle-" + version + ".zip", zip, part[4]);
   done = done && sha256_of(hold_file(zip).get()) == part[3] && run("tar.exe", "-xf " + zip + " -C " + files);
-  if (done) std::filesystem::rename(files, "versions/" + version, error);
+  done = done && !move_folder(files, "versions/" + version);
   std::filesystem::remove_all(copy, error);
   report(std::string("{\"event\":\"") + (done ? "update" : "failed\",\"while\":\"update") + "\",\"version\":" + quote(version) + "}");
 }
@@ -139,7 +147,7 @@ void Upkeep::update() {
 void Upkeep::clean_up() {
   std::error_code error;
   // Before that somebody can need the older versions.
-  if (std::filesystem::last_write_time(program.parent_path() / "works", error) > std::filesystem::file_time_type::clock::now() - a_day || error) return;
+  if (const auto works = program.parent_path() / "works"; !std::filesystem::exists(works) || is_new(works, a_day)) return;
   // This version and the last one before it that works stay.
   bool kept = false;
   for (const auto& folder : installed("versions")) {
@@ -150,7 +158,8 @@ void Upkeep::clean_up() {
   }
   // A CUDA file of another build without a second name takes real space: the app that shared it is gone or has newer files.
   for (const auto& build : std::filesystem::directory_iterator("cuda", error)) {
-    if (build.path() == cuda_folder) continue;
+    // Behind a link are the files of somebody else.
+    if (build.path() == cuda_folder || build.symlink_status().type() != std::filesystem::file_type::directory) continue;
     for (const auto& file : std::filesystem::directory_iterator(build, error))
       if (file.hard_link_count(error) == 1) std::filesystem::remove(file, error);
     // Only when it is empty.

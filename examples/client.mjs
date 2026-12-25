@@ -43,16 +43,18 @@ const home = () => process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homed
 export const programPath = () => path.join(home(), 'modelkettle.exe')
 
 // Puts modelkettle on this computer, for all apps. Part 1 of the contract says when to call it. `url` and `sha256` are those of the
-// ZIP of one release: write them into the code of your app.
+// ZIP of one release: write them into the code of your app. Never call it with administrator rights: other programs of the user can
+// change the temporary folder.
 export async function install(url, sha256) {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle-')), zip = path.join(folder, 'modelkettle.zip')
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle-')), zip = path.join(folder, 'modelkettle.zip'), files = path.join(folder, 'files')
   try {
     const content = Buffer.from(await (await fetch(url)).arrayBuffer())
     if (createHash('sha256').update(content).digest('hex') !== sha256) throw Error('The download is not the right release.')
     fs.writeFileSync(zip, content)
-    await run(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-xf', zip, '-C', folder])
-    // It copies itself to its place and starts from there.
-    await run(path.join(folder, 'modelkettle.exe'), ['connect'], { timeout: 60_000, windowsHide: true })
+    fs.mkdirSync(files)
+    await run(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-xf', zip, '-C', files])
+    // It copies its folder to its place and starts from there.
+    await run(path.join(files, 'modelkettle.exe'), ['connect'], { timeout: 60_000, windowsHide: true })
   } finally {
     // A virus scanner can have a file open for a moment.
     fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 })

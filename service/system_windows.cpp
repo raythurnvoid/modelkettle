@@ -66,9 +66,13 @@ bool take_address(const std::filesystem::path& home) {
   return false;
 }
 
-std::string address_handle() { return std::to_string(reinterpret_cast<std::uintptr_t>(address)); }
+std::string address_place() { return std::to_string(process_number()) + ' ' + std::to_string(reinterpret_cast<std::uintptr_t>(address)); }
 
-void share_address(const std::string& handle) { address = reinterpret_cast<HANDLE>(std::stoull(handle)); }
+void* share_address(const std::string& process, const std::string& handle) {
+  const auto older = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, std::stoul(process));
+  check(DuplicateHandle(older, reinterpret_cast<HANDLE>(std::stoull(handle)), GetCurrentProcess(), &address, 0, FALSE, DUPLICATE_SAME_ACCESS), "The address was not shared");
+  return older;
+}
 
 void write_address(const std::string& line) {
   DWORD done = 0;
@@ -96,30 +100,20 @@ bool has_high_rights() {
   return *GetSidSubAuthority(reinterpret_cast<TOKEN_MANDATORY_LABEL*>(label)->Label.Sid, 0) > SECURITY_MANDATORY_MEDIUM_RID;
 }
 
-void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder, bool share) {
+void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder) {
   auto line = L"\"" + program.wstring() + L"\" " + std::wstring(words.begin(), words.end());
   // An app can have settings for a card library or a model folder of its own.
   void* settings = nullptr;
   check(CreateEnvironmentBlock(&settings, GetCurrentProcessToken(), FALSE), "The settings of the user were not read");
   const std::unique_ptr<void, decltype(&DestroyEnvironmentBlock)> free_settings(settings, DestroyEnvironmentBlock);
-  STARTUPINFOEXW start{{sizeof(start)}};
+  STARTUPINFOW start{sizeof(start)};
   PROCESS_INFORMATION info{};
-  SIZE_T size = 0;
-  InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
-  std::vector<char> buffer(size);
-  start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
-  check(InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size), "The start was not prepared");
-  const std::unique_ptr<_PROC_THREAD_ATTRIBUTE_LIST, decltype(&DeleteProcThreadAttributeList)> free_list(start.lpAttributeList, DeleteProcThreadAttributeList);
-  if (share)
-    check(SetHandleInformation(address, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) &&
-        UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &address, sizeof(address), nullptr, nullptr), "The address was not shared");
-  // It gets no other handles: else the app waits for the output of `connect` until the service ends.
+  // It gets no handles: else the app waits for the output of `connect` until the service ends.
   // It works in its own folder: else Windows does not let the app delete or move its folder.
   // It gets normal priority: else it has the low one of an app that works in the background.
   // It gets our error mode: else Windows shows a window when a library is missing, and the program waits for a click.
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, share, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, settings, folder.c_str(),
-      &start.StartupInfo, &info)) return nullptr;
+  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS, settings, folder.c_str(), &start, &info)) return nullptr;
   CloseHandle(info.hThread);
   return info.hProcess;
 }
@@ -151,9 +145,9 @@ void list_app(const std::string& name, const std::string& version, const std::fi
   };
   set(L"DisplayName", L"modelkettle");
   set(L"DisplayVersion", std::wstring(version.begin(), version.end()));
-  // A program cannot delete its own file, so this line does it.
-  const auto file = L"\"" + program.wstring() + L"\"";
-  set(L"UninstallString", L"cmd.exe /d /c \"" + file + L" remove && del " + file + L" && rd \"" + program.parent_path().wstring() + L"\"\"");
+  // A program cannot delete its own file, so this line does it. The user can have another MODELKETTLE_HOME.
+  const auto file = L"\"" + program.wstring() + L"\"", home = program.parent_path().wstring();
+  set(L"UninstallString", L"cmd.exe /d /c \"set \"MODELKETTLE_HOME=" + home + L"\"&& " + file + L" remove && del " + file + L" && rd \"" + home + L"\"\"");
 }
 
 void unlist_app(const std::string& name) { RegDeleteTreeW(HKEY_CURRENT_USER, (apps + std::wstring(name.begin(), name.end())).c_str()); }

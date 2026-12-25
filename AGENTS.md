@@ -6,8 +6,8 @@ For people and coding agents who change this repo. Use simple English and short 
 
 One small background service per user. It holds one loaded copy of an AI model, and several apps use it over a local web
 address. Read first: `README.md`, `docs/contract.md` (what apps can count on), `docs/decisions.md` (why it is built like
-this), `docs/plan-phase-2.md` (how the first version was planned), `docs/later.md` (rules that we left out on purpose: read it before you
-add one).
+this), `docs/plan-phase-2.md` (how the first version was planned), `docs/later.md` (rules that we left out on purpose:
+read it before you add one).
 
 ## Folders
 
@@ -49,9 +49,9 @@ files.
 - `GGML_VK_DISABLE_COOPMAT2=1` is set in the front, because a worker can not set it for its own card library.
 - A worker is a child of the front and never outlives it.
 - A change of what apps see is a change of `docs/contract.md` in the same commit.
-- An old `connect` must be able to start a new service, and an old service must be able to start a new one next to itself
-  (`serve <handle> <model> <device> …`). So a change of the files in `.modelkettle` or of the command line needs a new folder
-  name.
+- An old `connect` must be able to start a new service, and an old service must be able to start a new one next to
+  itself (`serve <process> <handle> <model> <device> …`). So a change of the files in `.modelkettle` or of the command
+  line needs a new folder name.
 - The private key for releases is never in this repo, on GitHub or in a log.
 
 ## Rules for the repo

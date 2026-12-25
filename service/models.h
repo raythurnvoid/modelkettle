@@ -14,7 +14,7 @@ class Models {
   Answer run(const std::string& name, Request request, const std::function<bool()>& gone);
   // Loads the model, and keeps it until the result is gone. Null: `answer` tells why not.
   std::shared_ptr<Engine> hold(const std::string& name, Answer& answer);
-  // The name and the device of each loaded model, with spaces. Empty also while one starts.
+  // The name and the device of each loaded model, with spaces. Without a model that starts or cannot start.
   std::string loaded();
   // Ends each model that no job used and no app held for this long. Comes back when none is left, or when `enough`.
   void wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough);

@@ -15,15 +15,17 @@ app does not ship it.
 
 **When it is not there, your app gets it,** in its setup or when the user turns on the feature. Your code names the
 address and the SHA-256 of the ZIP of one release (23 MB). (There is no public release yet.) Download it, check the
-SHA-256, unpack it to a temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect` puts the
-program in its place. Another app can do the same at the same moment.
+SHA-256, unpack it into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
+copies all that is in this folder to its place. Another app can do the same at the same moment.
 
+- **Never do this with administrator rights.** Every program of the user can change the temporary folder, and would get these
+  rights. When your setup has them, your app does it later, at its first start without them.
 - Do this again when `connect` gives an error, or when `version` is lower than your app needs. But only once a day.
-- When it was there before and is gone, the user removed it. Ask before you bring it back.
+- When it was there before and is gone, the user removed it. Ask before you bring it back, also with a copy of your own.
 - Without it, for example without internet, your app uses its own way or tells the user.
-- **An app with administrator rights must not run the program at this path.** Every program of the user can change that
-  file, and would get these rights. Such an app ships its own copy in a folder that only administrators can change, and
-  runs `connect` there. It can use a service that runs, but not start one.
+- **An app with administrator rights must not run the program at this path,** for the same reason. Such an app ships its
+  own copy in a folder that only administrators can change, and runs `connect` there. It can use a service that runs,
+  but not start one.
 - Any other app can ship its own copy too. It takes 70 MB more on the disk.
 
 Then:
@@ -53,11 +55,13 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 **What `connect` does, so that no app has to:**
 
-- From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts the
-  newest version that has done a job on this computer, or without one the newest version. When that one does not start, it
-  takes the next one. When the copy of its own version does not start and has a damaged or missing file, it makes a new
-  copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder in place of
-  `.modelkettle`, with its full path, for an app that wants its own service.)
+- From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts
+  the newest version that has done a job on this computer, or without one the newest version. When that one does not
+  start, it takes the next one. When the copy of its own version does not start and has a damaged or missing file, it
+  makes a new copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder
+  in place of `.modelkettle`, with its full path, for an app that wants its own service. Then this app gets the program
+  for this folder too. Take an empty folder that only this user can change: `remove` deletes `hub`, `versions` and
+  `cuda` in it.)
 - When an older service runs, your app gets that one at first. `version` says which one it is. The newer version takes over
   by itself after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
@@ -72,8 +76,9 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   <key>`. Only step 2 above works without it.
 - It never writes sound, text or word lists to a file or a log. An answer goes only to the connection that asked.
 - **Limits.** Another program of the same user can read the keys and use the service. Another user who is signed in can
-  make the service slow. That user cannot get the sound of a job that comes over the connection of its proof. Over a second
-  connection that can happen: the service ends between the two, and a program of that user takes the port in that moment.
+  make the service slow, and with hundreds of open connections `connect` can take it for one that hangs. That user
+  cannot get the sound of a job that comes over the connection of its proof. Over a second connection that can happen:
+  the service ends between the two, and a program of that user takes the port in that moment.
 
 ## 3. Name a model
 
@@ -246,14 +251,14 @@ internet. `modelkettle.exe updates off` stops it for this user, `updates on` sta
 signature yet. A program without a key never asks and never updates itself.)
 
 **A change to a newer version does not make a job wait.** When a newer version is there, the service starts it next to
-itself. The new one loads the same models and does a silent test job. Then it gets the address. The old one closes all
-connections that hold a model, does the jobs that it has, and ends. Your app needs no code for this: it runs `connect` as
-always when the service is gone, and finds the loaded model.
+itself. The new one loads the same models and does a silent test job. Then it gets the address. The old one does the
+jobs that it has, closes all connections that hold a model, and ends. Your app needs no code for this: it runs `connect`
+as always when the service is gone, and finds the loaded model.
 
 - While the new one loads, for some seconds, a job can take up to about a second longer. So this begins after a minute
   without a job. Without such a minute it begins after a day.
-- When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is never tried
-  again.
+- When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is tried again
+  a week later: the reason can be gone.
 - When the new one would be slower here, the old one goes on too: the card has no room for two copies, or the new one needs
   CUDA files that no app has shared yet. It is tried again a day later, and the next start of the service takes it.
 

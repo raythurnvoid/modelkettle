@@ -20,18 +20,19 @@ std::filesystem::path home_folder();
 // Others can read it, but not change or delete it. It is gone when the service ends, also after a crash.
 // Only this user can read it.
 // take: for as long as this program runs. False when another service has it. read: empty when no service has written it.
-// share: from the older service that started this one. Then both have it.
+// share: from the older service that started this one, with the two numbers of its address_place(). Then both have it. Gives the
+// older one, for exit_code().
 bool take_address(const std::filesystem::path& home);
-std::string address_handle();
-void share_address(const std::string& handle);
+std::string address_place();
+void* share_address(const std::string& process, const std::string& handle);
 void write_address(const std::string& line);
 std::string read_address(const std::filesystem::path& home);
 
 // True when this program has administrator rights, and others of this user do not.
 bool has_high_rights();
 // Starts a program in this folder, with the settings of the user and not of this program. It does not hold on to this program.
-// Null when Windows cannot start it. `words`: the rest of its command line. `share`: it gets the address of this service too.
-void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder, bool share = false);
+// Null when Windows cannot start it. `words`: the rest of its command line.
+void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder);
 // Nothing while it runs.
 std::optional<int> exit_code(void* service);
 void end_service(void* service);

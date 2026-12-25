@@ -55,11 +55,6 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
   return job->answer;
 }
 
-bool Engine::full() {
-  const Lock lock(mutex_);
-  return told_full_;
-}
-
 std::string Engine::device() {
   const Lock lock(mutex_);
   for (const auto* place : {&card_, &processor_})

@@ -98,11 +98,8 @@ std::shared_ptr<Engine> Models::hold(const std::string& name, Answer& answer) {
 std::string Models::loaded() {
   const std::lock_guard lock(mutex_);
   std::string all;
-  for (const auto& [sha256, model] : models_) {
-    const auto device = model->engine.device();
-    if (device.empty()) return {};
-    all += ' ' + model->name + ' ' + device;
-  }
+  for (const auto& [sha256, model] : models_)
+    if (const auto device = model->engine.device(); !device.empty()) all += ' ' + model->name + ' ' + device;
   return all;
 }
 
