@@ -34,7 +34,7 @@ const std::vector<CardFile> cuda_files{
 namespace {
 // The program starts with 500 MiB and grows to 680 MiB in the first minute of work. The rest is for the other programs:
 // with a full card the system moves card memory away, and everything gets slow.
-// CUDA grows to 980 MiB and more.
+// CUDA grows to 900 MiB with long word lists.
 constexpr std::uint64_t card_memory = 1024ull << 20, cuda_memory = 1536ull << 20;
 constexpr int rate = 16'000;
 
