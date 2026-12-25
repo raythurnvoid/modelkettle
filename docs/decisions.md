@@ -404,9 +404,10 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   draft gave that long time to each job that allowed a repair. Then a card that hangs cost a dictation 62 s, not 6.6 s.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- One failure in a job, or without one, can be chance. The processor does this job, and then the card starts again at once.
-  When it fails again within 10 minutes, or does not start, it gets a pause of 30 seconds, then 1, 2, 4 … minutes, up to
-  about an hour. A good job on the card sets the pause back, but not the 10 minutes: else a card that fails in each second
+- One failure in a job, or without one, can be chance. The processor does this job, before captions and background work,
+  and then the card starts again at once. A job that comes while it starts does not wait for it: the processor does it.
+  When the card fails again within 10 minutes, or does not start, it gets a pause of 30 seconds, then 1, 2, 4 … minutes, up to
+  about an hour. A good job on the card sets the pause back, but not the 10 minutes. Else a card that fails in each second
   job would start again at once each time. The first draft gave up after two failures until the model left the memory. But
   an app can now hold a model for days, and one bad driver update in the morning would keep its texts slow until the
   evening.

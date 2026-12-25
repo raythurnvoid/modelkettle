@@ -194,6 +194,10 @@ void late_card() {
   check(ask(engine, "en").device == "processor", "the processor helps while a card starts");
   std::this_thread::sleep_for(4s);
   check(ask(engine, "en").device == "late", "the card takes over when it is ready");
+  ask(engine, "last");
+  std::this_thread::sleep_for(300ms);
+  const auto asked = std::chrono::steady_clock::now();
+  check(ask(engine, "en").device == "processor" && std::chrono::steady_clock::now() - asked < 3s, "a job does not wait for a card that starts again");
 }
 
 void slow_processor() {
@@ -253,6 +257,7 @@ void one_failure() {
   Engine engine(workers({"card", "next card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; });
   check(ask(engine, "crash").device == "processor" && failures == 1, "only the processor does a job that broke a card");
   check(comes_back(engine, "card"), "the same card starts again at once after one failure");
+  check(ask(engine, "en").device == "card", "it does the next job");
   ask(engine, "crash");
   check(comes_back(engine, "next card"), "a card that fails two times in a short time waits");
   Engine calm(workers({"card", "processor"}), report, {}, 30s, 600s, 1s);
@@ -260,12 +265,43 @@ void one_failure() {
     check(ask(calm, "crash").device == "processor" && comes_back(calm, "card"), "a failure long ago does not count");
     std::this_thread::sleep_for(1s);
   }
+  std::filesystem::remove(room("full first"));
+  Engine first(workers({"full first", "processor"}), report, {}, 3s);
+  check(ask(first, "en").device == "processor", "a full card is left out");
+  std::ofstream(room("full first")).put('1');
+  check(comes_back(first, "full first") && ask(first, "crash").device == "processor", "the card is tried again");
+  const auto begun = std::chrono::steady_clock::now();
+  check(comes_back(first, "full first") && std::chrono::steady_clock::now() < begun + 2s, "a full card did not fail");
+  std::filesystem::remove(room("full first"));
+}
+
+// Two streams of captions keep the processor busy all the time.
+void captions_after_a_failure() {
+  Engine engine(workers({"card", "processor"}), report);
+  ask(engine, "en");
+  std::atomic<bool> done = false, late = false;
+  std::thread saved([&] {
+    ask(engine, "crash", Priority::background);
+    done = true;
+  });
+  std::this_thread::sleep_for(100ms);
+  std::vector<std::thread> captions;
+  for (int i = 0; i < 2; ++i)
+    captions.emplace_back([&, end = std::chrono::steady_clock::now() + 5s] {
+      while (!done && !late) {
+        ask(engine, "slow");
+        if (!done && std::chrono::steady_clock::now() > end) late = true;
+      }
+    });
+  for (auto& stream : captions) stream.join();
+  saved.join();
+  check(!late, "a job that broke a card does not wait for captions");
 }
 
 void longer_pauses() {
   std::atomic<int> failures = 0;
-  Engine engine(workers({"card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; }, {}, 200ms);
-  // The pauses are 0, 0.2, 0.4, 0.8 and 1.6 seconds. Without a longer pause it is 15 failures.
+  Engine engine(workers({"card", "processor"}), [&](const std::string& line) { failures += line.find("failed") != std::string::npos; }, {}, 200ms, 600s, 500ms);
+  // The pauses are 0, 0.2, 0.4, 0.8 and 1.6 seconds, also when a pause is longer than the 500 ms. Without a longer pause it is 15 failures.
   for (const auto begun = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() < begun + 3s; std::this_thread::sleep_for(20ms))
     check(ask(engine, "crash").device == "processor", "a job goes on after each crash");
   check(failures >= 3 && failures <= 5, "a card that fails again and again gets longer pauses");
@@ -298,7 +334,7 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 3) return run_worker(argv[1], argv[2], "", 0);
   std::vector<std::thread> tests;
-  for (const auto test : {queue_and_crash, many_stops, no_start, hang, long_repair, late_card, slow_processor, looks_full, processor_ends, back_to_the_card, one_failure, longer_pauses, without_a_job}) tests.emplace_back(test);
+  for (const auto test : {queue_and_crash, many_stops, no_start, hang, long_repair, late_card, slow_processor, looks_full, processor_ends, back_to_the_card, one_failure, captions_after_a_failure, longer_pauses, without_a_job}) tests.emplace_back(test);
   for (auto& test : tests) test.join();
   // Alone, because it freezes all threads.
   computer_sleeps();

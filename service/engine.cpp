@@ -70,6 +70,8 @@ bool Engine::card_starts() {
 void Engine::loop() {
   Lock lock(mutex_);
   const auto last = workers_.size() - 1;
+  // Only once: a job does not wait again for the next card of the list, or for a card that starts again.
+  if (last) help_at_ = Clock::now() + patience;
   while (!closing_) {
     std::erase_if(waiting_, [&](const auto& job) {
       if (job->gone) job->done = true;
@@ -81,11 +83,7 @@ void Engine::loop() {
       const bool wait = std::any_of(waiting_.begin(), waiting_.end(), [](const auto& job) { return job->broke_card; });
       const auto next = std::find_if(again_at_.begin(), again_at_.end(), [&](const auto& time) { return !wait && Clock::now() >= time; });
       index_ = static_cast<std::size_t>(next - again_at_.begin());
-      if (index_ < last) {
-        start(lock, card_, workers_[index_]);
-        // Not again for the next card of the list: a job waits this time only once.
-        if (index_ == 0) help_at_ = Clock::now() + patience;
-      }
+      if (index_ < last) start(lock, card_, workers_[index_]);
     }
     const bool on_card = ready(lock, card_);
     if (index_ < last && !card_) continue;
@@ -185,9 +183,9 @@ void Engine::failed(Lock& lock, Place& place, const char* when, const std::strin
     // Not at once: the same job could end it again.
     help_at_ = Clock::now() + patience;
   } else {
-    // At once when it is the first failure in a long time and the start was good. Else 30 s, 1, 2, 4 ... 64 minutes. A full card
-    // can have room at any time.
-    const bool at_once = !full && when != std::string("start") && Clock::now() >= failed_at_[index_] + calm_;
+    // At once after a good start, when it is the first failure since a good job and in a long time. Else 30 s, 1, 2, 4 ... 64
+    // minutes. A full card can have room at any time.
+    const bool at_once = !full && !failures_[index_] && when != std::string("start") && Clock::now() >= failed_at_[index_] + calm_;
     again_at_[index_] = Clock::now() + again_ * (at_once ? 0 : full ? 1 : 1 << std::min(failures_[index_]++, 7));
     if (!full) failed_at_[index_] = Clock::now();
     if (broken_ && index_ == 0 && !full && when == std::string("start")) broken_();
@@ -307,5 +305,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
     return;
   }
   job->broke_card = !processor;
+  // No card starts before this job is done, so captions must not hold it up.
+  if (!processor) job->request.priority = std::max(request.priority, Priority::interactive);
   waiting_.push_front(job);
 }
