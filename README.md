@@ -1,6 +1,6 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.2. Speech to text, on Windows. Not ready for real
+**One loaded AI model for all apps on a computer.** Draft 0.3. Speech to text, on Windows. Not ready for real
 use: no real app uses it yet, only our own small test apps.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
@@ -15,8 +15,8 @@ use: no real app uses it yet, only our own small test apps.
    your app        ── model ─┘               your app        ─┘      (one per user)
 ```
 
-Nothing leaves the computer. The apps do not know each other. Every app brings the same program, but only one service
-runs. The [contract](docs/contract.md) is open: any app in any language can use the service.
+Your sound and text never leave the computer. The apps do not know each other. All apps use the same program, and only one
+service runs. The [contract](docs/contract.md) is open: any app in any language can use the service.
 
 ## What it saves
 
@@ -48,7 +48,7 @@ program, started once for each app. When you read these numbers, know this:
 - **For two apps there is a simpler way:** each one frees its own model after some minutes without work. That saves
   nothing while both apps work, and the first text after a break comes 1.3 to 3 s later ([decision
   1](docs/decisions.md#1-build-our-own-small-service-for-speech-only)).
-- Each app still brings the program, 70 MB on the disk.
+- The program takes 70 MB on the disk, once for all apps. The version before it stays too, so later it is 140 MB.
 
 ## What works today, and what does not
 
@@ -62,13 +62,16 @@ A *job* is one piece of sound to turn into text.
 | When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After one failure the card starts again at once, later after 30 seconds, 1, 2, 4 … minutes |
 | An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
-| Two apps that bring two versions of the program: the newest one wins, as soon as no job runs and no app holds a model. A broken version, a damaged copy or a service that hangs is replaced | **works** (Windows) |
+| One program for all apps at a fixed path. The first app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
+| A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that is no good is never used | **works** (Windows) |
+| A damaged copy or a service that hangs is replaced | **works** (Windows) |
+| The service gets newer versions by itself, only with our signature | built and tested with a test key. **It is off**: there is no real key and no public release yet |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
 | An NVIDIA card uses CUDA when an app on the computer has the CUDA files and shares them, else Vulkan | **works** (one card tested, RTX 2060) |
-| Linux and macOS, installers, ready programs to download | **not built yet** |
+| Linux and macOS, ready programs to download | **not built yet** |
 
 ## See it
 
@@ -98,20 +101,25 @@ terminal 3 | http://127.0.0.1:51947  367 ms on vulkan  |  card: 1,138 MiB in 2 l
 
 A new copy starts with 502 MiB and grows to about 630 MiB with its work.
 
-To remove everything: close the apps that use it, wait 15 minutes, then delete `.modelkettle` in your home folder and
-the folders `modelkettle-own-…` in the temp folder.
+To remove everything: remove "modelkettle" in the Windows list of installed apps. That ends the service and deletes the
+folder `.modelkettle` in your home folder. The example also leaves folders `modelkettle-own-…` in the temp folder.
 
 ## Use it from an app
 
-Copy the folder `build/install` into your app and name it `modelkettle`. Put nothing else in it: `connect` copies the
-whole folder. Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
-[contract](docs/contract.md) has all rules.
+Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
+[contract](docs/contract.md) has all rules. The program is at `.modelkettle/modelkettle.exe` in the user's home folder, the same
+one for all apps. When it is not there, your app gets it once.
 
 ```js
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { Client, shareModel } from './client.mjs'
+import { Client, install, programPath, shareModel } from './client.mjs'
 
-const client = new Client('<your app>/modelkettle/modelkettle.exe')
+// In the setup of your app. The address and the SHA-256 are those of the ZIP of one release. There is no public one yet: until
+// then make a ZIP of build/install, or run `build/install/modelkettle.exe connect` once.
+if (!existsSync(programPath())) await install('https://…/modelkettle-0.3.0.zip', '<SHA-256>')
+
+const client = new Client()
 await client.connect() // once, when your app starts: an error here means that the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
   // The exact file: owner/repo@commit/file#sha256:hash
@@ -147,7 +155,7 @@ What your app still does: it keeps the sound until it has the text. It tells the
 and when a `live` text is not there after 10 seconds.
 
 A library for the OpenAI speech API can work too. It must send a WAV file with 16 kHz, one channel, 16 bit and at most
-30 seconds, and follow [part 1 of the contract](docs/contract.md#1-connect): a proof before each job, no proxy, and no
+30 seconds, and follow [part 1 of the contract](docs/contract.md#1-get-it-and-connect): a proof before each job, no proxy, and no
 sending again by itself (`maxRetries: 0`). **Without `maxRetries: 0` it can send the key and the sound to another
 program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-jobs) about the time limit.
 
@@ -206,7 +214,7 @@ December 2026:
 | Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
-**Tested only with a small made-up model:** two versions of the program, a service that hangs.
+**Tested only with a small made-up model:** installing, updating and removing the program, a service that hangs.
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build
@@ -221,6 +229,17 @@ node scripts/build.mjs
 
 The program is then in `build/install`. A build in another folder needs no second download: `--build <folder>
 --downloads build/downloads`. [AGENTS.md](AGENTS.md) has the working rules of this repo.
+
+**A release:** `node scripts/release.mjs --key <private key> --out <new folder>` builds a clean commit, makes the ZIP and the
+signed file, and tests them. It publishes nothing.
+
+## Updates and the internet
+
+The service uses the internet only to look for a newer version, once a day. The server sees your address on the internet
+and that you use curl, nothing else. `modelkettle.exe updates off` stops it. For now it is always off, because there is no
+key yet ([decision 14](docs/decisions.md#14-updates-need-our-signature)). Windows Smart App Control can block the program,
+because it has no certificate that Microsoft knows ([decision
+10](docs/decisions.md#10-one-program-for-all-apps-and-it-changes-to-a-newer-version-by-itself)).
 
 ## License
 

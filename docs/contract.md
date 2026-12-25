@@ -21,8 +21,10 @@ program in its place. Another app can do the same at the same moment.
 - Do this again when `connect` gives an error, or when `version` is lower than your app needs. But only once a day.
 - When it was there before and is gone, the user removed it. Ask before you bring it back.
 - Without it, for example without internet, your app uses its own way or tells the user.
-- Never use administrator rights for it.
-- Shipping the program folder in your app and running `connect` from there works too. It takes 70 MB more on the disk.
+- **An app with administrator rights must not run the program at this path.** Every program of the user can change that
+  file, and would get these rights. Such an app ships its own copy in a folder that only administrators can change, and
+  runs `connect` there. It can use a service that runs, but not start one.
+- Any other app can ship its own copy too. It takes 70 MB more on the disk.
 
 Then:
 
@@ -54,16 +56,15 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts the
   newest version that has done a job on this computer, or without one the newest version. When that one does not start, it
   takes the next one. When the copy of its own version does not start and has a damaged or missing file, it makes a new
-  copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder in place of `.modelkettle`, with its full path, for an app that
-  wants its own service.)
+  copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder in place of
+  `.modelkettle`, with its full path, for an app that wants its own service.)
 - When an older service runs, your app gets that one at first. `version` says which one it is. The newer version takes over
   by itself after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
   app. A model leaves the memory 15 minutes after its last job, or after the last app that held it (part 3). The service
   ends with the last model. No app can end it earlier.
-- With administrator rights it only finds a running service and starts nothing. Every program of the user can change
-  files in that folder, and would get these rights.
+- With administrator rights it only finds a running service and starts nothing, for the same reason.
 
 ## 2. Safety
 
@@ -238,6 +239,11 @@ with `repair`. When the text is still suspect, show it with a mark.
 Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` can be missing.
 
 ## 7. A newer version, and how to remove it
+
+**It gets newer versions by itself.** Once a day, after a minute without a job, the service asks the page of our releases for
+the newest one. It takes only a version above its own that has our signature. This is the only time that it uses the
+internet. `modelkettle.exe updates off` stops it for this user, `updates on` starts it again. (There is no key for the
+signature yet. A program without a key never asks and never updates itself.)
 
 **A change to a newer version does not make a job wait.** When a newer version is there, the service starts it next to
 itself. The new one loads the same models and does a silent test job. Then it gets the address. The old one closes all

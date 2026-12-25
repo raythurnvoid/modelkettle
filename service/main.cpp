@@ -103,12 +103,17 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   std::atomic<std::chrono::steady_clock::time_point> last_job = std::chrono::steady_clock::now();
   // A newer version has the address, and this service ends after its last job.
   std::atomic<bool> replaced = false;
-  std::once_flag worked;
+  // `connect` takes a version with this mark before all others.
+  const auto note_good_job = [&] {
+    if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) std::ofstream{works};
+  };
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
   server.set_pre_routing_handler([&](const httplib::Request& request, httplib::Response& response) {
-    if (request.path == "/v1/service" || request.get_header_value("Authorization") == bearer) return httplib::Server::HandlerResponse::Unhandled;
-    fail(response, 401, "The key is missing or wrong.");
+    const bool known = request.path == "/v1/service" || request.get_header_value("Authorization") == bearer;
+    if (known && !replaced) return httplib::Server::HandlerResponse::Unhandled;
+    // The app runs `connect` then and finds the newer version.
+    fail(response, known ? 503 : 401, known ? "A newer version does the work now." : "The key is missing or wrong.");
     return httplib::Server::HandlerResponse::Handled;
   });
   // The library refuses some requests by itself, with an empty answer.
@@ -127,8 +132,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     auto model = models.hold(request.get_param_value("model"), answer);
     if (!model) return fail(response, answer.status, answer.text, answer.param);
     // Before each call the library looks if the app is still there and if the service ends.
-    response.set_chunked_content_provider("application/x-ndjson", [&replaced, place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
-      if (replaced) return false;
+    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
       const auto device = device_name(model->device());
       const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (model->card_starts() ? ",\"card_starts\":true" : "") + "}\n";
       if (line != last) return sink.write((last = line).data(), line.size());
@@ -185,7 +189,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
-    std::call_once(worked, [&] { note_good_job(self); });
+    note_good_job();
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
@@ -203,9 +207,9 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     silence.pcm.resize(32'000);
     if (model) answer = models.run(args[i], std::move(silence), [] { return false; });
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
-    const auto here = speed(device_name(answer.device)), there = speed(device_name(args[i + 1]));
+    const int here = speed(device_name(answer.device)), there = speed(device_name(args[i + 1]));
     if (!here && there && !model->full()) throw std::runtime_error("The card does not work with this version.");
-    note_good_job(self);
+    note_good_job();
     // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
     if (here < there) return slower_now;
   }
@@ -215,13 +219,10 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n";
   write_address(line);
   std::thread end([&] {
-    Upkeep upkeep(self, line, report);
+    Upkeep upkeep{self, line, report};
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
       replaced = replaced || upkeep.look(jobs == 0 && std::chrono::steady_clock::now() >= last_job.load() + a_minute, models.loaded());
-      // Two jobs of the same app can be only some milliseconds apart.
-      for (int i = 0; replaced && i < 500; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(2)))
-        if (jobs == 0) return true;
-      return false;
+      return replaced && jobs == 0;
     });
     server.stop();
   });
@@ -253,7 +254,8 @@ int start(const std::vector<std::string>& args) try {
   if (args.size() > 1 && args[1] == "serve") return serve(args);
   if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
   if (args.size() == 2 && args[1] == "remove") return uninstall();
-  throw std::invalid_argument("Usage: modelkettle connect|remove");
+  if ((args.size() == 2 || args.size() == 3) && args[1] == "updates") return updates(args.back());
+  throw std::invalid_argument("Usage: modelkettle connect | updates [on|off] | remove");
 } catch (const std::exception& error) {
   std::cerr << error.what() << std::endl;
   return 2;

@@ -3,7 +3,7 @@
 // Each test runs in its own process with its own home folder. A failed test must not print a key.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
 import { once } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -12,7 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { Client, shareCuda, shareModel } from '../examples/client.mjs'
+import { Client, install, shareCuda, shareModel } from '../examples/client.mjs'
+import { public_key, update_file } from '../scripts/update.mjs'
 
 const [, , fake, fake_next, only] = process.argv, folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
 const home = path.join(folder, 'home'), file = path.join(home, 'service.txt'), log = path.join(home, 'log.txt'), versions = path.join(home, 'versions')
@@ -99,6 +100,62 @@ const add_version = (version, behaves = '', from = fake) => {
   fs.renameSync(copy, path.join(versions, version))
 }
 const has = (version, mark) => fs.existsSync(path.join(versions, version, mark))
+
+// A web server with releases, and a key that exists only in this test. The program knows both from a file in its home folder.
+const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+const release_server = async (key = public_key(privateKey)) => {
+  // What it answers for each path: a text, a Buffer, or a function that writes the answer. `asked` has all paths that came.
+  const files = {}, asked = []
+  const server = http.createServer(({ url }, response) => {
+    asked.push(url)
+    if (typeof files[url] === 'function') return files[url](response)
+    response.writeHead(files[url] ? 200 : 404).end(files[url])
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  fs.mkdirSync(home, { recursive: true })
+  fs.writeFileSync(path.join(home, 'release.txt'), `\nhttp://127.0.0.1:${server.address().port}\n${key}\n`)
+  return { files, asked, end: () => { server.close(), server.closeAllConnections() } }
+}
+const info_url = '/latest/download/update.txt', zip_url = (version) => `/download/v${version}/modelkettle-${version}.zip`
+// The ZIP of a release, as scripts/release.mjs makes it.
+const zip_of = (version, licenses = 1, behaves = '') => {
+  const from = path.join(folder, 'release ' + version), zip = from + '.zip'
+  fs.mkdirSync(from + '/licenses', { recursive: true })
+  fs.copyFileSync(fake, path.join(from, 'modelkettle.exe'))
+  if (behaves) fs.writeFileSync(from + '/behaves', behaves)
+  for (let i = 0; i < licenses; i++) fs.writeFileSync(from + `/licenses/${i}.txt`, 'x')
+  execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-a', '-cf', zip, '-C', from, '.'])
+  return fs.readFileSync(zip)
+}
+
+const for_ever = (response) => {
+  const more = setInterval(() => response.write(Buffer.alloc(100_000, 'x')), 10)
+  response.on('close', () => clearInterval(more))
+}
+// Each case: what is wrong, the signed file, the ZIP, and how many questions the server gets.
+const no_release_is_installed = async (cases) => {
+  const server = await release_server(), { files, asked } = server, client = new Client(program)
+  await client.transcribe(wav, fields)
+  const { pid } = client.service
+  for (const [what, info, content, questions] of cases) {
+    files[info_url] = info
+    for (const version of ['0.0.9', '0.1.0', '0.2.0', '0.3.0']) files[zip_url(version)] = content
+    asked.length = 0
+    // The next look comes at once.
+    fs.rmSync(path.join(home, 'update.txt'), { force: true })
+    await until(what + ': the server is asked', () => asked.length >= questions)
+    const begun = Date.now()
+    await until(what + ': the look is over', () => fs.readdirSync(versions).length === 1 && asked.length === questions)
+    assert(Date.now() - begun < 5000, what + ': it stops at the size of the signed file')
+    await sleep(1500)
+    assert.equal(asked.length, questions, what)
+    assert.deepEqual(fs.readdirSync(versions), ['0.1.0'], what)
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    assert.equal(client.service.pid, pid, what)
+  }
+  assert(events('failed').every((line) => line.while === 'update'))
+  return { ...server, client }
+}
 
 // The fake worker looks only at the language.
 const silence = (seconds) => {
@@ -619,11 +676,12 @@ const tests = {
   async 'a job that runs in a change gets its text'() {
     const client = new Client(program), other = new Client(program)
     await client.transcribe(wav, fields)
-    const { pid } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower' })
+    other.service = client.service
+    const { pid, url } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower' })
     let done = false
     job.then(() => { done = true })
     add_version('0.2.0')
-    await until('the newer version has the address', () => version_now() === '0.2.0')
+    for (const end = Date.now() + 15_000; (await fetch(url + '/v1/service?nonce=1')).status !== 503; await sleep(50)) assert(Date.now() < end, 'the old service sends apps away')
     assert.equal((await other.transcribe(wav, fields)).text, 'verbatim')
     assert(!done && other.service.pid !== pid, 'the new service works next to the old one')
     assert.equal((await job).text, 'verbatim')
@@ -652,7 +710,8 @@ const tests = {
     }
     end.abort()
     await Promise.all(apps)
-    assert.equal(events('start').length, count + 1, 'no change started a third service')
+    const starts = events('start').map(({ version }) => version)
+    assert.equal(new Set(starts).size, starts.length, 'no version started two times')
     console.log(`${count} changes, ${jobs} jobs`)
   },
   async 'a newer version that is no good is never used'() {
@@ -677,23 +736,38 @@ const tests = {
     await crash()
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
   },
+  async 'a version that failed never starts before the one that it failed next to'() {
+    // The app only holds the model, so this version has no good job yet.
+    const app = await holder()
+    add_version('0.2.0', 'no job')
+    await until('0.2.0 has failed', () => has('0.2.0', 'failed'))
+    await app.end()
+    await crash()
+    assert.equal(JSON.parse(await connect()).version, '0.1.0')
+  },
   async 'a newer version that is slower here waits for the next start'() {
     await share()
-    const client = new Client(program)
+    const app = await holder(), client = new Client(program)
     const device = async () => (await client.transcribe(wav, fields)).service.device
-    assert.equal(await device(), 'cuda')
+    // On a busy computer the processor does the first jobs.
+    const comes = async (name) => { for (const end = Date.now() + 15_000; await device() !== name; await sleep(100)) assert(Date.now() < end, name) }
+    await comes('cuda')
     for (const [version, behaves] of [['0.2.0', 'no cuda'], ['0.3.0', 'full']]) {
       const { pid } = running(), before = events('change').length
       add_version(version, behaves)
       await until(version + ' did a job', () => has(version, 'works'))
       await until('it is tried again a day later', () => events('change').length === before + 2)
+      // A day has 5 seconds here.
+      await sleep(3000)
+      assert.equal(events('change').length, before + 2, 'only once a day')
       assert.equal(await device(), behaves === 'full' ? 'vulkan' : 'cuda')
       assert.equal(running().pid, pid)
       assert(!has(version, 'failed'))
       await crash()
       assert.equal(JSON.parse(await connect()).version, version, 'nobody else has the card now')
-      if (behaves === 'no cuda') assert.equal(await device(), 'vulkan')
+      if (behaves === 'no cuda') await comes('vulkan')
     }
+    await app.end()
   },
   async 'after a crash in a change there is one service'() {
     const client = new Client(program), starts = (version) => events('start').filter((line) => line.version === version)
@@ -713,13 +787,111 @@ const tests = {
     process.kill(starts('0.3.0')[0].pid)
     await until('0.3.0 has failed', () => has('0.3.0', 'failed'))
     assert.equal(JSON.parse(await connect()).pid, pid)
+    // It crashes in the moment when it writes its address.
+    add_version('0.3.1')
+    for (const end = Date.now() + 10_000; version_now() !== '0.3.1';) assert(Date.now() < end, '0.3.1 has the address')
+    process.kill(running().pid)
+    assert.notEqual(JSON.parse(await connect(program, { timeout: 10_000 })).pid, undefined, 'a service answers')
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     // The new one crashes after it has the address: the next start takes it again.
     await begins('0.4.0')
     await until('0.4.0 has the address', () => version_now() === '0.4.0')
+    await service_ends(pid)
     await crash()
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
     assert.equal(client.service.version, '0.4.0')
     assert.equal(JSON.parse(await connect()).pid, client.service.pid)
+  },
+  async 'a signed release comes by itself, and the server is asked once a day'() {
+    const { files, asked, end } = await release_server(), zip = zip_of('0.2.0')
+    files[info_url] = update_file('0.2.0', zip, privateKey)
+    // A server can have its files at another place, as GitHub does.
+    files[zip_url('0.2.0')] = (response) => response.writeHead(302, { location: '/the.zip' }).end()
+    files['/the.zip'] = zip
+    fs.writeFileSync(path.join(home, 'updates off'), '')
+    const app = await holder(), client = new Client(program)
+    await client.transcribe(wav, fields)
+    fs.rmSync(path.join(home, 'updates off'))
+    for (const end = Date.now() + 3000; Date.now() < end; await sleep(100)) await client.transcribe(wav, fields)
+    assert.deepEqual(asked, [], 'it waits for a minute without a job')
+    const begun = Date.now()
+    await until('the new release has the address', () => version_now() === '0.2.0')
+    assert.deepEqual(asked, [info_url, zip_url('0.2.0'), '/the.zip'])
+    assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.2.0'], 'nothing else is left')
+    assert.deepEqual(Object.keys(files_in(path.join(versions, '0.2.0'))), ['licenses', path.join('licenses', '0.txt'), 'modelkettle.exe', 'works'])
+    // A day has 5 seconds here. The new service does not ask again on the same day.
+    await sleep(11_000)
+    const days = (Date.now() - begun) / 5000, more = asked.slice(3)
+    assert(more.length >= 1 && more.length <= days && more.every((url) => url === info_url), `${more.length} more questions in ${days} days`)
+    await app.end()
+    end()
+  },
+  async 'a signed file that is not right installs nothing'() {
+    const zip = zip_of('0.2.0'), good = update_file('0.2.0', zip, privateKey), other_key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey
+    const { files, asked, client, end } = await no_release_is_installed([
+      ['a wrong signature', good.replace(/.\n$/, (last) => (last[0] === '0' ? '1' : '0') + '\n'), zip, 1],
+      ['another key', update_file('0.2.0', zip, other_key), zip, 1],
+      ['a changed version', good.replace('0.2.0', '0.3.0'), zip, 1],
+      ['no signature', good.slice(0, good.lastIndexOf(' ')) + '\n', zip, 1],
+      ['an older release that is sent again', update_file('0.0.9', zip, privateKey), zip, 1],
+      ['this version', update_file('0.1.0', zip, privateKey), zip, 1],
+      ['no signed file', undefined, zip, 1],
+      ['a signed file without an end', for_ever, zip, 1],
+    ])
+    // An answer that never comes does not stop the next look.
+    files[info_url] = () => {}
+    asked.length = 0
+    fs.rmSync(path.join(home, 'update.txt'))
+    await until('the next look comes', () => asked.length === 2)
+    assert.equal(client.service.pid, running().pid)
+    end()
+  },
+  async 'a ZIP that is not right is not installed'() {
+    const zip = zip_of('0.2.0'), good = update_file('0.2.0', zip, privateKey)
+    const { files, asked, client, end } = await no_release_is_installed([
+      ['another ZIP of the same size', good, Buffer.from(zip).fill(0, 100, 101), 2],
+      ['a longer ZIP', good, Buffer.concat([zip, zip]), 2],
+      ['a ZIP without an end', good, for_ever, 2],
+      ['half a ZIP', good, (response) => { response.writeHead(200, { 'content-length': zip.length }).write(zip.subarray(0, zip.length / 2)), setTimeout(() => response.destroy(), 200) }, 2],
+      ['no ZIP', good, undefined, 2]
+    ])
+    // A good signature, but a program that is no good. It is not loaded a second time.
+    const bad = zip_of('0.1.5', 1, 'no job')
+    files[info_url] = update_file('0.1.5', bad, privateKey), files[zip_url('0.1.5')] = bad
+    asked.length = 0
+    fs.rmSync(path.join(home, 'update.txt'))
+    await until('0.1.5 has failed', () => has('0.1.5', 'failed'))
+    fs.rmSync(path.join(home, 'update.txt'), { force: true })
+    await until('the server is asked again', () => asked.length > 2)
+    await sleep(1500)
+    assert.deepEqual(asked, [info_url, zip_url('0.1.5'), info_url], 'the same release is not loaded again')
+    assert.equal(client.service.pid, running().pid)
+    // The same way with the right files works.
+    files[info_url] = good, files[zip_url('0.2.0')] = zip
+    fs.rmSync(path.join(home, 'update.txt'))
+    await until('the new release has the address', () => version_now() === '0.2.0')
+    end()
+  },
+  async 'no key or updates off: no question to the server'() {
+    const state = async (...words) => (await promisify(execFile)(program, ['updates', ...words])).stdout.trim()
+    const without = await release_server('')
+    without.files[info_url] = 'x'
+    assert.equal(await state(), 'Updates are off: this program has no key to check them.')
+    assert.equal(await state('on'), 'Updates are off: this program has no key to check them.')
+    const { pid } = JSON.parse(await connect())
+    await sleep(4000)
+    assert.deepEqual(without.asked, [], 'a program without a key asks nobody')
+    without.end()
+    await state('off')
+    const { asked, end } = await release_server()
+    assert.equal(await state(), 'Updates are off.')
+    await until('the first service ends', () => { try { return !process.kill(pid, 0) } catch { return true } })
+    await new Client(program).transcribe(wav, fields)
+    await sleep(4000)
+    assert.deepEqual(asked, [], 'updates are off')
+    assert.equal(await state('on'), 'Updates are on.')
+    await until('the server is asked', () => asked.length)
+    end()
   },
   async 'a model stays while an app holds it, and leaves later than the last one'() {
     const apps = [await holder(), await holder()], { pid, url, key } = running()
@@ -762,25 +934,28 @@ const tests = {
     end.abort()
   },
   async 'two apps that install at the same moment make one good copy'() {
-    const files = path.join(path.dirname(program), 'files')
-    fs.mkdirSync(files)
-    for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(files, String(i)), 'x')
+    const { files, end } = await release_server(''), zip = zip_of('0.1.0', 100)
+    files['/app.zip'] = zip, files['/other.zip'] = zip.subarray(1)
+    const url = fs.readFileSync(path.join(home, 'release.txt'), 'utf8').split('\n')[1]
+    process.env.TEMP = process.env.TMP = path.join(folder, 'temporary')
+    fs.mkdirSync(process.env.TEMP)
     for (let round = 0; round < 20; round++) {
-      const home = path.join(folder, 'home ' + round), env = { ...process.env, MODELKETTLE_HOME: home }
-      // Each app unpacks the program into a temporary folder, runs connect and deletes the folder.
-      const lines = await Promise.all(['one', 'two'].map(async (name) => {
-        const temporary = path.join(folder, name + round)
-        fs.cpSync(path.dirname(program), temporary, { recursive: true })
-        const line = await connect(path.join(temporary, 'modelkettle.exe'), { env })
-        fs.rmSync(temporary, { recursive: true })
-        return line
+      const home = process.env.MODELKETTLE_HOME = path.join(folder, 'home ' + round)
+      await assert.rejects(install(url + '/other.zip', sha256(zip)), /not the right release/)
+      assert(!fs.existsSync(home), 'a wrong download changes nothing')
+      const apps = [new Client(), new Client()]
+      await Promise.all(apps.map(async (app) => {
+        await install(url + '/app.zip', sha256(zip))
+        await app.connect()
       }))
-      assert.equal(lines[1], lines[0], 'both apps got the same service')
+      assert.deepEqual(apps[1].service, apps[0].service, 'both apps have the same service')
       assert.deepEqual(fs.readdirSync(path.join(home, 'versions')), ['0.1.0'])
-      assert.equal(fs.readdirSync(path.join(home, 'versions/0.1.0/files')).length, 100)
-      assert.equal(await connect(path.join(home, 'modelkettle.exe'), { env }), lines[0], 'the promised program finds it too')
-      process.kill(JSON.parse(lines[0]).pid)
+      assert.equal(fs.readdirSync(path.join(home, 'versions/0.1.0/licenses')).length, 100)
+      assert.deepEqual(fs.readdirSync(home), ['log.txt', 'modelkettle.exe', 'service.txt', 'versions'])
+      assert.deepEqual(fs.readdirSync(process.env.TEMP), [], 'the temporary folders are gone')
+      process.kill(apps[0].service.pid)
     }
+    end()
   },
   async 'the promised program is the newest one that started'() {
     const same = (version) => fs.statSync(promised).ino === fs.statSync(path.join(versions, version, 'modelkettle.exe')).ino
@@ -791,10 +966,10 @@ const tests = {
     fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/license.rtf'), path.join(broken, 'modelkettle.exe'))
     await crash()
     // An app can use the promised program while it gets a newer one.
-    const old = spawn(promised, ['connect'], { stdio: 'ignore' })
+    const old = once(spawn(promised, ['connect'], { stdio: 'ignore' }), 'exit')
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
     assert(same('0.1.0'), 'a version that does not start never gets the path')
-    await once(old, 'exit')
+    await old
     await crash()
     await connect(next)
     assert(same('0.10.0'))
@@ -812,7 +987,7 @@ const tests = {
       for (const file of files) fs.writeFileSync(path.join(versions, name, file), 'x')
     }
     const app = await holder(), client = new Client(program)
-    add('0.0.1', 'works'), add('0.0.2', 'works'), add('0.0.3', 'works'), add('0.0.4'), add('new-1')
+    add('0.0.1', 'works'), add('0.0.2', 'works'), add('0.0.3', 'works'), add('0.0.4')
     // Somebody runs a program in this one, so Windows does not delete it.
     fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), path.join(versions, '0.0.1/modelkettle.exe'))
     const other = spawn(path.join(versions, '0.0.1/modelkettle.exe'), ['modelkettle' + process.pid], { stdio: 'ignore' })
@@ -820,7 +995,7 @@ const tests = {
     fs.rmSync(path.join(folder, 'cuda'), { recursive: true })
     const older = path.join(home, 'cuda/b1'), gone = path.join(home, 'cuda/b2')
     fs.mkdirSync(older), fs.mkdirSync(gone)
-    for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll', cuda_file('cublas64_12.dll.wrong')]) fs.writeFileSync(file, 'x')
+    for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll']) fs.writeFileSync(file, 'x')
     fs.linkSync(older + '/shared.dll', path.join(folder, 'the file of the app.dll'))
     const before = Object.keys(files_in(home)).filter((name) => !name.startsWith('hub'))
     const left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
@@ -831,8 +1006,8 @@ const tests = {
     await sleep(3000)
     assert.deepEqual(left(), before, 'a version removes nothing on its first day')
     await until('the old versions are gone', () => !fs.existsSync(path.join(versions, '0.0.2')) && !fs.existsSync(gone))
-    const rest = fs.readdirSync(versions).filter((name) => !['0.0.3', '0.1.0'].includes(name))
-    assert(rest.length === 1 && rest[0].startsWith('old-'), 'the last two that work stay, and what is left of another one has no version')
+    assert.deepEqual(fs.readdirSync(versions), ['0.0.1', '0.0.3', '0.1.0'], 'the last two that work stay')
+    assert.deepEqual(fs.readdirSync(path.join(versions, '0.0.1')), ['modelkettle.exe'], 'what is left of another one does not count as good')
     assert.deepEqual(fs.readdirSync(older), ['shared.dll'], 'a file that an app still has stays')
     assert.deepEqual(fs.readdirSync(cuda_file('')).sort(), cuda.map(([name]) => name).sort(), 'the files of this version stay')
     other.kill()

@@ -19,7 +19,7 @@ add one).
 | `cmake/` | `downloads.cmake`: every download with version and SHA-256. `ggml.cmake`: the card and processor libraries. |
 | `tests/` | Tests that run without a model and without a card. `modelkettle-fake.exe` is the real front with a fake worker. |
 | `examples/` | `client.mjs`: the rules for apps in code. The tests use it too. |
-| `scripts/` | `build.mjs`: configure, build, test, install. |
+| `scripts/` | `build.mjs`: configure, build, test, install. `release.mjs`: makes and tests a release, publishes nothing. `update.mjs`: the signed file. |
 | `docs/` | Contract, decisions, plans. |
 
 A new engine gets its own folder in `engines/` and speaks the protocol in `engines/crispasr/worker.h`. A new card or
@@ -49,8 +49,10 @@ files.
 - `GGML_VK_DISABLE_COOPMAT2=1` is set in the front, because a worker can not set it for its own card library.
 - A worker is a child of the front and never outlives it.
 - A change of what apps see is a change of `docs/contract.md` in the same commit.
-- An old `connect` must be able to start a new service. So a change of the files in `.modelkettle` or of the command
-  line needs a new folder name.
+- An old `connect` must be able to start a new service, and an old service must be able to start a new one next to itself
+  (`serve <handle> <model> <device> …`). So a change of the files in `.modelkettle` or of the command line needs a new folder
+  name.
+- The private key for releases is never in this repo, on GitHub or in a log.
 
 ## Rules for the repo
 

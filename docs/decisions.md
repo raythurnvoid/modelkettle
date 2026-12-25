@@ -603,3 +603,28 @@ The same connection tells the app what the next job runs on.
 holds, the card memory (about 630 MiB) is used all day, as it is with the app's own copy.
 
 **What would change it:** many apps that hold different models, so that the card is full of models that nobody uses.
+
+## 14. Updates need our signature
+
+**Chosen:** each release has a small file `update.txt` with the version, the SHA-256 and the size of the ZIP, and a signature
+over them (ECDSA P-256). The program has the public key in it. The service takes a release only when the signature is good
+and the version is above its own. Windows checks the signature and downloads the files (`curl.exe`, `tar.exe`), so the
+program needs no new library.
+
+**The case:** somebody gets into the account that has the releases. With HTTPS and a hash alone they can run a program on
+the computer of each user within a day. With the signature they also need the private key, and that one is never in the
+account.
+
+| Way | Problem |
+|---|---|
+| HTTPS and a hash next to the ZIP | Who can change the ZIP can change the hash |
+| A certificate that Windows knows (Authenticode) | Costs money each year. It would also help against Smart App Control ([decision 10](#10-one-program-for-all-apps-and-it-changes-to-a-newer-version-by-itself)) |
+| No updates by the program itself, only by the apps | A security fix waits until the user opens an app that knows the new version |
+
+**What it does not do.** Who controls the network cannot install anything, but can hide a new version. A program of the same
+user can put any file into `.modelkettle`, but it can also change the user's other programs. Who has the private key and the
+account can run a program on each computer.
+
+**Without a key** the program never asks for updates. That is the state today. A test shows it.
+
+**What would change it:** a certificate that we need anyway for Smart App Control.

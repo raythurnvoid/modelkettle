@@ -20,26 +20,23 @@ std::filesystem::path home_folder();
 // Others can read it, but not change or delete it. It is gone when the service ends, also after a crash.
 // Only this user can read it.
 // take: for as long as this program runs. False when another service has it. read: empty when no service has written it.
-// share: from the older service that started this one. Both have it then, until one of them ends or leaves it.
+// share: from the older service that started this one. Then both have it.
 bool take_address(const std::filesystem::path& home);
+std::string address_handle();
 void share_address(const std::string& handle);
-void leave_address();
 void write_address(const std::string& line);
 std::string read_address(const std::filesystem::path& home);
 
 // True when this program has administrator rights, and others of this user do not.
 bool has_high_rights();
-// Starts the service in its home folder, with the settings of the user and not of this program. It does not hold on to
-// this program. Null when Windows cannot start it.
-// `models`: for a newer service next to this one. It also gets the address of this one, and these words.
-void* start_service(const std::filesystem::path& program, const std::filesystem::path& home, const std::string& models = {});
+// Starts a program in this folder, with the settings of the user and not of this program. It does not hold on to this program.
+// Null when Windows cannot start it. `words`: the rest of its command line. `share`: it gets the address of this service too.
+void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder, bool share = false);
 // Nothing while it runs.
 std::optional<int> exit_code(void* service);
 void end_service(void* service);
 // Ends the process with this number, when its program is in a folder in `folder`.
 void end_process(unsigned long number, const std::filesystem::path& folder);
-// The same for all processes.
-void end_processes(const std::filesystem::path& folder);
 
 // Puts `program` into the list of installed apps of this user, or takes it out. The system runs `<program> remove` to remove it.
 void list_app(const std::string& name, const std::string& version, const std::filesystem::path& program);
@@ -52,6 +49,8 @@ std::shared_ptr<void> hold_file(const std::filesystem::path& file);
 // The SHA-256 of a held file, as lower case hex.
 std::string sha256_of(void* file);
 
+// True when the owner of this key signed the text (ECDSA P-256 with SHA-256). Signature and key are two numbers each, as hex.
+bool is_signed(const std::string& text, const std::string& signature, const std::string& key);
 // Random bytes for a key, and the HMAC-SHA256 of a text. Both as lower case hex.
 std::string random_hex(std::size_t bytes);
 std::string hmac_sha256(const std::string& key, const std::string& text);

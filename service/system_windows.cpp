@@ -1,7 +1,6 @@
 #include "system.h"
 #include <windows.h>
 #include <bcrypt.h>
-#include <psapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <userenv.h>
@@ -67,9 +66,9 @@ bool take_address(const std::filesystem::path& home) {
   return false;
 }
 
-void share_address(const std::string& handle) { address = reinterpret_cast<HANDLE>(std::stoull(handle)); }
+std::string address_handle() { return std::to_string(reinterpret_cast<std::uintptr_t>(address)); }
 
-void leave_address() { CloseHandle(address); }
+void share_address(const std::string& handle) { address = reinterpret_cast<HANDLE>(std::stoull(handle)); }
 
 void write_address(const std::string& line) {
   DWORD done = 0;
@@ -97,9 +96,8 @@ bool has_high_rights() {
   return *GetSidSubAuthority(reinterpret_cast<TOKEN_MANDATORY_LABEL*>(label)->Label.Sid, 0) > SECURITY_MANDATORY_MEDIUM_RID;
 }
 
-void* start_service(const std::filesystem::path& program, const std::filesystem::path& home, const std::string& models) {
-  auto line = L"\"" + program.wstring() + L"\" serve";
-  if (!models.empty()) line += L' ' + std::to_wstring(reinterpret_cast<std::uintptr_t>(address)) + std::wstring(models.begin(), models.end());
+void* start_program(const std::filesystem::path& program, const std::string& words, const std::filesystem::path& folder, bool share) {
+  auto line = L"\"" + program.wstring() + L"\" " + std::wstring(words.begin(), words.end());
   // An app can have settings for a card library or a model folder of its own.
   void* settings = nullptr;
   check(CreateEnvironmentBlock(&settings, GetCurrentProcessToken(), FALSE), "The settings of the user were not read");
@@ -112,7 +110,7 @@ void* start_service(const std::filesystem::path& program, const std::filesystem:
   start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
   check(InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size), "The start was not prepared");
   const std::unique_ptr<_PROC_THREAD_ATTRIBUTE_LIST, decltype(&DeleteProcThreadAttributeList)> free_list(start.lpAttributeList, DeleteProcThreadAttributeList);
-  if (!models.empty())
+  if (share)
     check(SetHandleInformation(address, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) &&
         UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &address, sizeof(address), nullptr, nullptr), "The address was not shared");
   // It gets no other handles: else the app waits for the output of `connect` until the service ends.
@@ -120,7 +118,7 @@ void* start_service(const std::filesystem::path& program, const std::filesystem:
   // It gets normal priority: else it has the low one of an app that works in the background.
   // It gets our error mode: else Windows shows a window when a library is missing, and the program waits for a click.
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, !models.empty(), CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, settings, home.c_str(),
+  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, share, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, settings, folder.c_str(),
       &start.StartupInfo, &info)) return nullptr;
   CloseHandle(info.hThread);
   return info.hProcess;
@@ -144,14 +142,6 @@ void end_process(unsigned long number, const std::filesystem::path& folder) {
       std::filesystem::equivalent(std::filesystem::path(program.substr(0, size)).parent_path().parent_path(), folder, error))
     TerminateProcess(process, 1);
   CloseHandle(process);
-}
-
-void end_processes(const std::filesystem::path& folder) {
-  std::vector<DWORD> numbers(1 << 16);
-  DWORD size = 0;
-  EnumProcesses(numbers.data(), static_cast<DWORD>(numbers.size() * sizeof(DWORD)), &size);
-  numbers.resize(size / sizeof(DWORD));
-  for (const auto number : numbers) end_process(number, folder);
 }
 
 void list_app(const std::string& name, const std::string& version, const std::filesystem::path& program) {
@@ -189,6 +179,22 @@ std::string sha256_of(void* file) {
   ok = ok && BCryptFinishHash(hash, result.data(), static_cast<ULONG>(result.size()), 0) == 0;
   if (hash) BCryptDestroyHash(hash);
   return ok ? hex(result) : "";
+}
+
+bool is_signed(const std::string& text, const std::string& signature, const std::string& key) {
+  const auto bytes = [](const std::string& text) {
+    std::vector<unsigned char> all;
+    for (std::size_t i = 0; i < text.size(); i += 2) all.push_back(static_cast<unsigned char>(std::stoi(text.substr(i, 2), nullptr, 16)));
+    return all;
+  };
+  // Windows wants "ECS1" and the length of a number before the key.
+  auto point = bytes("4543533120000000" + key), proof = bytes(signature), hash = std::vector<unsigned char>(32);
+  BCRYPT_KEY_HANDLE handle = nullptr;
+  const bool good = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(text.data())), static_cast<ULONG>(text.size()), hash.data(), 32) == 0 &&
+      BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, nullptr, BCRYPT_ECCPUBLIC_BLOB, &handle, point.data(), static_cast<ULONG>(point.size()), 0) == 0 &&
+      BCryptVerifySignature(handle, nullptr, hash.data(), 32, proof.data(), static_cast<ULONG>(proof.size()), 0) == 0;
+  if (handle) BCryptDestroyKey(handle);
+  return good;
 }
 
 std::string random_hex(std::size_t bytes) {

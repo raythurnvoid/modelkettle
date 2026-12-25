@@ -1,6 +1,6 @@
 #include "child.h"
 #include "json.h"
-#include "release.h"
+#include "upkeep.h"
 #include "worker.h"
 #include <atomic>
 #include <cstdlib>
@@ -41,11 +41,11 @@ const std::vector<CardFile> cuda_files{
     {"cublasLt64_12.dll", 5, "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"},
     {"cudart64_12.dll", 4, "04efaf080f5a3e74e1c29d1ca6a48569382cbbcd324e8d59d2b83ef21c039f00"}};
 
-// A test writes these values into its home folder: the name in the Windows list.
+// A test writes these values into its home folder, one in each line.
 Release release(const std::filesystem::path& home) {
   Release values;
   std::ifstream file(home / "release.txt");
-  std::getline(file, values.entry);
+  std::getline(std::getline(std::getline(file, values.entry), values.address), values.key);
   return values;
 }
 

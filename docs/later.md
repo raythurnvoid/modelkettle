@@ -28,6 +28,13 @@ for word lists, and a new copy in place of a damaged one.
 | Copy an older version not at all when a newer one works here | Only an app that ships its own copy does this. The copy goes away again a day later |
 | After a change, wait up to 30 days for the CUDA files of the new version | The old version goes on as long as it runs. After the next start the new one uses Vulkan until an app shares the new files |
 | Delete a CUDA file of this version that no app has any more | It takes up to 1.4 GB, and the service uses it for the other apps. It goes with the next version that needs other files, or with modelkettle |
+| **Updates** | |
+| Notice that somebody hides a new release | A person who controls the network can keep a user on the old version. Nothing else happens |
+| A message before a change, or a window about updates | The user sees the version only in the Windows list of installed apps |
+| Look for a paid internet connection | A release takes 23 MB of it |
+| The proxy of a company network | The download fails, and the apps bring newer versions |
+| Delete a copy that ended in the middle, for example when the power goes off | Up to 70 MB stay until modelkettle is removed |
+| An own limit for the size of a download | `curl.exe` has one. Before its version 8.4 it works only when the server tells the size, and then the limit of ten minutes ends it |
 | **Apps** | |
 | Ask for a proof every 2 seconds while waiting for a job | An app notices a service that hangs only at its next job |
 | After a lost connection, send one sound at a time to find the bad one | A good sound can be lost two times because of a bad one. The app keeps it and tells the user |
@@ -46,7 +53,6 @@ for word lists, and a new copy in place of a damaged one.
 | **Models** | |
 | Remove model files that no app uses, after 30 days | An app that is removed without deleting its name in `.modelkettle/hub` leaves the file on the disk (367 MB) |
 | Let apps delete a file while it is loaded | The app must try again later. Then the file is always the one that was checked, also when a worker starts again |
-| Remove CUDA files that no app uses | An app that is removed leaves its files in `.modelkettle/cuda` (1.39 GB). The user can delete this folder when no app holds a model |
 | Remember which files were checked | The check runs at each load, next to the load |
 | Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
 | Make the unused reserve of the engine smaller | For each loaded model, Windows promises 631 MiB to the engine, which uses less than 0.1 MiB of them. The rest takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |

@@ -44,6 +44,10 @@ if(BUILD_TESTING)
   add_test(NAME engine COMMAND engine-tests)
   set_tests_properties(engine PROPERTIES TIMEOUT 60)
 
+  # There is no key yet, so this program never updates itself. The first release with a key changes this test.
+  add_test(NAME no-key COMMAND modelkettle updates on)
+  set_tests_properties(no-key PROPERTIES PASS_REGULAR_EXPRESSION "has no key" ENVIRONMENT "MODELKETTLE_HOME=${CMAKE_BINARY_DIR}/no-key")
+
   # The real front with the fake worker, in two versions. It ends after 6 seconds without a job.
   add_front(modelkettle-fake 0.1.0 tests/fake_worker.cpp)
   add_front(modelkettle-fake-next 0.10.0 tests/fake_worker.cpp)
@@ -52,5 +56,5 @@ if(BUILD_TESTING)
   target_compile_definitions(modelkettle-fake-next PRIVATE UNUSED_SECONDS=6 MINUTE_SECONDS=1 DAY_SECONDS=5)
   find_program(NODE node REQUIRED)
   add_test(NAME service COMMAND ${NODE} ${CMAKE_SOURCE_DIR}/tests/service_tests.mjs $<TARGET_FILE:modelkettle-fake> $<TARGET_FILE:modelkettle-fake-next>)
-  set_tests_properties(service PROPERTIES TIMEOUT 120)
+  set_tests_properties(service PROPERTIES TIMEOUT 300)
 endif()

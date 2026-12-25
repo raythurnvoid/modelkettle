@@ -120,7 +120,7 @@ int connect(const std::filesystem::path& program) {
     if (!service) {
       if (next.empty()) throw std::runtime_error("No version of the service started. The reason can be in log.txt." + problem);
       started = now;
-      service = start_service(next.front() / program.filename(), home);
+      service = start_program(next.front() / program.filename(), "serve", home);
     }
     const auto code = service ? exit_code(service) : 1;
     if (code == another_service) {
