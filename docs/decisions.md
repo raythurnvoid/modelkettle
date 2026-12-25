@@ -453,6 +453,10 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   each second job would start again at once each time. The first draft gave up after two failures until the model left
   the memory. But an app can now hold a model for days, and one bad driver update in the morning would keep its texts
   slow until the evening.
+- After a reset of the driver, the next call of the card library gives an error and the worker ends. With made-up errors in a
+  job of 12 s (second laptop, CUDA and Vulkan), the job took 1.4 to 1.9 s on the processor, with the same text, and the
+  card worked again after 4 to 7 s. A card that hangs cost 9.3 s, and worked again after 12 to 14 s. We never caused a
+  real reset.
 - A program that ends in the middle of a job on the card can make the driver fail. On the second laptop (RTX 2060, driver
   555.97) the driver wrote an error 11 ms after we had ended a service in a job. On 25 December 2026 this was 1 of 10
   such ends, and 0 of about 120 ends without a job. So the service ends a worker only after its job, also when it changes
