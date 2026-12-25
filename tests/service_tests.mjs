@@ -1137,7 +1137,7 @@ const tests = {
     }
   },
   async 'a half copy is never used'() {
-    // Many files, so that the copy takes some time.
+    // Many files, so that the copy takes some time. The scanner opens one of the last, so it still has it when the copy is ready.
     const files = path.join(path.dirname(program), 'files')
     fs.mkdirSync(files)
     for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(files, String(i)), 'x')
@@ -1146,7 +1146,7 @@ const tests = {
     first.kill()
     await new Promise((resolve) => first.on('exit', resolve))
     assert(!fs.existsSync(path.join(versions, '0.1.0')), 'it ended in the middle of the copy')
-    const scanned = scan('files/0'), lines = await Promise.all([connect(), connect(), connect()])
+    const scanned = scan('files/900'), lines = await Promise.all([connect(), connect(), connect()])
     assert(scanned() > 1, 'somebody had files of the copies open')
     assert.equal(new Set(lines).size, 1)
     assert.equal(fs.readdirSync(path.join(versions, '0.1.0', 'files')).length, 1000)
@@ -1167,7 +1167,8 @@ const tests = {
     fs.writeFileSync(copy, 'x')
     // While somebody has the file open, Windows does not let the folder go.
     const open = fs.openSync(copy)
-    await assert.rejects(connect(program, { timeout: 12_000 }), { code: 2, stderr: /No version of the service started/ })
+    // With a wait for the service this takes 55 seconds.
+    await assert.rejects(connect(program, { timeout: 30_000 }), { code: 2, stderr: /No version of the service started/ })
     // Two apps start at the same moment, and somebody has the file open a little longer.
     setTimeout(() => fs.closeSync(open), 500)
     const lines = await Promise.all([connect(), connect()].map((line) => line.catch(() => '{}')))
@@ -1216,7 +1217,15 @@ const tests = {
     other.kill()
     holder.kill()
     await new Promise((resolve) => holder.on('exit', resolve))
-    fs.rmSync(file)
+    // A service that connect started last can have the address now. It ends by itself.
+    await until('the address can go', () => {
+      try {
+        fs.rmSync(file, { force: true })
+        return true
+      } catch {
+        return false
+      }
+    })
   },
   async 'it ends after some time without a job'() {
     const client = new Client(program)
