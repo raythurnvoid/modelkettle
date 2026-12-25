@@ -517,7 +517,9 @@ const tests = {
     assert.equal((await client.transcribe(wav, { ...list, hotwords: 'Rossi, Inc\nZoë', hotwords_mode: 'checked' })).text, 'checked Rossi, Inc\nZoë')
     // A web form sends two bytes for each new line. They count as one.
     const long = 'x\n'.repeat(128_000)
-    assert.equal((await client.transcribe(silence(30), { ...list, hotwords: long })).text, long.replaceAll('\n', ','))
+    const { text } = await client.transcribe(silence(30), { ...list, hotwords: long })
+    // Not assert.equal: when it fails, it takes many GB of memory for a text with so many lines.
+    assert(text === long.replaceAll('\n', ','), 'the whole list goes to the worker')
   },
   async 'a field or value that the service cannot use is refused'() {
     const client = new Client(program), other = add_model('other.gguf', 'other')
