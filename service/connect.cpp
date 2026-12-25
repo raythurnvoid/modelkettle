@@ -48,24 +48,24 @@ std::string install(const std::filesystem::path& program, const std::filesystem:
 }
 
 // The same as install(), when the copy that is there has a file that is not the one of this program: a virus scanner took it,
-// or the power went off. False when the copy is good or in use.
-bool replace_damaged(const std::filesystem::path& program, const std::filesystem::path& versions) {
+// or the power went off. A good copy and one in use stay.
+std::string replace_damaged(const std::filesystem::path& program, const std::filesystem::path& versions) {
   const auto place = versions / MODELKETTLE_VERSION, old = versions / ("old-" + random_hex(8));
   const auto hash = [](const std::filesystem::path& path) {
     const auto file = hold_file(path);
     return file ? sha256_of(file.get()) : "";
   };
+  // Nobody can move the folder while another app reads it. The next app then finds a good copy.
+  const auto turn = take_turn();
   std::error_code error;
   bool good = true;
   for (const auto& file : std::filesystem::recursive_directory_iterator(program.parent_path(), error))
     good = good && (file.is_directory() || hash(file.path()) == hash(place / file.path().lexically_relative(program.parent_path())));
-  if (good || error) return false;
+  if (good || error) return {};
   std::filesystem::rename(place, old, error);
-  if (error) return false;
   std::filesystem::remove_all(old, error);
   bool copied = false;
-  install(program, versions, copied);
-  return copied;
+  return install(program, versions, copied);
 }
 }
 
@@ -86,8 +86,8 @@ int connect(const std::filesystem::path& program) {
   const auto home = home_folder(), versions = home / "versions";
   // Every program of the user can change the files in `versions`. So nothing starts from there with administrator rights.
   const bool high_rights = has_high_rights();
-  bool copied = false;
-  const auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : install(program, versions, copied);
+  bool copied = false, tried = false;
+  auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : install(program, versions, copied);
   auto next = high_rights ? Versions() : installed(versions);
   void* service = nullptr;
   std::string last;
@@ -121,7 +121,13 @@ int connect(const std::filesystem::path& program) {
       // This version is broken.
       end_service(service);
       service = nullptr;
-      if (next.begin()->second != versions / MODELKETTLE_VERSION || !replace_damaged(program, versions)) next.erase(next.begin());
+      if (tried || next.begin()->second != versions / MODELKETTLE_VERSION) {
+        next.erase(next.begin());
+      } else {
+        // Our own version gets a second try. Only a program that ended by itself can be damaged, not one that is slow.
+        tried = true;
+        if (code) problem += replace_damaged(program, versions);
+      }
     }
   }
   throw std::runtime_error("The service did not answer in time. The reason can be in log.txt.");

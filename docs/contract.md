@@ -28,7 +28,8 @@ and put nothing else in it: `connect` copies the whole folder.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
    complete one in 1 second: send nothing more and run step 1 again. After a right one, send the job at once, over the
-   same connection.
+   same connection. Close the connection yourself after the answer, and do not ask the service to do it
+   (`Connection: close`). Else Windows keeps the port busy on the side of the service, and a later connection can fail.
 3. **Turn off two things in your web library:** sending again by itself (OpenAI libraries: `maxRetries: 0`), because
    each try needs a new step 2, and any proxy for this address. Else the sound can reach another program.
 

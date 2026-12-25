@@ -19,6 +19,7 @@ for word lists, and a new copy in place of a damaged one.
 | Leave out a version that crashed three times, for 24 hours | Each `connect` tries the newest version again. It costs up to 15 seconds when that one is broken |
 | Notice a version that starts, but fails in each job | The apps get errors until a new version comes. We test each version before a release |
 | Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, all jobs run on the processor |
+| Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: 15 minutes after the last job, or days when an app holds a model |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |

@@ -141,7 +141,9 @@ export class Client {
         const { service, agent } = await this.#find()
         sent = true
         const answer = await request(service.url + '/v1/audio/transcriptions',
-          { agent, method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type, connection: 'close' } }, body)
+          { agent, method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type } }, body)
+        // The app ends the connection, not the service. Else Windows keeps the port busy on the side of the service.
+        agent.destroy()
         if (answer.status === 200) return answer.body
         if (answer.status === 429) {
           await sleep(2000, undefined, { signal })

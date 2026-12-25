@@ -512,6 +512,9 @@ sounds like it. So an app sends the names that can come, not a dictionary.
 
 **What would change it:** a test with real names of users where the spotter finds clearly more.
 
+**Added in 0.2:** the checked spotter as a second way (`hotwords_mode=checked`). A dictation app already works with it,
+and its texts must not change when it moves to the service. The simple way stays the default.
+
 ## 13. An open connection keeps a model loaded
 
 **Chosen:** an app that must answer fast after hours without a job opens `GET /v1/hold` and leaves the connection open.

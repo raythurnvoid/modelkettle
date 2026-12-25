@@ -189,6 +189,16 @@ const tests = {
     fake.got_only_proofs(service.key)
     fake.end()
   },
+  async 'the app ends the connection of a job, not the service'() {
+    const client = new Client(program)
+    await client.transcribe(wav, fields)
+    // Windows remembers a connection for some time on the side that ended it.
+    const own = new RegExp(`TCP +${new URL(client.service.url).host} .*TIME_WAIT`, 'g')
+    const ended = () => (execFileSync('netstat.exe', ['-n', '-p', 'tcp'], { encoding: 'utf8' }).match(own) ?? []).length
+    const before = ended()
+    for (let i = 0; i < 5; i++) await client.transcribe(wav, fields)
+    assert.equal(ended(), before)
+  },
   async 'an app leaves out the lines of a hold that it does not know'() {
     const client = new Client(program), devices = [], end = new AbortController(), fake = await listen_as_fake((request, response) => {
       if (request.url.startsWith('/v1/hold')) response.write('{"device":"vulkan"}\n{"later":1}\n')
@@ -539,7 +549,10 @@ const tests = {
     const open = fs.openSync(copy)
     await assert.rejects(connect(program, { timeout: 12_000 }), { code: 2, stderr: /No version of the service started/ })
     fs.closeSync(open)
-    assert.equal(JSON.parse(await connect().catch(() => '{}')).version, '0.1.0', 'the damaged copy is replaced')
+    // Two apps can start at the same moment.
+    const lines = await Promise.all([connect(), connect()].map((line) => line.catch(() => '{}')))
+    assert.equal(JSON.parse(lines[0]).version, '0.1.0', 'the damaged copy is replaced')
+    assert.equal(lines[1], lines[0], 'the other app gets the same service')
     await crash()
     // Windows closes the files of a program a moment after its end.
     await until('the program file is free', () => {

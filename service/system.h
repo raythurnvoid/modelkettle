@@ -35,6 +35,8 @@ void end_service(void* service);
 // Ends the process with this number, when its program is in a folder in `folder`.
 void end_process(unsigned long number, const std::filesystem::path& folder);
 
+// Makes the other programs of this user wait here while it is held. After 20 seconds it goes on in any case.
+std::shared_ptr<void> take_turn();
 // Nobody can change, replace or delete the file while it is held. Null when it is not there or somebody writes it.
 std::shared_ptr<void> hold_file(const std::filesystem::path& file);
 // The SHA-256 of a held file, as lower case hex.
