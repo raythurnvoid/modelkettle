@@ -20,7 +20,10 @@ std::filesystem::path home_folder();
 // Others can read it, but not change or delete it. It is gone when the service ends, also after a crash.
 // Only this user can read it.
 // take: for as long as this program runs. False when another service has it. read: empty when no service has written it.
+// share: from the older service that started this one. Both have it then, until one of them ends or leaves it.
 bool take_address(const std::filesystem::path& home);
+void share_address(const std::string& handle);
+void leave_address();
 void write_address(const std::string& line);
 std::string read_address(const std::filesystem::path& home);
 
@@ -28,7 +31,8 @@ std::string read_address(const std::filesystem::path& home);
 bool has_high_rights();
 // Starts the service in its home folder, with the settings of the user and not of this program. It does not hold on to
 // this program. Null when Windows cannot start it.
-void* start_service(const std::filesystem::path& program, const std::filesystem::path& home);
+// `models`: for a newer service next to this one. It also gets the address of this one, and these words.
+void* start_service(const std::filesystem::path& program, const std::filesystem::path& home, const std::string& models = {});
 // Nothing while it runs.
 std::optional<int> exit_code(void* service);
 void end_service(void* service);
@@ -38,7 +42,7 @@ void end_process(unsigned long number, const std::filesystem::path& folder);
 void end_processes(const std::filesystem::path& folder);
 
 // Puts `program` into the list of installed apps of this user, or takes it out. The system runs `<program> remove` to remove it.
-void list_app(const std::string& name, const std::filesystem::path& program);
+void list_app(const std::string& name, const std::string& version, const std::filesystem::path& program);
 void unlist_app(const std::string& name);
 
 // Makes the other programs of this user wait here while it is held. After 20 seconds it goes on in any case.

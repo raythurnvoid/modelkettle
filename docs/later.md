@@ -16,15 +16,18 @@ for word lists, and a new copy in place of a damaged one.
 | Left out | What happens without it |
 |---|---|
 | **connect** | |
-| Leave out a version that crashed three times, for 24 hours | Each `connect` tries the newest version again. It costs up to 15 seconds when that one is broken |
-| Notice a version that starts, but fails in each job | The apps get errors until a new version comes. We test each version before a release |
+| Leave out a version that crashed three times, for 24 hours | A version that worked and then does not start any more is tried by each `connect`. It costs up to 15 seconds |
+| Notice a version that worked and then fails in each job, for example after a new driver | The apps get errors until a new version comes |
+| When the old service crashes in the middle of a change, use the new one before its card is ready | The apps wait until it is ready. That is some seconds, but at the first start of a card it can be some minutes |
 | Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, all jobs run on the processor |
 | Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: 15 minutes after the last job, or days when an app holds a model |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
 | Use all processors | An app that Windows allows only some processors starts a service with the same limit |
-| Replace an older version while an app holds a model | The newer version waits until the last app lets go. An app that holds a model for days keeps the older one for days. A newer app then leaves out what the older one does not know (error 400) |
+| Copy an older version not at all when a newer one works here | Only an app that ships its own copy does this. The copy goes away again a day later |
+| After a change, wait up to 30 days for the CUDA files of the new version | The old version goes on as long as it runs. After the next start the new one uses Vulkan until an app shares the new files |
+| Delete a CUDA file of this version that no app has any more | It takes up to 1.4 GB, and the service uses it for the other apps. It goes with the next version that needs other files, or with modelkettle |
 | **Apps** | |
 | Ask for a proof every 2 seconds while waiting for a job | An app notices a service that hangs only at its next job |
 | After a lost connection, send one sound at a time to find the bad one | A good sound can be lost two times because of a bad one. The app keeps it and tells the user |

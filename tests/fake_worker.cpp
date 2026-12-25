@@ -57,10 +57,19 @@ void load_engine() {}
 // its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that takes 4 s, "laterepair" tells a repair after the stop and then hangs, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
 // With CUDA it needs 8 s to start for the model file "late...", ends at the start for "crash..." and when "ggml-cuda.dll" is not the
 // right file, and has no room for "full...".
-int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
+// A file `behaves` in the folder of the program makes a version that is no good: "no job" gives an error for each job, "full" has no
+// room on a card, "broken" starts no card, "no cuda" does not start CUDA, "hang" never starts, and "late" needs 3 s.
+int run_worker(const std::string& room, const std::string& card, const std::string& program, int) {
   const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "processor" : name == "b13146" ? "cuda" : name;
   const auto model = std::filesystem::path(room).filename().string();
   binary_pipes();
+  std::string behaves;
+  std::getline(std::ifstream(std::filesystem::path(program) / "behaves"), behaves);
+  if (behaves == "hang") std::this_thread::sleep_for(60s);
+  if (behaves == "late") std::this_thread::sleep_for(3s);
+  if (behaves == "full" && kind != "processor") std::cout << "full\n" << std::flush;
+  if ((behaves == "full" || behaves == "broken") && kind != "processor") return 1;
+  if (behaves == "no cuda" && kind == "cuda") return 1;
   if (kind.starts_with("broken")) {
     if (kind == "broken late") std::this_thread::sleep_for(3s);
     std::cout << "error It is broken.\n" << std::flush;
@@ -105,7 +114,7 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
     if (language == "hang" && kind != "processor") continue;
     if (running.joinable()) running.join();
     stop = false;
-    running = std::thread([&stop, id, language, repair, mode, hotwords, room, kind] {
+    running = std::thread([&stop, behaves, id, language, repair, mode, hotwords, room, kind] {
       if (language == "laterepair" && kind != "processor") {
         while (!stop) std::this_thread::sleep_for(10ms);
         std::cout << "repair " + id + '\n' << std::flush;
@@ -123,6 +132,7 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
       const auto end = std::chrono::steady_clock::now() + (language == "slow" ? 2s : language == "slower" ? 10s : 0s);
       while (std::chrono::steady_clock::now() < end && !stop) std::this_thread::sleep_for(10ms);
       if (stop) std::cout << "stopped " + id + '\n' << std::flush;
+      else if (behaves == "no job") std::cout << "error " + id + " 500 It is broken.\n" << std::flush;
       else if (language == "xx") std::cout << "error " + id + " 400 Unknown language.\n" << std::flush;
       else std::cout << "done " + id + (language == "repeats" && repair == "once" ? " repeats " : " good ") + quote(language == "settings" ? settings() + room : language == "hotwords" ? hotwords : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
       if (language == "last") std::_Exit(0);

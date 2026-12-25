@@ -55,6 +55,8 @@ class Engine {
   std::string device();
   // True when a card needs longer than usual to start. The processor does the jobs until then.
   bool card_starts();
+  // True when the last failure was a card without room.
+  bool full();
 
   // How long a worker can take to answer a job with this many seconds of audio.
   static std::chrono::milliseconds limit(double seconds, bool slow);

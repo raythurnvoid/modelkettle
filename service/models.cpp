@@ -46,7 +46,7 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& ans
       // Once in each run: it reads 1.4 GB.
       broken = [this] { std::call_once(checked_, [this] { check_ = std::async(std::launch::async, [this] { cuda_is_right(true); }); }); };
     }
-    model.reset(new Model{std::move(file), std::move(right), {std::move(workers), report_, std::move(broken)}, Clock::now()});
+    model.reset(new Model{name, std::move(file), std::move(right), {std::move(workers), report_, std::move(broken)}, Clock::now()});
     models_[sha256] = model;
   }
   lock.unlock();
@@ -93,6 +93,17 @@ std::shared_ptr<Engine> Models::hold(const std::string& name, Answer& answer) {
   const auto model = open(name, answer);
   if (!model) return nullptr;
   return {&model->engine, [this, model](Engine*) { used(*model); }};
+}
+
+std::string Models::loaded() {
+  const std::lock_guard lock(mutex_);
+  std::string all;
+  for (const auto& [sha256, model] : models_) {
+    const auto device = model->engine.device();
+    if (device.empty()) return {};
+    all += ' ' + model->name + ' ' + device;
+  }
+  return all;
 }
 
 void Models::wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough) {

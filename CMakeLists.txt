@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(modelkettle VERSION 0.2.0 LANGUAGES C CXX)
+project(modelkettle VERSION 0.3.0 LANGUAGES C CXX)
 # scripts/build.mjs runs all steps. By hand: cmake -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release
 # -DCMAKE_INSTALL_PREFIX=<folder>, then --build, ctest and --install.
 
@@ -47,9 +47,9 @@ if(BUILD_TESTING)
   # The real front with the fake worker, in two versions. It ends after 6 seconds without a job.
   add_front(modelkettle-fake 0.1.0 tests/fake_worker.cpp)
   add_front(modelkettle-fake-next 0.10.0 tests/fake_worker.cpp)
-  # A day has 5 seconds here.
-  target_compile_definitions(modelkettle-fake PRIVATE UNUSED_SECONDS=6 DAY_SECONDS=5)
-  target_compile_definitions(modelkettle-fake-next PRIVATE UNUSED_SECONDS=6 DAY_SECONDS=5)
+  # A minute has 1 second here, and a day has 5.
+  target_compile_definitions(modelkettle-fake PRIVATE UNUSED_SECONDS=6 MINUTE_SECONDS=1 DAY_SECONDS=5)
+  target_compile_definitions(modelkettle-fake-next PRIVATE UNUSED_SECONDS=6 MINUTE_SECONDS=1 DAY_SECONDS=5)
   find_program(NODE node REQUIRED)
   add_test(NAME service COMMAND ${NODE} ${CMAKE_SOURCE_DIR}/tests/service_tests.mjs $<TARGET_FILE:modelkettle-fake> $<TARGET_FILE:modelkettle-fake-next>)
   set_tests_properties(service PROPERTIES TIMEOUT 120)

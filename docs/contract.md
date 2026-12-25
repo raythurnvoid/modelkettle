@@ -1,6 +1,6 @@
 # The contract: how apps share one loaded model
 
-**Draft 0.2. The table in the [README](../README.md) says what works today.**
+**Draft 0.3. The table in the [README](../README.md) says what works today.**
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
@@ -30,7 +30,7 @@ Then:
    and again only when this page says so. It prints one line and ends:
 
    ```json
-   {"contract":"0.2","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
+   {"contract":"0.3","version":"0.3.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
    ```
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command
@@ -52,12 +52,12 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 **What `connect` does, so that no app has to:**
 
 - From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts the
-  newest version. When that one does not start, it takes the next older one. When the copy of its own version
-  does not start and has a damaged or missing file, it makes a new copy. The program at the fixed path is the newest one
-  that has started. (`MODELKETTLE_HOME` names another folder in place of `.modelkettle`, with its full path, for an app that
+  newest version that has done a job on this computer, or without one the newest version. When that one does not start, it
+  takes the next one. When the copy of its own version does not start and has a damaged or missing file, it makes a new
+  copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder in place of `.modelkettle`, with its full path, for an app that
   wants its own service.)
-- When an older service runs, the newer version takes its place as soon as no app holds a model (part 3) and no job runs.
-  Until then your app gets the older one. `version` says which one it is.
+- When an older service runs, your app gets that one at first. `version` says which one it is. The newer version takes over
+  by itself after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
   app. A model leaves the memory 15 minutes after its last job, or after the last app that held it (part 3). The service
@@ -100,7 +100,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. If your app has another
   name of the same file, it can still delete that one, or rename a new file over it. For an update never write into the
   old file.
-- Draft 0.2 loads only files of Kiita Nano. Do not name another model: each job gets 503, for ever.
+- Draft 0.3 loads only files of Kiita Nano. Do not name another model: each job gets 503, for ever.
 
 ### Keep a model loaded
 
@@ -115,8 +115,8 @@ When your app ends or crashes, the system closes the connection. After the last 
   not know:** later versions can send other ones.
 - `"card_starts":true` in such a line: the card is not ready yet and needs longer than 5 seconds. At its very first start
   that can be some minutes (part 6). The processor does the jobs until then, so texts come later.
-- **When the connection ends, the service is gone.** Run `connect` and hold the model again: at once, then every 10
-  seconds.
+- **When the connection ends, the service is gone, or a newer version has taken its place (part 7).** Run `connect` and
+  hold the model again: at once, then every 10 seconds.
 - 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
 - Turn off the time limit of your web library for this one. (`fetch` in Node ends it after 5 minutes.)
 - To free the memory, close the connection.
@@ -237,7 +237,19 @@ with `repair`. When the text is still suspect, show it with a mark.
 
 Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` can be missing.
 
-## 7. Remove it
+## 7. A newer version, and how to remove it
+
+**A change to a newer version does not make a job wait.** When a newer version is there, the service starts it next to
+itself. The new one loads the same models and does a silent test job. Then it gets the address. The old one closes all
+connections that hold a model, does the jobs that it has, and ends. Your app needs no code for this: it runs `connect` as
+always when the service is gone, and finds the loaded model.
+
+- While the new one loads, for some seconds, a job can take up to about a second longer. So this begins after a minute
+  without a job. Without such a minute it begins after a day.
+- When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is never tried
+  again.
+- When the new one would be slower here, the old one goes on too: the card has no room for two copies, or the new one needs
+  CUDA files that no app has shared yet. It is tried again a day later, and the next start of the service takes it.
 
 The user removes "modelkettle" in the Windows list of installed apps. This ends the service and deletes the folder
 `.modelkettle`. The model files in the Hugging Face folder stay. Your app does not remove it when it is removed itself:
@@ -251,9 +263,12 @@ no app has them any more.
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.
 
-**New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, the CUDA files
-of an app, and a newer version that takes over when no app holds a model. An app that knows only 0.1 goes on without a change.
+**New in 0.3:** one program for all apps at a fixed path, and a newer version that takes over while apps hold a model. An app
+that knows only 0.2 goes on without a change.
 
-**Not in draft 0.2:** downloads by the service, text models, live streams, speech output, models with several files,
+**New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, and the CUDA
+files of an app. An app that knows only 0.1 goes on without a change.
+
+**Not in draft 0.3:** downloads by the service, text models, live streams, speech output, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists
 the rules that we left out on purpose.

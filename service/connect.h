@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <string>
 #include <vector>
 
 // The exit code of a service that ends because another one runs.
@@ -7,8 +8,11 @@ constexpr int another_service = 3;
 
 // The number of a version folder. Empty for any other folder.
 std::vector<int> version_of(const std::filesystem::path& folder);
-// The version folders, newest first.
+// The version folders, best first: the newest one that did a job, then the newest one that nobody tried. One that failed in a
+// change comes last (see Upkeep).
 std::vector<std::filesystem::path> installed(const std::filesystem::path& versions);
+// True when the service that wrote this line answers.
+bool is_real(const std::string& line);
 
 // Finds the service of this user, or starts it, and prints its line. `program` is the full path of this program.
 int connect(const std::filesystem::path& program);

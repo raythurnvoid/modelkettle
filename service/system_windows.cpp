@@ -67,8 +67,15 @@ bool take_address(const std::filesystem::path& home) {
   return false;
 }
 
+void share_address(const std::string& handle) { address = reinterpret_cast<HANDLE>(std::stoull(handle)); }
+
+void leave_address() { CloseHandle(address); }
+
 void write_address(const std::string& line) {
   DWORD done = 0;
+  // In a change the line of the other service is here.
+  SetFilePointer(address, 0, nullptr, FILE_BEGIN);
+  SetEndOfFile(address);
   check(WriteFile(address, line.data(), static_cast<DWORD>(line.size()), &done, nullptr), "service.txt was not written");
 }
 
@@ -90,20 +97,31 @@ bool has_high_rights() {
   return *GetSidSubAuthority(reinterpret_cast<TOKEN_MANDATORY_LABEL*>(label)->Label.Sid, 0) > SECURITY_MANDATORY_MEDIUM_RID;
 }
 
-void* start_service(const std::filesystem::path& program, const std::filesystem::path& home) {
+void* start_service(const std::filesystem::path& program, const std::filesystem::path& home, const std::string& models) {
   auto line = L"\"" + program.wstring() + L"\" serve";
+  if (!models.empty()) line += L' ' + std::to_wstring(reinterpret_cast<std::uintptr_t>(address)) + std::wstring(models.begin(), models.end());
   // An app can have settings for a card library or a model folder of its own.
   void* settings = nullptr;
   check(CreateEnvironmentBlock(&settings, GetCurrentProcessToken(), FALSE), "The settings of the user were not read");
   const std::unique_ptr<void, decltype(&DestroyEnvironmentBlock)> free_settings(settings, DestroyEnvironmentBlock);
-  STARTUPINFOW start{sizeof(start)};
+  STARTUPINFOEXW start{{sizeof(start)}};
   PROCESS_INFORMATION info{};
-  // It gets no handles: else the app waits for the output of `connect` until the service ends.
+  SIZE_T size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+  std::vector<char> buffer(size);
+  start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+  check(InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size), "The start was not prepared");
+  const std::unique_ptr<_PROC_THREAD_ATTRIBUTE_LIST, decltype(&DeleteProcThreadAttributeList)> free_list(start.lpAttributeList, DeleteProcThreadAttributeList);
+  if (!models.empty())
+    check(SetHandleInformation(address, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) &&
+        UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &address, sizeof(address), nullptr, nullptr), "The address was not shared");
+  // It gets no other handles: else the app waits for the output of `connect` until the service ends.
   // It works in its own folder: else Windows does not let the app delete or move its folder.
   // It gets normal priority: else it has the low one of an app that works in the background.
   // It gets our error mode: else Windows shows a window when a library is missing, and the program waits for a click.
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS, settings, home.c_str(), &start, &info)) return nullptr;
+  if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, !models.empty(), CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, settings, home.c_str(),
+      &start.StartupInfo, &info)) return nullptr;
   CloseHandle(info.hThread);
   return info.hProcess;
 }
@@ -136,13 +154,13 @@ void end_processes(const std::filesystem::path& folder) {
   for (const auto number : numbers) end_process(number, folder);
 }
 
-void list_app(const std::string& name, const std::filesystem::path& program) {
+void list_app(const std::string& name, const std::string& version, const std::filesystem::path& program) {
   const auto key = apps + std::wstring(name.begin(), name.end());
   const auto set = [&](const wchar_t* value, const std::wstring& text) {
     RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), value, REG_SZ, text.c_str(), static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
   };
   set(L"DisplayName", L"modelkettle");
-  set(L"DisplayVersion", L"" MODELKETTLE_VERSION);
+  set(L"DisplayVersion", std::wstring(version.begin(), version.end()));
   // A program cannot delete its own file, so this line does it.
   const auto file = L"\"" + program.wstring() + L"\"";
   set(L"UninstallString", L"cmd.exe /d /c \"" + file + L" remove && del " + file + L" && rd \"" + program.parent_path().wstring() + L"\"\"");

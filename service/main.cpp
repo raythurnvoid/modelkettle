@@ -63,9 +63,13 @@ void write(std::ofstream& log, const std::string& event) {
   log << "{\"at\":\"" << at << "\"," << event.substr(1) << std::endl;
 }
 
-void serve(const std::string& program, std::ofstream& log) {
+// `args` has more than two values when an older service started this one: the handle of its address, and the name and the device
+// of each of its models.
+int serve(const std::vector<std::string>& args, std::ofstream& log) {
+  const std::filesystem::path self = std::u8string(args[0].begin(), args[0].end());
+  const auto version = self.parent_path().filename().string();
+  write(log, "{\"event\":\"start\",\"version\":" + quote(version) + ",\"pid\":" + std::to_string(process_number()) + "}");
   load_engine();
-  const std::filesystem::path self = std::u8string(program.begin(), program.end());
   httplib::Server server;
   server.set_tcp_nodelay(true);
   // A job holds its thread while it waits. There must always be one for a proof.
@@ -89,19 +93,16 @@ void serve(const std::string& program, std::ofstream& log) {
   // With the first one the engine writes words of the lists to its error output. The second one changes how it checks them.
   _putenv_s("CRISPASR_COHERE_V2_VERIFIED_TRACE", "");
   _putenv_s("CRISPASR_COHERE_V2_VERIFIED_PRESET", "");
-  // The service also ends when an app brings a newer version, but not while an app holds a model or a job runs. A version
-  // that is already here did not start, else it would run now.
-  const auto newest = [] {
-    const auto versions = installed("versions");
-    return versions.empty() ? std::vector<int>() : version_of(versions.front());
-  };
-  const auto known = newest();
   std::mutex log_mutex;
-  Models models(program, [&](const std::string& event) {
+  const auto report = [&](const std::string& event) {
     const std::lock_guard lock(log_mutex);
     write(log, event);
-  });
+  };
+  Models models(args[0], report);
   std::atomic<int> jobs = 0, holds = 0;
+  std::atomic<std::chrono::steady_clock::time_point> last_job = std::chrono::steady_clock::now();
+  // A newer version has the address, and this service ends after its last job.
+  std::atomic<bool> replaced = false;
   std::once_flag worked;
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
@@ -126,7 +127,8 @@ void serve(const std::string& program, std::ofstream& log) {
     auto model = models.hold(request.get_param_value("model"), answer);
     if (!model) return fail(response, answer.status, answer.text, answer.param);
     // Before each call the library looks if the app is still there and if the service ends.
-    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
+    response.set_chunked_content_provider("application/x-ndjson", [&replaced, place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
+      if (replaced) return false;
       const auto device = device_name(model->device());
       const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (model->card_starts() ? ",\"card_starts\":true" : "") + "}\n";
       if (line != last) return sink.write((last = line).data(), line.size());
@@ -175,14 +177,15 @@ void serve(const std::string& program, std::ofstream& log) {
     }
     const auto seconds = static_cast<double>(job.pcm.size()) / 32'000;
     if (seconds > 30) return fail(response, 413, "The audio is longer than 30 seconds.", "file");
-    const std::shared_ptr<void> place(nullptr, [&](void*) { --jobs; });
+    const std::shared_ptr<void> place(nullptr, [&](void*) {
+      last_job = std::chrono::steady_clock::now();
+      --jobs;
+    });
     if (++jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
-    std::call_once(worked, [&] {
-      if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) std::ofstream{works};
-    });
+    std::call_once(worked, [&] { note_good_job(self); });
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
@@ -190,46 +193,64 @@ void serve(const std::string& program, std::ofstream& log) {
         ",\"suspect\":" + (answer.suspect.empty() ? "false" : "true,\"suspect_reason\":" + quote(answer.suspect)) + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
+  // The older service goes on until this one has loaded its models and done a job with each of them.
+  for (std::size_t i = 3; i + 1 < args.size(); i += 2) {
+    const auto speed = [](const std::string& device) { return device == "cuda" ? 2 : device == "vulkan" || device == "metal" ? 1 : 0; };
+    Answer answer;
+    const auto model = models.hold(args[i], answer);
+    while (model && (model->device().empty() || model->card_starts())) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Request silence;
+    silence.pcm.resize(32'000);
+    if (model) answer = models.run(args[i], std::move(silence), [] { return false; });
+    if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
+    const auto here = speed(device_name(answer.device)), there = speed(device_name(args[i + 1]));
+    if (!here && there && !model->full()) throw std::runtime_error("The card does not work with this version.");
+    note_good_job(self);
+    // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
+    if (here < there) return slower_now;
+  }
+
   offer(self);
-  write_address("{\"contract\":\"0.2\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
-      "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n");
+  const auto line = "{\"contract\":\"0.3\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
+      "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n";
+  write_address(line);
   std::thread end([&] {
-    auto next_day = std::chrono::steady_clock::now();
+    Upkeep upkeep(self, line, report);
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
-      if (const auto now = std::chrono::steady_clock::now(); now >= next_day) {
-        next_day = now + a_day;
-        clean_up(self);
-      }
-      const bool old = newest() > known;
+      replaced = replaced || upkeep.look(jobs == 0 && std::chrono::steady_clock::now() >= last_job.load() + a_minute, models.loaded());
       // Two jobs of the same app can be only some milliseconds apart.
-      for (int i = 0; old && i < 500; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(2)))
-        if (jobs == 0 && holds == 0) return true;
+      for (int i = 0; replaced && i < 500; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(2)))
+        if (jobs == 0) return true;
       return false;
     });
     server.stop();
   });
   server.listen_after_bind();
   end.join();
+  return 0;
 }
 
-// `connect` starts it in the home folder, also the `connect` of an older version.
-int serve(const std::string& program) {
-  if (!take_address(std::filesystem::current_path())) return another_service;
-  std::ofstream log("log.txt");
-  write(log, "{\"event\":\"start\",\"version\":\"" MODELKETTLE_VERSION "\",\"pid\":" + std::to_string(process_number()) + "}");
+// `connect` starts it in the home folder, also the `connect` of an older version. An older service does it too.
+int serve(const std::vector<std::string>& args) {
+  const bool change = args.size() > 2;
+  if (change) share_address(args[2]);
+  else if (!take_address(std::filesystem::current_path())) return another_service;
+  // In a change the older service still writes into it.
+  if (!change) std::ofstream("log.txt");
+  std::ofstream log("log.txt", std::ios::app);
   try {
-    serve(program, log);
+    const int code = serve(args, log);
+    write(log, "{\"event\":\"end\",\"pid\":" + std::to_string(process_number()) + "}");
+    return code;
   } catch (const std::exception& error) {
     write(log, "{\"event\":\"error\",\"reason\":" + quote(error.what()) + "}");
     return 2;
   }
-  write(log, "{\"event\":\"end\"}");
-  return 0;
 }
 
 int start(const std::vector<std::string>& args) try {
   if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
-  if (args.size() == 2 && args[1] == "serve") return serve(args[0]);
+  if (args.size() > 1 && args[1] == "serve") return serve(args);
   if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
   if (args.size() == 2 && args[1] == "remove") return uninstall();
   throw std::invalid_argument("Usage: modelkettle connect|remove");

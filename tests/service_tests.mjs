@@ -53,15 +53,15 @@ const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolea
 const until = async (what, done) => {
   for (const end = Date.now() + 15_000; !done(); await sleep(50)) assert(Date.now() < end, what)
 }
-const service_ends = async () => {
-  const { pid } = events('start')[0]
+const service_ends = async (pid = events('start')[0].pid) => {
   await until('the service ends', () => { try { return !process.kill(pid, 0) } catch { return true } })
   return pid
 }
 // Ends the service as a crash does.
 const crash = () => {
-  process.kill(events('start')[0].pid)
-  return service_ends()
+  const { pid } = running()
+  process.kill(pid)
+  return service_ends(pid)
 }
 
 // Another program that holds the model until it is killed. `devices` is what the service told it.
@@ -84,6 +84,21 @@ const files_in = (from) => Object.fromEntries(fs.readdirSync(from, { recursive: 
 const list = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 const registry = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8' }).stdout
 const running = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+// The version of the service. In the middle of a change the file is empty for a moment.
+const version_now = () => {
+  try {
+    return running().version
+  } catch {}
+}
+// Puts a newer version next to the one that runs, as an app or an update does.
+const add_version = (version, behaves = '', from = fake) => {
+  const copy = path.join(versions, 'new-' + version)
+  fs.mkdirSync(copy, { recursive: true })
+  fs.copyFileSync(from, path.join(copy, 'modelkettle.exe'))
+  fs.writeFileSync(path.join(copy, 'behaves'), behaves)
+  fs.renameSync(copy, path.join(versions, version))
+}
+const has = (version, mark) => fs.existsSync(path.join(versions, version, mark))
 
 // The fake worker looks only at the language.
 const silence = (seconds) => {
@@ -555,48 +570,156 @@ const tests = {
     assert.doesNotMatch(text, /TRACE/, 'this one writes words of the lists')
     assert.doesNotMatch(text, /PRESET/, 'this one changes the check of the lists')
   },
-  async 'a newer version starts when no job runs'() {
-    const client = new Client(program)
+  async 'a newer version takes over while an app holds the model'() {
+    const app = await holder(), client = new Client(program)
     await client.transcribe(wav, fields)
-    const { pid, version } = client.service, job = client.transcribe(wav, { ...fields, language: 'slow' })
-    assert.equal(version, '0.1.0')
-    await sleep(300)
-    const newer = connect(next)
-    // The old service sees the newer version, but it still takes jobs until none runs.
-    await sleep(1000)
+    const { pid } = running()
+    // As a text 0.9.0 is higher than 0.10.0.
+    add_version('0.9.0')
+    assert.equal(JSON.parse(await connect(next)).pid, pid, 'the newer app uses the old service at first')
+    await until('the newer version has the address', () => version_now() === '0.10.0')
+    assert.deepEqual(events('start').map(({ version }) => version), ['0.1.0', '0.10.0'])
+    assert.equal(events('ready').length, 2, 'the newer version has loaded the model before')
+    await service_ends(pid)
+    await until('the app holds the model in the new service', () => app.devices.filter((device) => device === 'vulkan').length === 2)
     assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
-    assert.equal((await job).text, 'verbatim')
-    assert.equal(client.service.pid, pid, 'both jobs got their text from the old service')
-    const line = await newer
-    assert.equal(JSON.parse(line).version, '0.10.0')
-    assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.10.0'])
-    // As a text 0.9.0 is higher than 0.10.0. This one has the old program.
-    fs.cpSync(path.join(versions, '0.1.0'), path.join(versions, '0.9.0'), { recursive: true })
-    await sleep(2500)
-    assert(await connect() === line, 'an older version does not end a newer one')
-    await crash()
-    assert.equal(JSON.parse(await connect()).version, '0.10.0')
-  },
-  async 'a newer version waits for the last app that holds a model'() {
-    const app = await holder(), line = await connect()
-    assert(await connect(next) === line, 'the newer app uses the old service')
-    await sleep(2500)
-    assert.equal((await new Client(next).transcribe(wav, fields)).text, 'verbatim')
-    assert(await connect() === line)
+    assert.equal(client.service.version, '0.10.0')
+    assert.equal(JSON.parse(await connect()).version, '0.10.0', 'an older app gets the new one')
+    // A version that nobody tried does not start before one that did a job.
     await app.end()
-    await service_ends()
+    await crash()
+    add_version('0.11.0')
     assert.equal(JSON.parse(await connect()).version, '0.10.0')
   },
-  async 'a newer version that does not start ends the old one only once'() {
-    const { pid } = JSON.parse(await connect()), broken = path.join(versions, '0.11.0')
-    fs.mkdirSync(broken)
-    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/license.rtf'), path.join(broken, 'modelkettle.exe'))
-    await service_ends()
-    const line = await connect()
-    assert.notEqual(JSON.parse(line).pid, pid)
-    assert.equal(JSON.parse(line).version, '0.1.0')
-    await sleep(2500)
-    assert(await connect() === line)
+  async 'a newer version waits for a minute without a job, but only for a day'() {
+    // A minute has 1 second here, and a day has 5.
+    const client = new Client(program), change = async (version) => {
+      const begun = Date.now()
+      add_version(version)
+      await until(version + ' has the address', () => version_now() === version)
+      return Date.now() - begun
+    }
+    // Without a loaded model it cannot try a job.
+    await connect()
+    add_version('0.2.0')
+    await sleep(3000)
+    assert.equal(events('change').length, 0, 'it waits for a model')
+    await client.transcribe(wav, fields)
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    let working = true
+    const jobs = (async () => { while (working) await client.transcribe(wav, fields), await sleep(100) })()
+    await sleep(1000)
+    const busy = await change('0.3.0')
+    working = false
+    await jobs
+    assert(busy > 4500, `a job came all the time, but the change began after ${busy} ms`)
+    const quiet = await change('0.4.0')
+    assert(quiet < 4500, `nobody worked, but the change took ${quiet} ms`)
+  },
+  async 'a job that runs in a change gets its text'() {
+    const client = new Client(program), other = new Client(program)
+    await client.transcribe(wav, fields)
+    const { pid } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower' })
+    let done = false
+    job.then(() => { done = true })
+    add_version('0.2.0')
+    await until('the newer version has the address', () => version_now() === '0.2.0')
+    assert.equal((await other.transcribe(wav, fields)).text, 'verbatim')
+    assert(!done && other.service.pid !== pid, 'the new service works next to the old one')
+    assert.equal((await job).text, 'verbatim')
+    assert.equal(client.service.pid, pid, 'the old service did its last job')
+    await service_ends(pid)
+  },
+  async 'many changes lose no job and never go back'() {
+    // CHANGES=50 is the long run.
+    const count = Number(process.env.CHANGES ?? 12), end = new AbortController()
+    const number = (version) => Number(version.split('.')[2])
+    let jobs = 0
+    const apps = [1, 2].map(async () => {
+      const client = new Client(program)
+      client.hold(model.name, { signal: end.signal }).catch(() => {})
+      for (let last = 0; !end.signal.aborted; await sleep(2200))
+        for (let i = 0; i < 5; i++, jobs++) {
+          const { version } = JSON.parse(await connect())
+          assert(number(version) >= last, `after 0.1.${last} came ${version}`)
+          last = number(version)
+          assert.equal((await client.transcribe(wav, { ...fields, language: i ? 'en' : 'slow' })).text, 'verbatim')
+        }
+    })
+    for (let i = 1; i <= count; i++) {
+      add_version('0.1.' + i)
+      await Promise.race([until('change ' + i, () => version_now() === '0.1.' + i), Promise.all(apps)])
+    }
+    end.abort()
+    await Promise.all(apps)
+    assert.equal(events('start').length, count + 1, 'no change started a third service')
+    console.log(`${count} changes, ${jobs} jobs`)
+  },
+  async 'a newer version that is no good is never used'() {
+    const app = await holder(), client = new Client(program), { pid } = running()
+    await client.transcribe(wav, fields)
+    const windows = path.join(process.env.SystemRoot, 'System32')
+    // No program, one that ends at once, one that fails each job, one that cannot use the card, and one that hangs.
+    const bad = [['0.2.0', '', windows + '/license.rtf'], ['0.3.0', '', windows + '/where.exe'], ['0.4.0', 'no job'], ['0.5.0', 'broken'], ['0.6.0', 'hang']]
+    for (const [version, ...kind] of bad) {
+      add_version(version, ...kind)
+      await until(version + ' has failed', () => has(version, 'failed'))
+      assert(!has(version, 'works'))
+      assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+      assert.equal(client.service.pid, pid)
+    }
+    // More than a day.
+    await sleep(7000)
+    assert.equal(events('change').length, bad.length, 'none is tried a second time')
+    assert.equal(running().pid, pid)
+    assert.equal(app.devices.filter((device) => device === 'vulkan').length, 1, 'the app held the model all the time')
+    await app.end()
+    await crash()
+    assert.equal(JSON.parse(await connect()).version, '0.1.0')
+  },
+  async 'a newer version that is slower here waits for the next start'() {
+    await share()
+    const client = new Client(program)
+    const device = async () => (await client.transcribe(wav, fields)).service.device
+    assert.equal(await device(), 'cuda')
+    for (const [version, behaves] of [['0.2.0', 'no cuda'], ['0.3.0', 'full']]) {
+      const { pid } = running(), before = events('change').length
+      add_version(version, behaves)
+      await until(version + ' did a job', () => has(version, 'works'))
+      await until('it is tried again a day later', () => events('change').length === before + 2)
+      assert.equal(await device(), behaves === 'full' ? 'vulkan' : 'cuda')
+      assert.equal(running().pid, pid)
+      assert(!has(version, 'failed'))
+      await crash()
+      assert.equal(JSON.parse(await connect()).version, version, 'nobody else has the card now')
+      if (behaves === 'no cuda') assert.equal(await device(), 'vulkan')
+    }
+  },
+  async 'after a crash in a change there is one service'() {
+    const client = new Client(program), starts = (version) => events('start').filter((line) => line.version === version)
+    await client.transcribe(wav, fields)
+    const begins = (version) => {
+      add_version(version, 'late')
+      return until(version + ' starts', () => starts(version).length)
+    }
+    // The old one crashes: the new one goes on, and an app waits for it.
+    await begins('0.2.0')
+    process.kill(running().pid)
+    assert.equal(JSON.parse(await connect()).version, '0.2.0')
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    // The new one crashes before it has the address: nothing changes.
+    const { pid } = running()
+    await begins('0.3.0')
+    process.kill(starts('0.3.0')[0].pid)
+    await until('0.3.0 has failed', () => has('0.3.0', 'failed'))
+    assert.equal(JSON.parse(await connect()).pid, pid)
+    // The new one crashes after it has the address: the next start takes it again.
+    await begins('0.4.0')
+    await until('0.4.0 has the address', () => version_now() === '0.4.0')
+    await crash()
+    assert.equal((await client.transcribe(wav, fields)).text, 'verbatim')
+    assert.equal(client.service.version, '0.4.0')
+    assert.equal(JSON.parse(await connect()).pid, client.service.pid)
   },
   async 'a model stays while an app holds it, and leaves later than the last one'() {
     const apps = [await holder(), await holder()], { pid, url, key } = running()
@@ -666,7 +789,7 @@ const tests = {
     const broken = path.join(versions, '0.9.0')
     fs.mkdirSync(broken)
     fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/license.rtf'), path.join(broken, 'modelkettle.exe'))
-    await service_ends()
+    await crash()
     // An app can use the promised program while it gets a newer one.
     const old = spawn(promised, ['connect'], { stdio: 'ignore' })
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
@@ -688,6 +811,7 @@ const tests = {
       fs.mkdirSync(path.join(versions, name), { recursive: true })
       for (const file of files) fs.writeFileSync(path.join(versions, name, file), 'x')
     }
+    const app = await holder(), client = new Client(program)
     add('0.0.1', 'works'), add('0.0.2', 'works'), add('0.0.3', 'works'), add('0.0.4'), add('new-1')
     // Somebody runs a program in this one, so Windows does not delete it.
     fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), path.join(versions, '0.0.1/modelkettle.exe'))
@@ -699,7 +823,7 @@ const tests = {
     for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll', cuda_file('cublas64_12.dll.wrong')]) fs.writeFileSync(file, 'x')
     fs.linkSync(older + '/shared.dll', path.join(folder, 'the file of the app.dll'))
     const before = Object.keys(files_in(home)).filter((name) => !name.startsWith('hub'))
-    const app = await holder(), client = new Client(program), left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
+    const left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
     // A day has 5 seconds here. It begins with the first good job.
     await sleep(7000)
     assert.deepEqual(left(), before, 'a version without a good job removes nothing')

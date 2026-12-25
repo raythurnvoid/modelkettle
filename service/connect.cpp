@@ -17,23 +17,9 @@ std::string value(const std::string& line, const std::string& start) {
   return at == std::string::npos ? std::string() : line.substr(at + start.size(), line.find_first_of("\",}", at + start.size()) - at - start.size());
 }
 
-// True when the service that wrote this line answers. After a power cut the line can be old, and another
-// program can have the port.
-bool is_real(const std::string& line) {
-  const auto port = value(line, "\"url\":\"http://127.0.0.1:"), proof_key = value(line, "\"proof_key\":\"");
-  if (port.empty() || proof_key.empty()) return false;
-  httplib::Client client("127.0.0.1", std::atoi(port.c_str()));
-  client.set_connection_timeout(1s);
-  client.set_max_timeout(1s);
-  const auto nonce = random_hex(16);
-  const auto answer = client.Get("/v1/service?nonce=" + nonce);
-  // A later service can add fields to this answer.
-  return answer && answer->body.find('"' + hmac_sha256(proof_key, nonce) + '"') != std::string::npos;
-}
-
 // Copies the folder of this program to its place in `versions`. Other apps can do the same at this moment, and this
 // program can end in the middle. So the copy gets its name when it is complete. Gives the reason when it did not work.
-std::string install(const std::filesystem::path& program, const std::filesystem::path& versions, bool& copied) {
+std::string install(const std::filesystem::path& program, const std::filesystem::path& versions) {
   const auto place = versions / MODELKETTLE_VERSION;
   if (std::filesystem::exists(place)) return {};
   std::filesystem::create_directories(versions);
@@ -41,8 +27,7 @@ std::string install(const std::filesystem::path& program, const std::filesystem:
   std::error_code error;
   std::filesystem::copy(program.parent_path(), copy, std::filesystem::copy_options::recursive, error);
   if (!error) std::filesystem::rename(copy, place, error);
-  copied = !error;
-  if (copied) return {};
+  if (!error) return {};
   std::error_code ignored;
   std::filesystem::remove_all(copy, ignored);
   return " The program was not copied: " + error.message();
@@ -69,9 +54,21 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
     if (!error) break;
   }
   std::filesystem::remove_all(old, error);
-  bool copied = false;
-  return install(program, versions, copied);
+  return install(program, versions);
 }
+}
+
+// After a power cut the line can be old, and another program can have the port.
+bool is_real(const std::string& line) {
+  const auto port = value(line, "\"url\":\"http://127.0.0.1:"), proof_key = value(line, "\"proof_key\":\"");
+  if (port.empty() || proof_key.empty()) return false;
+  httplib::Client client("127.0.0.1", std::atoi(port.c_str()));
+  client.set_connection_timeout(1s);
+  client.set_max_timeout(1s);
+  const auto nonce = random_hex(16);
+  const auto answer = client.Get("/v1/service?nonce=" + nonce);
+  // A later service can add fields to this answer.
+  return answer && answer->body.find('"' + hmac_sha256(proof_key, nonce) + '"') != std::string::npos;
 }
 
 std::vector<int> version_of(const std::filesystem::path& folder) {
@@ -87,7 +84,10 @@ std::vector<std::filesystem::path> installed(const std::filesystem::path& versio
   std::error_code missing;
   for (const auto& folder : std::filesystem::directory_iterator(versions, missing))
     if (!version_of(folder).empty()) found.push_back(folder);
-  std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return version_of(a) > version_of(b); });
+  const auto order = [](const std::filesystem::path& folder) {
+    return std::pair(std::filesystem::exists(folder / "works") - std::filesystem::exists(folder / "failed"), version_of(folder));
+  };
+  std::sort(found.begin(), found.end(), [&](const auto& a, const auto& b) { return order(a) > order(b); });
   return found;
 }
 
@@ -99,18 +99,16 @@ int connect(const std::filesystem::path& program) {
   // The program at the promised path has no version folder of its own around it. So there is nothing to copy.
   std::error_code missing;
   const bool promised = std::filesystem::equivalent(program.parent_path(), home, missing);
-  bool copied = false, tried = promised;
+  bool tried = promised;
   std::string problem;
   if (high_rights) problem = " This program has administrator rights, so it can only use a service that runs.";
-  else if (!promised) problem = install(program, versions, copied);
+  else if (!promised) problem = install(program, versions);
   auto next = high_rights ? std::vector<std::filesystem::path>() : installed(versions);
   void* service = nullptr;
   std::string last;
   for (auto started = begun, seen = begun; std::chrono::steady_clock::now() < begun + 55s; std::this_thread::sleep_for(50ms)) {
     const auto line = read_address(home);
-    // An older service ends in about a second when it sees the new version, but not when an app holds a model.
-    const bool wait = copied && value(line, "\"version\":\"") != MODELKETTLE_VERSION && std::chrono::steady_clock::now() < begun + 3s;
-    if (!wait && is_real(line)) {
+    if (is_real(line)) {
       std::cout << line << std::flush;
       return 0;
     }

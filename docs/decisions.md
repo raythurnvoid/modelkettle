@@ -471,39 +471,46 @@ does not slow down the screen.
 **What would change it:** a computer where the processor needs longer than the sound is long. Then captions must wait
 for the card.
 
-## 10. The apps bring the program
+## 10. One program for all apps, and it changes to a newer version by itself
 
-**Chosen:** each app ships the same program folder. `connect` copies it to `versions/<x.y.z>/` in the user's home folder
-and starts it there. The service belongs to no app. The newest version wins.
+**Chosen:** modelkettle has its own releases. The first app that needs it gets the ZIP of one release and runs `connect` from
+it. This puts the program into `.modelkettle` in the user's home folder, and all apps use it there, at a path that never
+changes. The service belongs to no app.
 
-**When an older service runs,** it looks once a second if a newer version is there. It ends when no job runs and no app
-holds a model, and the app that brought the newer version starts that one. A version that is already there and did not
-start does not count, so a broken one ends the older one only once.
+**Until 0.2 each app brought a copy** of 70 MB. A security fix then reached the user only with a new version of one of the
+apps, and an app that held a model kept the old service for days.
 
-**When an app updates itself,** it starts again, and only holds the model again a second later. In that second the older
-service must end, else the newer version never gets its turn. So `connect` waits up to 3 seconds for that, but only right
-after it copied its version. When two apps hold a model, the older service goes on until both have let go at the same
-time. No app breaks in that time: a newer app leaves out what the older service does not know.
-
-**Else:**
+**The change to a newer version.** The old service starts the new one next to itself and goes on. The new one loads the same
+models and does a silent job. Then it writes its address over the old one. We looked at four ways:
 
 | Way | Problem |
 |---|---|
-| Own installer for the service | The user must install a second program for a feature they did not ask for |
-| The first app owns it | It ends when the user removes that app |
-| The service updates itself | Needs a server, a signature and a secure download from day one |
+| The old one ends when no app holds a model and no job runs (0.2) | A dictation app holds the model all day, so this never happens |
+| The service tells each app that a new version waits, and the app lets go between two dictations | New code in each app, and an app that does not do it keeps the old version |
+| End the old one in a quiet minute, then start the new one | The service cannot see that a person speaks. A dictation of 20 s without drafts has no job until its end, and then the text waits 2.5 to 3.9 s for the model |
+| **Load the new one first** | Two copies of the model are on the card for some seconds. Without room for two, the change waits |
 
-**Costs:** about 23 MB in each installer, and 70 MB on the disk for each app and for each version. A security fix
-reaches the user only when one of the apps brings a new version. And one app can bring a version that breaks another
-app. So `connect` takes the next older version when the newest one does not start. It does not notice a version that
-starts but fails in each job, so each version needs a test before its release. Phase 3 decides when old versions are
-deleted.
+**Both have the lock during the change.** The new one gets the open file `service.txt` from the old one. So there is no
+moment without a lock, in which a `connect` could start a third service. When the old one crashes, the new one still has
+the lock and goes on. When the new one crashes, the old one writes its address again.
+
+**Which version starts.** A version gets the mark `works` after its first good job, and `failed` when it was no good in a
+change. `connect` takes the newest version with `works` before all others. So a version that nobody tried never takes the place of
+a good one, also when no service runs. A version that starts and then fails in each job is found by the silent job.
+
+**What stays on the disk.** Nothing is deleted before the new version has worked for a day. Then the last two versions that
+worked stay, 70 MB each.
+
+**Costs:** about 25 lines in each app to get the program once ([client.mjs](../examples/client.mjs)). While the new version loads, a job
+takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So the change begins after a
+minute without a job.
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the
-user cannot allow a single one. A public release needs a signature, or the README must say this.
+user cannot allow a single one. A public release needs a signature, or the README must say this. And nothing notices a
+version that writes worse text, so each version needs the test with the real model before its release.
 
-**What would change it:** the service gets its own secure download (phase 3).
+**What would change it:** many cards that have no room for two copies.
 
 ## 11. Apache-2.0
 
