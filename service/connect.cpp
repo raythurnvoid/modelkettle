@@ -46,6 +46,27 @@ std::string install(const std::filesystem::path& program, const std::filesystem:
   std::filesystem::remove_all(copy, ignored);
   return " The program was not copied: " + error.message();
 }
+
+// The same as install(), when the copy that is there has a file that is not the one of this program: a virus scanner took it,
+// or the power went off. False when the copy is good or in use.
+bool replace_damaged(const std::filesystem::path& program, const std::filesystem::path& versions) {
+  const auto place = versions / MODELKETTLE_VERSION, old = versions / ("old-" + random_hex(8));
+  const auto hash = [](const std::filesystem::path& path) {
+    const auto file = hold_file(path);
+    return file ? sha256_of(file.get()) : "";
+  };
+  std::error_code error;
+  bool good = true;
+  for (const auto& file : std::filesystem::recursive_directory_iterator(program.parent_path(), error))
+    good = good && (file.is_directory() || hash(file.path()) == hash(place / file.path().lexically_relative(program.parent_path())));
+  if (good || error) return false;
+  std::filesystem::rename(place, old, error);
+  if (error) return false;
+  std::filesystem::remove_all(old, error);
+  bool copied = false;
+  install(program, versions, copied);
+  return copied;
+}
 }
 
 Versions installed(const std::filesystem::path& versions) {
@@ -100,7 +121,7 @@ int connect(const std::filesystem::path& program) {
       // This version is broken.
       end_service(service);
       service = nullptr;
-      next.erase(next.begin());
+      if (next.begin()->second != versions / MODELKETTLE_VERSION || !replace_damaged(program, versions)) next.erase(next.begin());
     }
   }
   throw std::runtime_error("The service did not answer in time. The reason can be in log.txt.");

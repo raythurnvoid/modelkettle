@@ -189,8 +189,9 @@ two apps, worst 3.9 s).
 old port could get the key from one job and then sign every proof. The second key is never sent.
 
 **What it does not do:** a bad program of the same user can read the keys. That program can read the user's other files
-too. And there is a short moment between the proof and the job. When the service ends just then, and a program of
-another user takes its port, that program gets this one job and the old key.
+too. And an app that opens a second connection for the job has a short moment between the proof and the job. When the
+service ends just then, and a program of another user takes its port, that program gets this one job and the old key. So
+the contract asks for one connection for both.
 
 **What would change it:** a simple way in every language to see which user answers.
 ## 6. A model is a file with a SHA-256
@@ -398,10 +399,12 @@ The card times come from 45 pieces each, the processor times from 2. In another 
 0.2 to 1.2 s, 0.6 to 2.4 s and 1.3 to 4.2 s. The high numbers are from a full computer.
 
 - The processor also helps while a card starts. At the very first start the driver builds its programs. That took up to
-  25 s. After a driver update it does this again (not tested), so we allow a minute.
+  25 s. After a driver update it does this again (not tested), so we allow 10 minutes.
+- A job of 10 s has 7 seconds for its first text. Only when a repair begins, it gets the long time (100 s). The first
+  draft gave that long time to each job that allowed a repair. Then a card that hangs cost a dictation 62 s, not 6.6 s.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- After a failure the card gets a pause of 30 seconds, then 1, 2, 4 … minutes, at most an hour. A good job on the card
+- After a failure the card gets a pause of 30 seconds, then 1, 2, 4 … minutes, up to about an hour. A good job on the card
   sets the pause back. The first draft gave up after two failures until the model left the memory. But an app can now hold
   a model for days, and one bad driver update in the morning would keep its texts slow until the evening.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks

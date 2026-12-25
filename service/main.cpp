@@ -67,8 +67,12 @@ void serve(const std::string& program, std::ofstream& log) {
   server.set_tcp_nodelay(true);
   // A job holds its thread while it waits. There must always be one for a proof.
   server.new_task_queue = [] { return new httplib::ThreadPool(8, 128); };
-  // Else another program can open the same port, and get the sound.
-  server.set_socket_options([](socket_t socket) { httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1); });
+  server.set_socket_options([](socket_t socket) {
+    // Else another program can open the same port, and get the sound.
+    httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+    // Room for a whole job. Else the app waits for room again and again, about 30 ms for 25 s of sound.
+    httplib::set_socket_opt(socket, SOL_SOCKET, SO_RCVBUF, 2 << 20);
+  });
   const int port = server.bind_to_any_port("127.0.0.1");
   if (port < 0) throw std::runtime_error("The port could not be opened.");
 
@@ -78,8 +82,9 @@ void serve(const std::string& program, std::ofstream& log) {
   _putenv_s("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
   // A user can have this one for another program. GGML then loads that library too.
   _putenv_s("GGML_BACKEND_PATH", "");
-  // With this one the engine writes words of the lists to its error output.
+  // With the first one the engine writes words of the lists to its error output. The second one changes how it checks them.
   _putenv_s("CRISPASR_COHERE_V2_VERIFIED_TRACE", "");
+  _putenv_s("CRISPASR_COHERE_V2_VERIFIED_PRESET", "");
   // The service also ends when an app brings a newer version, but not while an app holds a model or a job runs. A version
   // that is already here did not start, else it would run now.
   const auto newest = [] {
@@ -136,11 +141,12 @@ void serve(const std::string& program, std::ofstream& log) {
       const auto value = request.form.get_field(name);
       return value.empty() ? std::string(other) : value;
     };
-    const auto format = field("response_format", "json"), priority = field("priority", "interactive"), words = field("hotwords_mode", "boost"), repair = field("repair", "false");
+    const auto format = field("response_format", "json"), priority = field("priority", "interactive"), repair = field("repair", "false");
     Request job;
     job.mode = field("transcript_mode", "verbatim");
     job.language = field("language", "auto");
     job.hotwords = field("hotwords", "");
+    job.words = field("hotwords_mode", "boost");
     if (format != "json" && format != "verbose_json") return fail(response, 400, "It must be json or verbose_json.", "response_format");
     for (const auto& value : request.form.get_fields("timestamp_granularities[]"))
       if (value != "word" || format == "json") return fail(response, 400, "Only word, with verbose_json.", "timestamp_granularities[]");
@@ -148,11 +154,10 @@ void serve(const std::string& program, std::ofstream& log) {
     else if (priority == "background") job.priority = Priority::background;
     else if (priority != "interactive") return fail(response, 400, "It must be live, interactive or background.", "priority");
     if (job.mode != "verbatim" && job.mode != "clean") return fail(response, 400, "It must be verbatim or clean.", "transcript_mode");
-    if (words == "checked") job.words = Words::checked;
-    else if (words != "boost") return fail(response, 400, "It must be boost or checked.", "hotwords_mode");
+    if (job.words != "boost" && job.words != "checked") return fail(response, 400, "It must be boost or checked.", "hotwords_mode");
     // A web form makes "\r\n" of a new line. In a checked list a comma belongs to its word.
     std::erase(job.hotwords, '\r');
-    if (job.words == Words::boost) std::replace(job.hotwords.begin(), job.hotwords.end(), '\n', ',');
+    if (job.words == "boost") std::replace(job.hotwords.begin(), job.hotwords.end(), '\n', ',');
     if (repair != "true" && repair != "false") return fail(response, 400, "It must be true or false.", "repair");
     job.repair = repair == "true";
     // The pipe to a worker takes 2 MiB at once: 30 s of sound, the language and the list. So nothing waits for a worker that

@@ -171,6 +171,37 @@ const tests = {
     assert.equal(text, 'verbatim')
     fake.end()
   },
+  async 'the key and the sound go only to the program that gave the proof'() {
+    // The service ends after its proof, and another program gets its port.
+    const client = new Client(program), fake = await listen_as_fake((request, response) => {
+      response.writeHead(200, { connection: 'close' }).end(JSON.stringify({ proof: hmac('its key', String(request.url.split('=')[1])) }))
+    })
+    const service = { url: 'http://127.0.0.1:' + fake.port, key: 'a'.repeat(64), proof_key: 'its key' }
+    client.service = service
+    const { text } = await client.transcribe(wav, fields)
+    fake.got_only_proofs(service.key)
+    assert.equal(text, 'verbatim')
+    const other = new Client(program), devices = [], end = new AbortController()
+    other.service = service
+    other.hold(model.name, { signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
+    await until('the app holds the model in the real service', () => devices.at(-1) === 'vulkan')
+    end.abort()
+    fake.got_only_proofs(service.key)
+    fake.end()
+  },
+  async 'an app leaves out the lines of a hold that it does not know'() {
+    const client = new Client(program), devices = [], end = new AbortController(), fake = await listen_as_fake((request, response) => {
+      if (request.url.startsWith('/v1/hold')) response.write('{"device":"vulkan"}\n{"later":1}\n')
+      else response.end(JSON.stringify({ proof: hmac('its key', request.url.split('=')[1]) }))
+    })
+    client.service = { url: 'http://127.0.0.1:' + fake.port, key: 'x', proof_key: 'its key' }
+    client.hold(model.name, { signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
+    await until('the app gets the device', () => devices.length)
+    await sleep(300)
+    assert.deepEqual(devices, ['vulkan'])
+    end.abort()
+    fake.end()
+  },
   async 'a program that never answers does not stop an app'() {
     const client = new Client(program), fake = await listen_as_fake(() => {})
     write_old_address(fake.port)
@@ -378,7 +409,7 @@ const tests = {
     assert.equal((await late).text, 'verbatim')
   },
   async 'the service has the settings of the user, not of the app that started it'() {
-    const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', CRISPASR_COHERE_V2_VERIFIED_TRACE: 'app', HF_HOME: 'app' }, client = new Client(program)
+    const env = { ...process.env, GGML_VK_DISABLE_F16: 'app', GGML_BACKEND_PATH: 'app', CRISPASR_COHERE_V2_VERIFIED_TRACE: 'app', CRISPASR_COHERE_V2_VERIFIED_PRESET: 'app', HF_HOME: 'app' }, client = new Client(program)
     await connect(program, { env })
     assert.doesNotMatch((await client.transcribe(wav, { ...fields, language: 'settings' })).text, /app/)
     await crash()
@@ -389,6 +420,7 @@ const tests = {
     assert.match(text, /F16=app.*HF_HOME=app/)
     assert.doesNotMatch(text, /GGML_BACKEND_PATH/, 'this one can load a wrong library')
     assert.doesNotMatch(text, /TRACE/, 'this one writes words of the lists')
+    assert.doesNotMatch(text, /PRESET/, 'this one changes the check of the lists')
   },
   async 'a newer version starts when no job runs'() {
     const client = new Client(program)
@@ -465,6 +497,14 @@ const tests = {
     assert.notEqual(running().pid, pid)
     await app.end()
   },
+  async 'an app that knows only an old address can hold a model'() {
+    const client = new Client(program), devices = [], end = new AbortController()
+    await client.connect()
+    await crash()
+    client.hold(model.name, { signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
+    await until('the app holds the model in a new service', () => devices.at(-1) === 'vulkan')
+    end.abort()
+  },
   async 'a half copy is never used'() {
     // Many files, so that the copy takes some time.
     const files = path.join(path.dirname(program), 'files')
@@ -489,10 +529,19 @@ const tests = {
     }
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
   },
-  async 'connect tells at once that no version starts'() {
-    fs.mkdirSync(path.join(versions, '0.1.0'), { recursive: true })
-    fs.writeFileSync(path.join(versions, '0.1.0', 'modelkettle.exe'), 'x')
+  async 'a damaged copy is replaced, and connect tells at once when that does not work'() {
+    const copy = path.join(versions, '0.1.0', 'modelkettle.exe')
+    fs.mkdirSync(path.dirname(copy), { recursive: true })
+    fs.writeFileSync(copy, 'x')
+    // While somebody has the file open, Windows does not let the folder go.
+    const open = fs.openSync(copy)
     await assert.rejects(connect(program, { timeout: 5000 }), { code: 2, stderr: /No version of the service started/ })
+    fs.closeSync(open)
+    assert.equal(JSON.parse(await connect().catch(() => '{}')).version, '0.1.0', 'the damaged copy is replaced')
+    await crash()
+    fs.rmSync(copy)
+    await connect()
+    assert.deepEqual(fs.readdirSync(versions), ['0.1.0'], 'nothing of the damaged copies is left')
   },
   async 'a service that hangs is ended, and a slow one is not'() {
     const client = new Client(program)

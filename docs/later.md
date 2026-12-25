@@ -10,15 +10,15 @@ is in the contract only when one of these is true:
 Everything else is here, one line each. A line comes back when a real case shows that it is needed.
 
 **Came back in 0.2**, because a dictation app and a meeting recorder start to use the service: load a model early and keep
-it (now `/v1/hold`), try a broken card again after longer and longer pauses, normal priority for the service, and a second
-way for word lists.
+it (now `/v1/hold`), try a broken card again after longer and longer pauses, normal priority for the service, a second way
+for word lists, and a new copy in place of a damaged one.
 
 | Left out | What happens without it |
 |---|---|
 | **connect** | |
 | Leave out a version that crashed three times, for 24 hours | Each `connect` tries the newest version again. It costs up to 15 seconds when that one is broken |
 | Notice a version that starts, but fails in each job | The apps get errors until a new version comes. We test each version before a release |
-| Repair a damaged version folder (a hash of each file) | The version does not start, and the next older one is used. Without one: the user deletes `.modelkettle` |
+| Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, all jobs run on the processor |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
@@ -49,7 +49,8 @@ way for word lists.
 | **Jobs** | |
 | Sound as 32-bit numbers | An app that has such sound makes 16-bit sound of it first. Nobody measured yet if that changes a text |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
-| A longer time limit for a start with CUDA, and a place where the driver keeps its programs | On a card that is newer than the CUDA files the driver first builds its programs. An app measured 2.5 to 5 minutes. Our limit is one minute, so this must come before CUDA does |
+| A place where the driver keeps the programs of CUDA | On a card that is newer than the CUDA files the driver first builds its programs. An app measured 2.5 to 5 minutes. Our limit is 10 minutes. The driver keeps these programs, but only up to a size that the user can change |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
+| A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then the processor takes it |
 | A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer |
 | A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |

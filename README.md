@@ -62,7 +62,7 @@ A *job* is one piece of sound to turn into text.
 | When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. The service tries the card again after 30 seconds, and after 1, 2, 4 … minutes when it fails again and again |
 | An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
-| Two apps that bring two versions of the program: the newest one wins, as soon as no job runs and no app holds a model. A broken version or a service that hangs is replaced | **works** (Windows) |
+| Two apps that bring two versions of the program: the newest one wins, as soon as no job runs and no app holds a model. A broken version, a damaged copy or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
@@ -97,8 +97,8 @@ terminal 3 | http://127.0.0.1:51947  367 ms on vulkan  |  card: 1,138 MiB in 2 l
 
 A new copy starts with 502 MiB and grows to about 630 MiB with its work.
 
-To remove everything: wait 15 minutes, then delete `.modelkettle` in your home folder and the folders
-`modelkettle-own-…` in the temp folder.
+To remove everything: close the apps that use it, wait 15 minutes, then delete `.modelkettle` in your home folder and
+the folders `modelkettle-own-…` in the temp folder.
 
 ## Use it from an app
 
@@ -137,8 +137,8 @@ client.hold(model, { onDevice: (device) => console.log(device ?? 'the model star
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
-2. Before each job it checks that the program at this address is still the service. Without this check, another program
-   could get the sound.
+2. Before each job it checks that the program at this address is still the service, and it sends the job over the same
+   connection. Without this, another program could get the sound.
 3. When the service is gone, it connects again and sends the sound again. After two lost connections with the same sound
    it gives an error.
 
@@ -163,7 +163,7 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
   its slow answers came faster, and in two smaller tests it was up to twice as fast. But it takes 330 MiB more card
   memory ([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
-  job.
+  job, when no app holds a model.
 
 Why it is built like this, with numbers and the other ways we looked at: [decisions](docs/decisions.md). What we left
 out on purpose: [later](docs/later.md).
@@ -178,9 +178,9 @@ out on purpose: [later](docs/later.md).
   none of 400, both ways. While a render kept the card full and busy, it was 22 of 200 with the shared model (worst 5.6
   s) and 25 of 200 with own copies (worst 4.0 s). In another test the worst one of 2,725 started 8 s late ([decision
   7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
-- After 15 minutes without work the service ends and frees its card memory, when no app holds a model. The next text then comes later: after 2.5 s
-  in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
-  measure it.)
+- After 15 minutes without work the service ends and frees its card memory, when no app holds a model. The next text then
+  comes later: after 2.5 s in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take
+  longer, we did not measure it.)
 - A word list helps, but it is no promise. With 1,000 words in the list, 63 of 71 names were right in our test, and 59
   without a list.
 - Any program of the same user can read the key and use the service. Other users cannot read it.

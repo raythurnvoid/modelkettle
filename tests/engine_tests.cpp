@@ -33,8 +33,9 @@ void report(const std::string& line) {
   const std::lock_guard lock(report_mutex);
   reports += line + "\n";
 }
-Answer ask(Engine& engine, const char* language, Priority priority = Priority::interactive, std::function<bool()> gone = [] { return false; }) {
+Answer ask(Engine& engine, const char* language, Priority priority = Priority::interactive, std::function<bool()> gone = [] { return false; }, bool repair = false) {
   Request request;
+  request.repair = repair;
   request.priority = priority;
   request.language = language;
   request.pcm = std::string(3'200, '\0');
@@ -114,6 +115,7 @@ void no_start() {
   check(ask(alone, "last").status == 200, "a job gets its answer before its worker ends");
   std::this_thread::sleep_for(1s);
   check(ask(alone, "en").status == 200, "a worker that ended without a job starts again");
+  check(ask(alone, "repeats", Priority::background).suspect == "repeats", "the slow processor repairs a text only when the app asks for it");
 }
 
 void hang() {
@@ -128,8 +130,10 @@ void hang() {
     return still.run(std::move(request), [] { return false; }).device;
   });
   Engine engine(workers({"card", "processor"}), report);
+  // A job that asks for a repair too: only the repair can take long.
   const auto asked = std::chrono::steady_clock::now();
-  check(ask(engine, "hang").device == "processor" && std::chrono::steady_clock::now() - asked < 10s, "a card that stands still is left out in time");
+  check(ask(engine, "hang", Priority::live, [] { return false; }, true).device == "processor" && std::chrono::steady_clock::now() - asked < 10s,
+      "a card that stands still is left out in time");
   // Background work gets more time, but nobody waits for it.
   Engine other(workers({"card", "processor"}), report);
   std::thread background([&] { check(ask(other, "hang", Priority::background).device == "processor", "background work goes on after a stand still"); });
@@ -153,6 +157,11 @@ void computer_sleeps() {
   check(ask(engine, ("sleep-" + std::to_string(_getpid())).c_str()).device == "card", "a job goes on after the computer slept");
   check(std::chrono::steady_clock::now() - begun > 6s, "this program was frozen");
   other.join();
+}
+
+void long_repair() {
+  Engine engine(workers({"card", "processor"}), report);
+  check(ask(engine, "repairs", Priority::live, [] { return false; }, true).device == "card", "a repair gets more time than the first text");
 }
 
 void late_card() {
@@ -199,9 +208,10 @@ void back_to_the_card() {
   check(comes_back(engine), "a card is used again when it has room");
   check(comes_back(two), "a broken card does not end the tries of the next one");
   // Two failures with a good job in between can happen in a long day.
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 5; ++i) {
+    const auto begun = std::chrono::steady_clock::now();
     check(ask(engine, "crash").device == "processor", "a job goes on after a crash");
-    check(comes_back(engine), "a card that did a good job after its failure is tried again");
+    check(comes_back(engine) && std::chrono::steady_clock::now() < begun + 2s, "after a good job the pauses are short again");
   }
   std::filesystem::remove(room("full"));
 }
@@ -220,14 +230,18 @@ void longer_pauses() {
 // An app can hold the model for days without a job.
 void without_a_job() {
   std::filesystem::remove(room("full for a while"));
+  std::atomic<int> starts = 0;
+  Engine broken(workers({"ends"}), [&](const std::string& line) { starts += line.find("ready") != std::string::npos; });
   const auto comes_back = [](Engine& engine, const char* card) {
     for (int i = 0; i < 100 && engine.device() != card; ++i) std::this_thread::sleep_for(50ms);
     return engine.device() == card;
   };
-  Engine ends(workers({"card", "processor"}), report), full(workers({"full for a while", "processor"}), report, 200ms);
-  check(ask(ends, "last").device == "card" && ask(full, "en").device == "processor", "both work");
+  Engine ends(workers({"card", "processor"}), report), alone(workers({"processor"}), report), full(workers({"full for a while", "processor"}), report, 200ms);
+  check(ask(ends, "last").device == "card" && ask(alone, "last").device == "processor" && ask(full, "en").device == "processor", "both work");
   std::this_thread::sleep_for(500ms);
   check(comes_back(ends, "card"), "a card worker that ended starts again without a job");
+  check(comes_back(alone, "processor"), "a processor worker too");
+  check(starts <= 2, "a worker that always ends does not start again and again");
   check(full.device() == "processor", "the device of a full card is the processor");
   std::ofstream(room("full for a while")).put('1');
   check(comes_back(full, "full for a while"), "a card that has room again is used without a job");
@@ -242,7 +256,7 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 3) return run_worker(argv[1], argv[2], "", 0);
   std::vector<std::thread> tests;
-  for (const auto test : {queue_and_crash, many_stops, no_start, hang, late_card, looks_full, processor_ends, back_to_the_card, longer_pauses, without_a_job}) tests.emplace_back(test);
+  for (const auto test : {queue_and_crash, many_stops, no_start, hang, long_repair, late_card, looks_full, processor_ends, back_to_the_card, longer_pauses, without_a_job}) tests.emplace_back(test);
   for (auto& test : tests) test.join();
   // Alone, because it freezes all threads.
   computer_sleeps();

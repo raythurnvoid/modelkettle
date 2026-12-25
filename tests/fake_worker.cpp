@@ -25,7 +25,7 @@ void freeze(unsigned long number, bool wakes) {
 
 std::string settings() {
   std::string all;
-  for (const auto name : {"GGML_VK_DISABLE_F16", "GGML_BACKEND_PATH", "CRISPASR_COHERE_V2_VERIFIED_TRACE", "HF_HOME"})
+  for (const auto name : {"GGML_VK_DISABLE_F16", "GGML_BACKEND_PATH", "CRISPASR_COHERE_V2_VERIFIED_TRACE", "CRISPASR_COHERE_V2_VERIFIED_PRESET", "HF_HOME"})
     if (const auto value = std::getenv(name)) all += std::string(name) + '=' + value + ' ';
   return all;
 }
@@ -34,7 +34,7 @@ std::string settings() {
 // It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
 // file `room` is there. The language of a job tells the fake worker what to do: "slow" takes 2 s, "slower" 10 s,
 // "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang" gives no answer, also not to a stop, "settings" tells some of
-// its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
+// its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that takes 4 s, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
 int run_worker(const std::string& room, const std::string& card, const std::string&, int) {
   const auto kind = card.empty() ? "processor" : std::filesystem::path(card).filename().string();
   binary_pipes();
@@ -53,6 +53,7 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
   }
   if (kind == "late") std::this_thread::sleep_for(7s);
   std::cout << "A line of the driver.\nready {\"device\":" << quote(kind) << "}\n" << std::flush;
+  if (kind == "ends") return 1;
   std::atomic<bool> stop = false;
   std::thread running;
   for (std::string line; std::getline(std::cin, line);) {
@@ -77,6 +78,11 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
       if (const auto number = language.find('-'); number != std::string::npos) {
         freeze(std::stoul(language.substr(number + 1)), language.starts_with("sleep"));
         std::this_thread::sleep_for(1500ms);
+      }
+      if (language == "repairs") {
+        std::this_thread::sleep_for(3s);
+        std::cout << "repair " + id + '\n' << std::flush;
+        std::this_thread::sleep_for(4s);
       }
       const int parts = language == "slow" ? 200 : language == "slower" ? 1000 : 0;
       for (int i = 0; i < parts && !stop; ++i) std::this_thread::sleep_for(10ms);

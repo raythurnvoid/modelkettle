@@ -87,8 +87,9 @@ void Engine::loop() {
     const bool on_processor = !on_card && ready(lock, processor_);
     // It ended without a job, so it can start again.
     if (index_ == last && !processor_ && started) continue;
-    // A card worker that ends without a job is seen at once. The next job does not have to wait for a new one.
-    const auto wake = [&] { return closing_ || !waiting_.empty() || (card_ && card_->ended); };
+    // A worker that ends without a job is seen at once, so the next job does not have to wait for a new one. The processor
+    // only when it did not just end, else a broken one would start again and again.
+    const auto wake = [&] { return closing_ || !waiting_.empty() || (card_ && card_->ended) || (processor_ && processor_->ended && Clock::now() >= help_at_); };
     const auto next_try = last ? *std::min_element(again_at_.begin(), again_at_.end()) : Clock::time_point::max();
     if (index_ == last && !processor_) {
       // No worker is left. The next job tries the processor again.
@@ -176,9 +177,8 @@ void Engine::failed(Lock& lock, Place& place, const char* when, const std::strin
     // Not at once: the same job could end it again.
     help_at_ = Clock::now() + patience;
   } else {
-    // 30 s, 1, 2, 4 ... minutes. A full card can have room at any time.
-    const auto pause = again_ * (full ? 1 : 1 << std::min(failures_[index_]++, 7));
-    again_at_[index_] = Clock::now() + std::min<Clock::duration>(pause, longest_pause);
+    // 30 s, 1, 2, 4 ... 64 minutes. A full card can have room at any time.
+    again_at_[index_] = Clock::now() + again_ * (full ? 1 : 1 << std::min(failures_[index_]++, 7));
     // The first time that it ends without a job, it starts again at once.
     if (when == std::string("idle") && failures_[index_] == 1) again_at_[index_] = {};
   }
@@ -206,7 +206,7 @@ bool Engine::ready(Lock& lock, Place& place) {
     return true;
   }
   if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", worker.error);
-  else if (now() >= worker.begun + start_limit) failed(lock, place, "start", "The worker did not start in time.");
+  else if (now() >= worker.begun + (&place == &processor_ ? start_limit / 10 : start_limit)) failed(lock, place, "start", "The worker did not start in time.");
   return false;
 }
 
@@ -216,15 +216,16 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
   const auto id = std::to_string(job->id);
   const auto samples = request.pcm.size() / 2;
   const bool processor = &place == &processor_;
-  // A repair can take longer than the sound. Nobody waits for background work, and the card is fast.
+  // Nobody waits for background work, and the card is fast.
   const bool background = request.priority == Priority::background, repair = request.repair || (background && !processor);
-  const auto header = "job " + id + (background ? " later " : " now ") + (repair ? "repair " : "once ") + request.mode + (request.words == Words::checked ? " checked " : " boost ") +
+  const auto header = "job " + id + (background ? " later " : " now ") + (repair ? "repair " : "once ") + request.mode + ' ' + request.words + ' ' +
       request.language + ' ' + std::to_string(samples) + ' ' + std::to_string(request.hotwords.size()) + '\n' + request.hotwords;
   const auto begun = Clock::now();
   lock.unlock();
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
   lock.lock();
-  auto deadline = now() + limit(static_cast<double>(samples) / 16'000, processor || background || repair);
+  const auto seconds = static_cast<double>(samples) / 16'000;
+  auto deadline = now() + limit(seconds, processor || background);
   for (bool stopping = false; sent;) {
     const auto stop = [&] {
       return !stopping && (job->gone || std::any_of(waiting_.begin(), waiting_.end(), [&](const auto& other) {
@@ -243,6 +244,11 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
       line >> kind >> number;
       line.get();
       if (number != id) continue;
+      if (kind == "repair") {
+        // The first text is there, so the worker does not stand still. A repair can take longer than the sound.
+        if (!stopping) deadline = now() + limit(seconds, true);
+        continue;
+      }
       if (kind == "stopped") {
         // This job goes on later, before other work of its kind.
         ++job->stops;

@@ -7,7 +7,8 @@
 //         the word list, then 16 kHz mono PCM16 samples. The next job comes after the answer. A job for later runs at
 //         normal priority. See Request in service/engine.h. A list for boost has commas, one for checked has new lines.
 //         stop <id>\n
-// Output: error <reason>\n when it does not start. Else ready <JSON>\n once, then for each job one of
+// Output: error <reason>\n when it does not start. Else ready <JSON>\n once, then for each job
+//         repair <id>\n when the first text repeats itself and a repair begins, and one of
 //         done <id> <good|repeats|no_end> <text as JSON>\t<words as JSON>\n
 //         stopped <id>\n
 //         error <id> <HTTP status> <message>\n

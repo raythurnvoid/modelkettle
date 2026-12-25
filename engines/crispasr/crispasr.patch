@@ -134,14 +134,16 @@ index 2cc296d..c5630f0 100644
 +                            if (final_text != base_text && in_time) {
                                  st.verified_text_override = final_text;
                                  st.ids = vcb.tokenize_aed(final_text);
-@@ -4233,5 +4264,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4233,6 +4264,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
              // output we already have (this also covers batched greedy output),
              // then in parts. Never truncate repetitions and call that recovery.
 -            if (!excessive_repetition(st.ids)) {
 +            if (!hooks::repair || !excessive_repetition(st.ids)) {
                  done.push_back(std::move(st));
                  continue;
-@@ -4263,4 +4294,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+             }
++            hooks::begin_repair();
+@@ -4263,4 +4295,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
          }
          for (auto& st : done) {
 +            // Only the text that is kept: it repeats itself, or greedy() came to its limit before the end of the text.

@@ -4,12 +4,15 @@
 #include "ggml.h"
 #include <atomic>
 #include <chrono>
+#include <functional>
 
 namespace hooks {
 // Set: the running job ends before its next graph. The processor also stops inside a graph.
 inline std::atomic<bool> stop{false};
 // The model decodes text that repeats itself again, in slow ways. That can take longer than the audio.
 inline bool repair = false;
+// The model code calls it when that begins.
+inline std::function<void()> begin_repair;
 // The model code sets them: the text of this job repeats itself, or the model did not stop by itself.
 inline bool repeats = false, no_end = false;
 // The second text of a checked word list must be ready at this time, else the first text stays. On a busy card or on the

@@ -14,15 +14,14 @@
 
 // A person waits for exactly this answer, a person watches, or nobody waits.
 enum class Priority { background, interactive, live };
-// How the word list helps. Boost: each step prefers its words. Checked: the text is written a second time with the words
-// that the sound can have, and a word stays only when the sound fits it.
-enum class Words { boost, checked };
 struct Request {
   // A higher job goes first. It stops a running lower one, which runs again after it. Only a live job stops the
   // same job a third time.
   Priority priority = Priority::interactive;
   std::string mode = "verbatim", language = "auto", hotwords;
-  Words words = Words::boost;
+  // How the word list helps. Boost: each step prefers its words. Checked: the text is written a second time with the words
+  // that the sound can have, and a word stays only when the sound fits it.
+  std::string words = "boost";
   bool repair = false;  // write a text that repeats itself again, in slow ways
   std::string pcm;  // 16 kHz mono PCM16
 };
@@ -54,13 +53,11 @@ class Engine {
   std::string device();
 
   // How long a worker can take to start, and to answer a job with this many seconds of audio. At the very first start the
-  // card driver builds its programs, which can take minutes. The processor works in that time.
+  // card driver builds its programs, which can take minutes. The processor works in that time, and gets a tenth of it for its own start.
   static constexpr std::chrono::minutes start_limit{10};
   static std::chrono::milliseconds limit(double seconds, bool slow);
   // After this time a job does not wait longer for a card that starts.
   static constexpr std::chrono::seconds patience{5};
-  // The longest pause before a card that failed is tried again.
-  static constexpr std::chrono::hours longest_pause{1};
 
  private:
   using Clock = std::chrono::steady_clock;

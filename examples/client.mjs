@@ -10,11 +10,23 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
+// The proof and the request after it go over one new connection, and never over a second one. Else the service can end between
+// the two, and another program that gets its port also gets the key and the sound. It never uses a proxy.
+function newConnection() {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 }), connect = agent.createConnection
+  let used = false
+  agent.createConnection = (options, done) => {
+    if (used) return void done(Error('The connection ended.'))
+    used = true
+    return connect(options)
+  }
+  return agent
+}
+
 // node:http and not fetch: fetch gives up after 5 minutes, and an app can turn on a proxy for it.
-// `agent: false` makes a new connection each time, and never uses a proxy.
 function request(url, options, body) {
   return new Promise((resolve, reject) => {
-    http.request(url, { agent: false, ...options }, async (answer) => {
+    http.request(url, options, async (answer) => {
       try {
         resolve({ status: answer.statusCode, body: JSON.parse(Buffer.concat(await answer.toArray())) })
       } catch (error) {
@@ -67,13 +79,19 @@ export class Client {
     this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
   }
 
-  // The service, after a proof that the program at this address is still the service. It gets no key and no sound before that.
+  // The service, after a proof that the program at this address is still the service, and the connection of this proof. It gets
+  // no key and no sound before that.
   async #find() {
-    if (!this.service) await this.connect()
-    const service = this.service, nonce = randomBytes(16).toString('hex')
-    const { body } = await request(`${service.url}/v1/service?nonce=${nonce}`, { signal: AbortSignal.timeout(1000) })
-    if (body.proof !== createHmac('sha256', service.proof_key).update(nonce).digest('hex')) throw Error('Another program has the address of the service.')
-    return service
+    for (let tries = 0; tries < 2; tries++) {
+      if (!this.service) await this.connect()
+      const service = this.service, agent = newConnection(), nonce = randomBytes(16).toString('hex')
+      const answer = await request(`${service.url}/v1/service?nonce=${nonce}`, { agent, signal: AbortSignal.timeout(1000) }).catch(() => {})
+      if (answer?.body.proof === createHmac('sha256', service.proof_key).update(nonce).digest('hex')) return { service, agent }
+      agent.destroy()
+      // It is gone, or another program has its address.
+      if (this.service === service) this.service = undefined
+    }
+    throw Error('The service does not answer.')
   }
 
   // Keeps the model loaded until `signal` ends it, also when no job comes. When the service is gone, it starts it and holds
@@ -84,17 +102,21 @@ export class Client {
       // At once, but only one try in 10 seconds.
       await sleep(Math.max(0, last + 10_000 - Date.now()), undefined, { signal })
       last = Date.now()
-      let service
+      let service, agent
       try {
-        service = await this.#find()
+        ({ service, agent } = await this.#find())
         const answer = await new Promise((resolve, reject) => {
-          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent: false, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
+          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key, connection: 'close' } }, resolve).on('error', reject)
         })
         let text = ''
         for await (const data of answer) {
           const lines = (text += data).split('\n')
           text = lines.pop()
-          for (const line of lines) onDevice?.(JSON.parse(line).device)
+          for (const line of lines) {
+            const { device } = JSON.parse(line)
+            // A later service can send lines that this app does not know.
+            if (onDevice && device !== undefined) process.nextTick(onDevice, device)
+          }
         }
         if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })
       } catch (error) {
@@ -116,10 +138,10 @@ export class Client {
       if (tries > 1) await sleep(10_000, undefined, { signal })
       let sent = false
       try {
-        const service = await this.#find()
+        const { service, agent } = await this.#find()
         sent = true
         const answer = await request(service.url + '/v1/audio/transcriptions',
-          { method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type } }, body)
+          { agent, method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type, connection: 'close' } }, body)
         if (answer.status === 200) return answer.body
         if (answer.status === 429) {
           await sleep(2000, undefined, { signal })

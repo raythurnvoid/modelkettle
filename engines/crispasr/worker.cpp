@@ -163,7 +163,6 @@ std::string answer(cohere_v2_context* model, const Job& job) {
   static Spotter spotter;
   static std::string made_for;
   if (const auto key = job.language + ' ' + job.hotwords; checked && (!spotter || key != made_for)) {
-    cohere_v2_set_spotter(model, nullptr);
     spotter = make_spotter(model, hotwords, job.language);
     if (!spotter) throw std::runtime_error("The word list was not made.");
     made_for = key;
@@ -269,6 +268,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
     }
     set_priority(job.order == "now");
     hooks::repair = job.repair == "repair";
+    hooks::begin_repair = [&] { std::cout << "repair " + job.id + '\n' << std::flush; };
     std::cout << answer(model, job) + '\n' << std::flush;
   }
 } catch (const std::exception& error) {

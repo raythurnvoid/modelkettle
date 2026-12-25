@@ -27,7 +27,8 @@ and put nothing else in it: `connect` copies the whole folder.
 2. **Before each job, check that it is still the real service.** Make a nonce: 32 random hex characters, new each time.
    Send `GET <url>/v1/service?nonce=<nonce>` **without any key**. The answer is `{"proof":"…"}`: the HMAC-SHA256 of the
    nonce, in lower case hex. Its key is the text of `proof_key`. **Never send `proof_key`.** A wrong answer, or no
-   complete one in 1 second: send nothing more and run step 1 again.
+   complete one in 1 second: send nothing more and run step 1 again. After a right one, send the job at once, over the
+   same connection.
 3. **Turn off two things in your web library:** sending again by itself (OpenAI libraries: `maxRetries: 0`), because
    each try needs a new step 2, and any proxy for this address. Else the sound can reach another program.
 
@@ -37,8 +38,9 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 **What `connect` does, so that no app has to:**
 
 - It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when it is not there, and
-  starts the newest version. When that one does not start, it takes the next older one. (`MODELKETTLE_HOME` names
-  another folder in place of `.modelkettle`, with its full path, for an app that wants its own service.)
+  starts the newest version. When that one does not start, it takes the next older one. When the copy of its own version
+  does not start and has a damaged or missing file, it makes a new copy. (`MODELKETTLE_HOME` names another folder in place
+  of `.modelkettle`, with its full path, for an app that wants its own service.)
 - When an older service runs, the newer version takes its place as soon as no app holds a model (part 3) and no job runs.
   Until then your app gets the older one. `version` says which one it is.
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
@@ -54,8 +56,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   <key>`. Only step 2 above works without it.
 - It never writes sound, text or word lists to a file or a log. An answer goes only to the connection that asked.
 - **Limits.** Another program of the same user can read the keys and use the service. Another user who is signed in can
-  make the service slow. That user can get the sound of one job only in this case: the service ends between your step 2
-  and your job, and a program of that user takes the port in that moment.
+  make the service slow. That user cannot get the sound of a job that comes over the connection of its proof. Over a second
+  connection that can happen: the service ends between the two, and a program of that user takes the port in that moment.
 
 ## 3. Name a model
 
@@ -89,12 +91,13 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 For an app that must answer fast also after hours without a job, such as a dictation app. Other apps do not need it.
 
-Send `GET <url>/v1/hold?model=<name>` with the key, after step 2 of part 1. Encode the name for a web address (`#` is
-`%23`). **The answer does not end. The model stays loaded as long as the connection is open.** When your app ends or
-crashes, the system closes the connection. After the last one the normal 15 minutes begin.
+Send `GET <url>/v1/hold?model=<name>` with the key, after step 2 of part 1 and over the same connection. Encode the name
+for a web address (`#` is `%23`). **The answer does not end. The model stays loaded as long as the connection is open.**
+When your app ends or crashes, the system closes the connection. After the last one the normal 15 minutes begin.
 
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
-  `{"device":"vulkan"}`, `{"device":"cpu"}`, or `{"device":null}` while the model starts.
+  `{"device":"vulkan"}`, `{"device":"cpu"}`, or `{"device":null}` while the model starts. **Leave out a line that you do
+  not know:** later versions can send other ones.
 - **When the connection ends, the service is gone.** Run `connect` and hold the model again: at once, then every 10
   seconds.
 - 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
@@ -103,8 +106,9 @@ crashes, the system closes the connection. After the last one the normal 15 minu
 
 ## 4. Speech to text
 
-`POST /v1/audio/transcriptions`, the same form as the OpenAI route. Open a new connection for each job: a kept one can
-break just when you send, for example with `fetch` in Node.
+`POST /v1/audio/transcriptions`, the same form as the OpenAI route. **Open one new connection for each job: the proof
+first (step 2 of part 1), then the job.** One that you keep for the next job can break just when you send. Some libraries
+choose the connection by themselves, such as `fetch` in Node. They work too, with the small risk in part 2.
 
 | Field | Meaning |
 |---|---|
@@ -158,9 +162,9 @@ stopped, only the last run counts.
 
 The service picks the card, the same for all apps. If the card is missing, full or broken, **the same model** runs on
 the processor (CPU), and `device` says so. The service tries the card again after 30 seconds, also when no job comes.
-After each more failure in a row it waits two times as long, at most an hour. A card that is too full for the model does
-not count as a failure. The first use of
-a card, or of a new driver, can take some minutes. Until then, jobs run on the processor.
+After each more failure in a row it waits two times as long, up to about an hour. A card that is too full for the model
+does not count as a failure. The first use of a card, or of a new driver, can take some minutes. Until then, jobs run on
+the processor.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
 seconds, and go on waiting.
