@@ -37,14 +37,15 @@ fs.rmSync(unpacked, { recursive: true })
 
 const content = fs.readFileSync(zip)
 fs.writeFileSync(out + '/update.txt', update_file(version, content, key))
-const known = fs.readFileSync(root + '/service/release.cpp', 'utf8').includes(public_key(key))
+const values_of_program = fs.readFileSync(root + '/service/release.cpp', 'utf8'), known = values_of_program.includes(public_key(key)) && values_of_program.includes('https://')
 console.log(`
 ${zip}
   ${content.length} bytes, SHA-256 ${createHash('sha256').update(content).digest('hex')}, from commit ${commit}
 ${path.join(out, 'update.txt')}
 
 NOTHING IS PUBLISHED. What is left:
-${known ? '' : `  0. service/release.cpp does not have the public half of this key, so this program never updates itself. It is:
+${known ? '' : `  0. service/release.cpp does not have the address of the releases and the public half of this key, so this program never updates
+     itself. The key is:
      ${public_key(key)}
 `}  1. Test the ZIP with the real model: the same text and word times as the last release.
   2. Get the owner's yes for this version.
