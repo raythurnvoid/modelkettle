@@ -456,8 +456,8 @@ The card times come from 45 pieces each, the processor times from 2. In another 
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
 - A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. On the first laptop the program
-  took 500 to 681 MiB with Vulkan. On the second one it took up to 903 MiB with CUDA, in the names test with lists of
-  1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card libraries tell what the program
+  took 500 to 681 MiB with Vulkan. On the second one it took 895 to 967 MiB with CUDA, in three runs of the names
+  test with lists of 1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card libraries tell what the program
   may use, not what is free (7,106 against 3,613 MiB).
 - With the CUDA files of an app there are three ways: CUDA, then Vulkan, then the processor. When one does not start, the
   next one does the work. While Vulkan works, the service does not try CUDA again ([later](later.md)).
