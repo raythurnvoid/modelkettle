@@ -59,7 +59,7 @@ const service_ends = async (pid = events('start')[0].pid) => {
   return pid
 }
 // Ends the service as a crash does.
-const crash = () => {
+const crash = async () => {
   const { pid } = running()
   process.kill(pid)
   return service_ends(pid)
@@ -839,12 +839,13 @@ const tests = {
     assert.equal(JSON.parse(await connect()).pid, client.service.pid)
   },
   async 'a signed release comes by itself, and the server is asked once a day'() {
-    const { files, asked, end } = await release_server(), zip = zip_of('0.2.0')
+    // Many files, so that the scanner has one of them open when the last one is there.
+    const { files, asked, end } = await release_server(), zip = zip_of('0.2.0', 300)
     files[info_url] = update_file('0.2.0', zip, privateKey)
     // A server can have its files at another place, as GitHub does.
     files[zip_url('0.2.0')] = (response) => response.writeHead(302, { location: '/the.zip' }).end()
     files['/the.zip'] = zip
-    const scanned = scan('files/modelkettle.exe')
+    const scanned = scan('files/licenses/200.txt')
     fs.writeFileSync(path.join(home, 'updates off'), '')
     const app = await holder(), client = new Client(program)
     await client.transcribe(wav, fields)
@@ -854,9 +855,10 @@ const tests = {
     const begun = Date.now()
     await until('the new release has the address', () => version_now() === '0.2.0')
     assert.deepEqual(asked, [info_url, zip_url('0.2.0'), '/the.zip'])
-    assert.equal(scanned(), 1, 'somebody had the new program open')
+    assert.equal(scanned(), 1, 'somebody had a file of the new version open')
     assert.deepEqual(fs.readdirSync(versions), ['0.1.0', '0.2.0'], 'nothing else is left')
-    assert.deepEqual(Object.keys(files_in(path.join(versions, '0.2.0'))), ['licenses', path.join('licenses', '0.txt'), 'modelkettle.exe', 'works'])
+    assert.deepEqual(fs.readdirSync(path.join(versions, '0.2.0')), ['licenses', 'modelkettle.exe', 'works'])
+    assert.equal(fs.readdirSync(path.join(versions, '0.2.0/licenses')).length, 300)
     // A day has 5 seconds here. The new service does not ask again on the same day.
     await sleep(11_000)
     const days = (Date.now() - begun) / 5000, more = asked.slice(3)
@@ -893,6 +895,9 @@ const tests = {
       ['half a ZIP', good, (response) => { response.writeHead(200, { 'content-length': zip.length }).write(zip.subarray(0, zip.length / 2)), setTimeout(() => response.destroy(), 200) }, 2],
       ['no ZIP', good, undefined, 2]
     ])
+    // Without a job or a hold the service would end.
+    const hold = new AbortController()
+    client.hold(model.name, { signal: hold.signal }).catch(() => {})
     // A good signature, but a program that is no good. It is not loaded a second time.
     const bad = zip_of('0.1.5', 1, 'no job')
     files[info_url] = update_file('0.1.5', bad, privateKey), files[zip_url('0.1.5')] = bad
@@ -908,6 +913,7 @@ const tests = {
     files[info_url] = good, files[zip_url('0.2.0')] = zip
     fs.rmSync(path.join(home, 'update.txt'))
     await until('the new release has the address', () => version_now() === '0.2.0')
+    hold.abort()
     end()
   },
   async 'no key or updates off: no question to the server'() {
@@ -1098,7 +1104,7 @@ const tests = {
       const busy = path.join(versions, '0.0.1/modelkettle.exe')
       fs.mkdirSync(path.dirname(busy)), fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), busy)
       const runs = spawn(busy, ['modelkettle-remove' + process.pid], { stdio: 'ignore' })
-      setTimeout(() => runs.kill(), 1500)
+      setTimeout(() => runs.kill(), 4000)
       assert.match(await remove(), /^Removed/)
       assert.throws(() => process.kill(pid, 0), 'the service has ended')
       // This file is not ours.
@@ -1258,16 +1264,22 @@ if (names.length === 1) {
     console.error('FAIL', names[0], error, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
     process.exit(1)
   }
-  if (fs.existsSync(file)) await crash()
+  // It can end by itself at this moment.
+  if (fs.existsSync(file)) await crash().catch(() => {})
 } else {
-  const results = await Promise.all(names.map((name) => new Promise((resolve) => {
-    const begun = Date.now()
-    execFile(process.execPath, [import.meta.filename, fake, fake_next, name], (error, _, errors) => {
-      console.log(error ? errors : `ok ${name} (${Date.now() - begun} ms)`)
-      resolve(!error)
+  // All at once would slow down the computer, and the times in the tests are short.
+  const waiting = [...names]
+  process.exitCode = names.length ? 0 : 1
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    for (let name; (name = waiting.shift()); ) await new Promise((resolve) => {
+      const begun = Date.now()
+      execFile(process.execPath, [import.meta.filename, fake, fake_next, name], (error, _, errors) => {
+        console.log(error ? errors : `ok ${name} (${Date.now() - begun} ms)`)
+        if (error) process.exitCode = 1
+        resolve()
+      })
     })
-  })))
-  process.exitCode = names.length && results.every(Boolean) ? 0 : 1
+  }))
 }
 // Windows keeps the folder until the last program in it is gone.
 await until('the folder is free', () => {

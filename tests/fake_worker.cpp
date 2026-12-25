@@ -58,7 +58,8 @@ void load_engine() {}
 // With CUDA it needs 8 s to start for the model file "late...", ends at the start for "crash..." and when "ggml-cuda.dll" is not the
 // right file, and has no room for "full...".
 // A file `behaves` in the folder of the program makes a version that is no good: "no job" gives an error for each job, "full" has no
-// room on a card, "broken" starts no card, "no cuda" does not start CUDA, "hang" never starts, "late" needs 3 s, and "very late" 6 s.
+// room on a card, "broken" starts no card, "no cuda" does not start CUDA, "hang" never starts, "late" needs 3 s, and a card of
+// "very late" needs 6 s.
 // No worker starts for the model file "dead...".
 int run_worker(const std::string& room, const std::string& card, const std::string& program, int) {
   const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "processor" : name == "b13146" ? "cuda" : name;
@@ -68,7 +69,7 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
   std::getline(std::ifstream(std::filesystem::path(program) / "behaves"), behaves);
   if (behaves == "hang") std::this_thread::sleep_for(60s);
   if (behaves == "late") std::this_thread::sleep_for(3s);
-  if (behaves == "very late") std::this_thread::sleep_for(6s);
+  if (behaves == "very late" && kind != "processor") std::this_thread::sleep_for(6s);
   if (model.starts_with("dead")) return 1;
   if (behaves == "full" && kind != "processor") std::cout << "full\n" << std::flush;
   if ((behaves == "full" || behaves == "broken") && kind != "processor") return 1;
