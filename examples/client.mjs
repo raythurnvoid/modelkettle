@@ -18,7 +18,7 @@ function newConnection() {
   agent.createConnection = (options, done) => {
     if (used) return void done(Error('The connection ended.'))
     used = true
-    return connect(options)
+    return connect.call(agent, options)
   }
   return agent
 }

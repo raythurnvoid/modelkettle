@@ -539,7 +539,15 @@ const tests = {
     fs.closeSync(open)
     assert.equal(JSON.parse(await connect().catch(() => '{}')).version, '0.1.0', 'the damaged copy is replaced')
     await crash()
-    fs.rmSync(copy)
+    // Windows closes the files of a program a moment after its end.
+    await until('the program file is free', () => {
+      try {
+        fs.rmSync(copy)
+        return true
+      } catch {
+        return false
+      }
+    })
     await connect()
     assert.deepEqual(fs.readdirSync(versions), ['0.1.0'], 'nothing of the damaged copies is left')
   },
