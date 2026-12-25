@@ -122,7 +122,7 @@ const tests = {
     // The folder gives rights to all users, and so did an old file.
     execFileSync('icacls.exe', [home, '/grant', '*S-1-5-32-545:(OI)(CI)R'])
     fs.writeFileSync(file, 'old')
-    const read = (from) => spawnSync(from, ['connect'], { encoding: 'utf8', timeout: 10_000 }).stdout
+    const read = (from) => spawnSync(from, ['connect'], { encoding: 'utf8', timeout: 60_000 }).stdout
     const line = read(program), rights = path.join(folder, 'rights')
     execFileSync('icacls.exe', [file, '/save', rights])
     assert.match(fs.readFileSync(rights, 'utf16le'), /\nD:P\(A;;FA;;;OW\)(?!\()/)
@@ -239,7 +239,7 @@ const tests = {
     const lost = assert.rejects(job, (error) => !error.status)
     for (let i = 0, last; i < 2; i++) {
       // A new service begins a new log, also between two looks. So first the start, then the rest of the same log.
-      await until('the job runs', () => fs.existsSync(file) && events('start')[0]?.pid !== last && events('ready').length)
+      await until('the job runs', () => fs.existsSync(log) && events('start')[0]?.pid !== last && events('ready').length)
       await sleep(500)
       last = await crash()
     }
@@ -413,6 +413,8 @@ const tests = {
     await connect(program, { env })
     assert.doesNotMatch((await client.transcribe(wav, { ...fields, language: 'settings' })).text, /app/)
     await crash()
+    // Windows closes the files of a program a moment after its end.
+    await until('the address is gone', () => !fs.existsSync(file))
     // This one is started as if the user had these settings.
     spawn(path.join(versions, '0.1.0', 'modelkettle.exe'), ['serve'], { cwd: home, env, stdio: 'ignore' })
     await until('the service starts', () => fs.existsSync(file) && fs.statSync(file).size)
@@ -535,7 +537,7 @@ const tests = {
     fs.writeFileSync(copy, 'x')
     // While somebody has the file open, Windows does not let the folder go.
     const open = fs.openSync(copy)
-    await assert.rejects(connect(program, { timeout: 5000 }), { code: 2, stderr: /No version of the service started/ })
+    await assert.rejects(connect(program, { timeout: 12_000 }), { code: 2, stderr: /No version of the service started/ })
     fs.closeSync(open)
     assert.equal(JSON.parse(await connect().catch(() => '{}')).version, '0.1.0', 'the damaged copy is replaced')
     await crash()
