@@ -615,10 +615,11 @@ const tests = {
     await sleep(1500)
     const { proof } = await fetch(url + '/v1/service?nonce=1', { signal: AbortSignal.timeout(1000) }).then((answer) => answer.json()).catch(() => ({}))
     assert.equal(proof, hmac(proof_key, '1'), 'the proof comes in a second')
-    // Apps that hold the model take no place of a job. The answer of a hold does not end.
+    // Apps that hold the model take no place of a job. The answer of a hold does not end. We keep the answers: Node closes the
+    // connection of one that nobody keeps.
     const end = new AbortController()
-    const holds = await Promise.all(Array.from({ length: 40 }, () => fetch(url + '/v1/hold?model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key }, signal: end.signal }).then(({ status }) => status)))
-    assert.equal(holds.filter((status) => status === 200).length, 32, String(holds))
+    const holds = await Promise.all(Array.from({ length: 40 }, () => fetch(url + '/v1/hold?model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key }, signal: end.signal })))
+    assert.equal(holds.filter(({ status }) => status === 200).length, 32, String(holds.map(({ status }) => status)))
     end.abort()
     // An app that gets 429 asks again until there is room.
     const late = new Client(program).transcribe(wav, fields)
