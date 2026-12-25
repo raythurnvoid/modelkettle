@@ -33,8 +33,8 @@ struct Upkeep {
   const std::string line;  // the address of this service
   const std::function<void(const std::string&)> report;  // gets one line of JSON for each change
 
-  // For a call each second. `quiet`: no job came for a minute. `models` is Models::loaded(). True when a newer version has the
-  // address. Then this service has to end.
+  // For a call each second. `quiet`: no job came for a minute. `models` is Models::loaded(). True when this service has to
+  // end: a newer version has the address, or the user removes modelkettle.
   bool look(bool quiet, const std::string& models);
   bool change(const std::filesystem::path& folder, const std::string& models);
   void update();

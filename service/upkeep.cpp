@@ -49,6 +49,8 @@ void offer(const std::filesystem::path& program) {
 
 int uninstall() {
   const auto home = home_folder();
+  // The service ends by itself after its job (see look): the driver of a card can fail when a program ends in the middle of one.
+  for (const auto end = Clock::now() + 5s; !read_address(home).empty() && Clock::now() < end; std::this_thread::sleep_for(20ms)) std::ofstream{home / "remove"};
   bool done = false;
   for (const auto end = Clock::now() + 10s; !done; std::this_thread::sleep_for(100ms)) {
     if (Clock::now() > end) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
@@ -57,7 +59,7 @@ int uninstall() {
     if (const auto at = line.find("\"pid\":"); at != std::string::npos) end_process(std::stoul(line.substr(at + 6)), home / "versions");
     done = true;
     // Only our own names: a user can choose any folder with MODELKETTLE_HOME.
-    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off"}) {
+    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off", "remove"}) {
       std::error_code error;
       std::filesystem::remove_all(home / name, error);
       done = done && !std::filesystem::exists(home / name, error);
@@ -77,6 +79,7 @@ int updates(const std::string& wish) {
 }
 
 bool Upkeep::look(bool quiet, const std::string& models) try {
+  if (std::filesystem::remove("remove")) return true;
   const auto now = Clock::now();
   if (now >= next_day) {
     next_day = now + a_day;
