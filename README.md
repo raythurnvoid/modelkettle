@@ -1,6 +1,6 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.1. Speech to text, on Windows. Not ready for real
+**One loaded AI model for all apps on a computer.** Draft 0.2. Speech to text, on Windows. Not ready for real
 use: no real app uses it yet, only our own small test apps.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
@@ -38,8 +38,8 @@ program, started once for each app. When you read these numbers, know this:
 - **Apps share only the same model file.** Ten apps with ten models load ten models. Two versions of one model count as
   two. Nothing tells apps yet which version to take.
 - **With one app it saves nothing.** With two apps it saves memory only while both have the model loaded.
-- **It can cost memory.** The service keeps a model for 15 minutes after its last job. An app that frees its model at
-  once is better off without the service when no other app uses it.
+- **It can cost memory.** The service keeps a model for 15 minutes after its last job, or as long as an app holds it. An
+  app that frees its model at once is better off without the service when no other app uses it.
 - **Normal memory (RAM) is not in the table, because our numbers were too uneven.** For two apps the service
   took 193 to 266 MiB, and two own copies took 391 to 441 MiB. For one app it took about 230 MiB ([decision
   3](docs/decisions.md#3-one-front-process-and-one-worker)).
@@ -59,12 +59,14 @@ A *job* is one piece of sound to turn into text.
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After two failures without a good job in between, the card stays off until the model leaves the memory (a full card does not count as a failure) |
+| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. The service tries the card again after 30 seconds, and after 1, 2, 4 … minutes when it fails again and again |
+| An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
-| Two apps that bring two versions of the program: the newest one wins. A broken version or a service that hangs is replaced | **works** (Windows) |
+| Two apps that bring two versions of the program: the newest one wins, as soon as no job runs and no app holds a model. A broken version or a service that hangs is replaced | **works** (Windows) |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
-| A word list for each job (names and rare words), and a mark for a text that repeats itself (`suspect`) | **works** |
+| A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
+| A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
 | Linux and macOS, installers, ready programs to download, CUDA or another library for a card that works better with it | **not built yet** |
 
 ## See it
@@ -125,6 +127,13 @@ name as in `model`, and send the sound again. It makes a second name for the sam
 where Windows does not allow that, it makes a copy. When the service does not start, the reason is in the error or in
 `log.txt`, in the folder `.modelkettle` in your home folder.
 
+An app that must answer fast after hours without a job, such as a dictation app, also holds the model. It stays loaded
+until the app ends or stops it:
+
+```js
+client.hold(model, { onDevice: (device) => console.log(device ?? 'the model starts') }).catch(showError)
+```
+
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
@@ -169,7 +178,7 @@ out on purpose: [later](docs/later.md).
   none of 400, both ways. While a render kept the card full and busy, it was 22 of 200 with the shared model (worst 5.6
   s) and 25 of 200 with own copies (worst 4.0 s). In another test the worst one of 2,725 started 8 s late ([decision
   7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
-- After 15 minutes without work the service ends and frees its card memory. The next text then comes later: after 2.5 s
+- After 15 minutes without work the service ends and frees its card memory, when no app holds a model. The next text then comes later: after 2.5 s
   in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take longer, we did not
   measure it.)
 - A word list helps, but it is no promise. With 1,000 words in the list, 63 of 71 names were right in our test, and 59

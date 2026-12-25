@@ -28,6 +28,7 @@ build it as an open project for many apps: ten apps on one service took 630 MiB,
 | 10 | [The apps bring the program](#10-the-apps-bring-the-program) |
 | 11 | [Apache-2.0](#11-apache-20) |
 | 12 | [Word lists: the simple way](#12-word-lists-the-simple-way) |
+| 13 | [An open connection keeps a model loaded](#13-an-open-connection-keeps-a-model-loaded) |
 
 ## 1. Build our own small service, for speech only
 
@@ -400,8 +401,9 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   25 s. After a driver update it does this again (not tested), so we allow a minute.
 - In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
   processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- After two failures in a row a card is left out until the model leaves the memory. A good job on the card sets the
-  count back.
+- After a failure the card gets a pause of 30 seconds, then 1, 2, 4 … minutes, at most an hour. A good job on the card
+  sets the pause back. The first draft gave up after two failures until the model left the memory. But an app can now hold
+  a model for days, and one bad driver update in the morning would keep its texts slow until the evening.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
 - A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. The program itself takes 500
@@ -421,6 +423,15 @@ for the card.
 
 **Chosen:** each app ships the same program folder. `connect` copies it to `versions/<x.y.z>/` in the user's home folder
 and starts it there. The service belongs to no app. The newest version wins.
+
+**When an older service runs,** it looks once a second if a newer version is there. It ends when no job runs and no app
+holds a model, and the app that brought the newer version starts that one. A version that is already there and did not
+start does not count, so a broken one ends the older one only once.
+
+**When an app updates itself,** it starts again, and only holds the model again a second later. In that second the older
+service must end, else the newer version never gets its turn. So `connect` waits up to 3 seconds for that, but only right
+after it copied its version. When two apps hold a model, the older service goes on until both have let go at the same
+time. No app breaks in that time: a newer app leaves out what the older service does not know.
 
 **Else:**
 
@@ -497,3 +508,27 @@ the simple way for three reasons:
 sounds like it. So an app sends the names that can come, not a dictionary.
 
 **What would change it:** a test with real names of users where the spotter finds clearly more.
+
+## 13. An open connection keeps a model loaded
+
+**Chosen:** an app that must answer fast after hours without a job opens `GET /v1/hold` and leaves the connection open.
+The model loads at once and stays. When the connection ends, the normal 15 minutes begin.
+
+**The case:** a person dictates at 9:00 and again at 11:00. Without this, the model left the memory at 9:15, and the text
+at 11:00 comes 2.5 s later (worst of 20: 3.9 s).
+
+**Else:**
+
+| Way | Problem |
+|---|---|
+| A longer time than 15 minutes for all | The card memory stays used for hours after the last app is closed |
+| The app sends a silent sound every 10 minutes | It works without new code, but it wakes the card for nothing. After a crash of the worker nobody sees that the model is gone until the next silent sound |
+| `hold` and `release` as two calls | After a crash of the app nobody calls `release`. The service then needs a time limit, and the app a clock to renew it |
+
+**Why a connection:** Windows closes it when the app ends, also after a crash. So there is no clock and no list of apps.
+The same connection tells the app what the next job runs on.
+
+**Costs:** one waiting thread of the service for each app that holds. At most 32 connections can hold. While an app
+holds, the card memory (about 630 MiB) is used all day, as it is with the app's own copy.
+
+**What would change it:** many apps that hold different models, so that the card is full of models that nobody uses.

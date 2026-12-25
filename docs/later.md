@@ -1,13 +1,17 @@
 # Later: rules that we left out on purpose
 
 Four reviews of the first plan each found holes that the last fix had made. That is a sign of too many rules. So a rule
-is in draft 0.1 only when one of these is true:
+is in the contract only when one of these is true:
 
 - **S**: two apps cannot share a model without it.
 - **W**: without it, sound or a key reaches a wrong program, or an app loses a sound or a file.
 - **P**: it happens with two normal apps on one computer.
 
 Everything else is here, one line each. A line comes back when a real case shows that it is needed.
+
+**Came back in 0.2**, because a dictation app and a meeting recorder start to use the service: load a model early and keep
+it (now `/v1/hold`), try a broken card again after longer and longer pauses, normal priority for the service, and a second
+way for word lists.
 
 | Left out | What happens without it |
 |---|---|
@@ -18,15 +22,17 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
-| Set normal priority and all processors | An app with low priority starts a service with low priority |
+| Use all processors | An app that Windows allows only some processors starts a service with the same limit |
+| Replace an older version while an app holds a model | The newer version waits until the last app lets go. An app that holds a model for days keeps the older one for days. A newer app then leaves out what the older one does not know (error 400) |
 | **Apps** | |
 | Ask for a proof every 2 seconds while waiting for a job | An app notices a service that hangs only at its next job |
 | After a lost connection, send one sound at a time to find the bad one | A good sound can be lost two times because of a bad one. The app keeps it and tells the user |
 | Remove control characters before an administrator app types a text | A bad program that poses as the service can press Enter in that app |
 | **Service** | |
-| `X-App-Id`: turns between apps, a limit for each app, own places for `live` | An app that sends many jobs at once makes the others wait. The contract asks for one or two at a time |
-| `prepare`: load a model early, and hold background work while a key is down | A short silent sound loads the model. A dictation stops background work within 100 ms in 98 of 100 cases |
-| `GET /v1/service` with the key: loaded models and limits | The app learns the version from `connect`, and the card from each answer |
+| `X-App-Id`: turns between apps, a limit for each app | An app that sends many jobs at once makes the others wait. The contract asks for one or two at a time |
+| Own places for `live` | When 48 jobs run or wait, a dictation gets 429 too and asks again after 2 seconds. That needs an app that does not follow the contract |
+| Stop background work while a dictation key is down | A dictation stops background work within 100 ms in 98 of 100 cases |
+| `GET /v1/service` with the key: loaded models and limits | The app learns the version from `connect`, and the card from each answer or from the connection that holds the model |
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Own error codes next to the HTTP status | The status and the message say enough |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
@@ -41,7 +47,9 @@ Everything else is here, one line each. A line comes back when a real case shows
 | Make the unused reserve of the engine smaller | For each loaded model, Windows promises 631 MiB to the engine, which uses less than 0.1 MiB of them. The rest takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |
-| Try a broken card again after 1, 2, 4 … minutes | After two failures in a row the card is out until the model leaves the memory |
+| Sound as 32-bit numbers | An app that has such sound makes 16-bit sound of it first. Nobody measured yet if that changes a text |
+| Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
+| A longer time limit for a start with CUDA, and a place where the driver keeps its programs | On a card that is newer than the CUDA files the driver first builds its programs. An app measured 2.5 to 5 minutes. Our limit is one minute, so this must come before CUDA does |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
 | A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer |
 | A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |
