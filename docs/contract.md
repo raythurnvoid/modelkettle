@@ -4,17 +4,30 @@
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
-address. All apps ship the same program, but only one service runs.
+address. The first app that needs it puts it on the computer, and all others use the same one.
 
 **Words.** *Service*: the program that holds the models. *Job*: one piece of sound to turn into text.
 
-## 1. Connect
+## 1. Get it and connect
 
-Your app ships the official program folder (about 70 MB, 23 MB as a ZIP) as a folder of its own. Change nothing in it
-and put nothing else in it: `connect` copies the whole folder.
+**The program is always at this path: `.modelkettle/modelkettle.exe` in the user's home folder.** This never changes. Your
+app does not ship it.
 
-1. **Run `modelkettle connect` from your copy** (Windows: `modelkettle.exe connect`). It finds the service of this user,
-   or starts it. Run it once, before the first job, and again only when this page says so. It prints one line and ends:
+**When it is not there, your app gets it,** in its setup or when the user turns on the feature. Your code names the
+address and the SHA-256 of the ZIP of one release (23 MB). (There is no public release yet.) Download it, check the
+SHA-256, unpack it to a temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect` puts the
+program in its place. Another app can do the same at the same moment.
+
+- Do this again when `connect` gives an error, or when `version` is lower than your app needs. But only once a day.
+- When it was there before and is gone, the user removed it. Ask before you bring it back.
+- Without it, for example without internet, your app uses its own way or tells the user.
+- Never use administrator rights for it.
+- Shipping the program folder in your app and running `connect` from there works too. It takes 70 MB more on the disk.
+
+Then:
+
+1. **Run `modelkettle.exe connect`.** It finds the service of this user, or starts it. Run it once, before the first job,
+   and again only when this page says so. It prints one line and ends:
 
    ```json
    {"contract":"0.2","version":"0.2.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
@@ -38,10 +51,11 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 **What `connect` does, so that no app has to:**
 
-- It copies its own version to `.modelkettle/versions/<x.y.z>/` in the user's home folder, when it is not there, and
-  starts the newest version. When that one does not start, it takes the next older one. When the copy of its own version
-  does not start and has a damaged or missing file, it makes a new copy. (`MODELKETTLE_HOME` names another folder in place
-  of `.modelkettle`, with its full path, for an app that wants its own service.)
+- From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts the
+  newest version. When that one does not start, it takes the next older one. When the copy of its own version
+  does not start and has a damaged or missing file, it makes a new copy. The program at the fixed path is the newest one
+  that has started. (`MODELKETTLE_HOME` names another folder in place of `.modelkettle`, with its full path, for an app that
+  wants its own service.)
 - When an older service runs, the newer version takes its place as soon as no app holds a model (part 3) and no job runs.
   Until then your app gets the older one. `version` says which one it is.
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
@@ -223,7 +237,16 @@ with `repair`. When the text is still suspect, show it with a mark.
 
 Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` can be missing.
 
-## 7. Versions
+## 7. Remove it
+
+The user removes "modelkettle" in the Windows list of installed apps. This ends the service and deletes the folder
+`.modelkettle`. The model files in the Hugging Face folder stay. Your app does not remove it when it is removed itself:
+other apps can use it. It only deletes its own names in `.modelkettle/hub` (part 3).
+
+The service deletes old versions of itself. The last two that worked stay. It also deletes CUDA files of other builds when
+no app has them any more.
+
+## 8. Versions
 
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.

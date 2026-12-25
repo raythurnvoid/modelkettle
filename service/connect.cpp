@@ -1,6 +1,7 @@
 #include "connect.h"
 #include "system.h"
 #include <httplib.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -73,15 +74,20 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
 }
 }
 
-Versions installed(const std::filesystem::path& versions) {
-  Versions found;
+std::vector<int> version_of(const std::filesystem::path& folder) {
+  std::vector<int> number(3);
+  char more = 0;
+  const auto name = folder.filename().u8string();
+  if (std::sscanf(reinterpret_cast<const char*>(name.c_str()), "%d.%d.%d%c", &number[0], &number[1], &number[2], &more) != 3) number.clear();
+  return number;
+}
+
+std::vector<std::filesystem::path> installed(const std::filesystem::path& versions) {
+  std::vector<std::filesystem::path> found;
   std::error_code missing;
-  for (const auto& folder : std::filesystem::directory_iterator(versions, missing)) {
-    std::array<int, 3> number{};
-    char more = 0;
-    const auto name = folder.path().filename().u8string();
-    if (std::sscanf(reinterpret_cast<const char*>(name.c_str()), "%d.%d.%d%c", &number[0], &number[1], &number[2], &more) == 3) found[number] = folder.path();
-  }
+  for (const auto& folder : std::filesystem::directory_iterator(versions, missing))
+    if (!version_of(folder).empty()) found.push_back(folder);
+  std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return version_of(a) > version_of(b); });
   return found;
 }
 
@@ -90,9 +96,14 @@ int connect(const std::filesystem::path& program) {
   const auto home = home_folder(), versions = home / "versions";
   // Every program of the user can change the files in `versions`. So nothing starts from there with administrator rights.
   const bool high_rights = has_high_rights();
-  bool copied = false, tried = false;
-  auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : install(program, versions, copied);
-  auto next = high_rights ? Versions() : installed(versions);
+  // The program at the promised path has no version folder of its own around it. So there is nothing to copy.
+  std::error_code missing;
+  const bool promised = std::filesystem::equivalent(program.parent_path(), home, missing);
+  bool copied = false, tried = promised;
+  std::string problem;
+  if (high_rights) problem = " This program has administrator rights, so it can only use a service that runs.";
+  else if (!promised) problem = install(program, versions, copied);
+  auto next = high_rights ? std::vector<std::filesystem::path>() : installed(versions);
   void* service = nullptr;
   std::string last;
   for (auto started = begun, seen = begun; std::chrono::steady_clock::now() < begun + 55s; std::this_thread::sleep_for(50ms)) {
@@ -111,7 +122,7 @@ int connect(const std::filesystem::path& program) {
     if (!service) {
       if (next.empty()) throw std::runtime_error("No version of the service started. The reason can be in log.txt." + problem);
       started = now;
-      service = start_service(next.begin()->second / program.filename(), home);
+      service = start_service(next.front() / program.filename(), home);
     }
     const auto code = service ? exit_code(service) : 1;
     if (code == another_service) {
@@ -125,7 +136,7 @@ int connect(const std::filesystem::path& program) {
       // This version is broken.
       end_service(service);
       service = nullptr;
-      if (tried || next.begin()->second != versions / MODELKETTLE_VERSION) {
+      if (tried || next.front() != versions / MODELKETTLE_VERSION) {
         next.erase(next.begin());
       } else {
         // Our own version gets a second try. Only a program that ended by itself can be damaged, not one that is slow.

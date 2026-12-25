@@ -13,7 +13,7 @@ unsigned long process_number();
 std::filesystem::path environment(const char* name);
 // The folder of this user.
 std::filesystem::path user_folder();
-// The folder of the service, the same for all programs of this user. It is made when it is not there.
+// The folder of the service, the same for all programs of this user.
 std::filesystem::path home_folder();
 
 // service.txt is the lock and the address of the service. The service holds it open while it lives.
@@ -34,6 +34,12 @@ std::optional<int> exit_code(void* service);
 void end_service(void* service);
 // Ends the process with this number, when its program is in a folder in `folder`.
 void end_process(unsigned long number, const std::filesystem::path& folder);
+// The same for all processes.
+void end_processes(const std::filesystem::path& folder);
+
+// Puts `program` into the list of installed apps of this user, or takes it out. The system runs `<program> remove` to remove it.
+void list_app(const std::string& name, const std::filesystem::path& program);
+void unlist_app(const std::string& name);
 
 // Makes the other programs of this user wait here while it is held. After 20 seconds it goes on in any case.
 std::shared_ptr<void> take_turn();

@@ -20,6 +20,11 @@ foreach(name IN ITEMS ggml ggml-base)
   endif()
 endforeach()
 target_link_libraries(ggml-release INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
+if(MSVC)
+  # Only the worker needs them. So `connect` runs at the promised path, where no library is next to it.
+  target_link_options(ggml-release INTERFACE /DELAYLOAD:ggml.dll /DELAYLOAD:ggml-base.dll)
+  target_link_libraries(ggml-release INTERFACE delayimp)
+endif()
 
 # The processor libraries go next to the program, and each kind of card gets its own folder.
 file(GLOB_RECURSE libraries "${ggml_SOURCE_DIR}/*ggml*" "${ggml_SOURCE_DIR}/libomp*")

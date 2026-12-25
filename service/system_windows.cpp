@@ -1,6 +1,7 @@
 #include "system.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <psapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <userenv.h>
@@ -20,6 +21,9 @@ std::string hex(const std::vector<unsigned char>& bytes) {
 
 // service.txt of this service. Windows closes it when the program ends.
 HANDLE address = nullptr;
+
+// The list of installed apps of this user.
+const std::wstring apps = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\";
 }
 
 unsigned long process_number() { return GetCurrentProcessId(); }
@@ -44,7 +48,6 @@ std::filesystem::path home_folder() {
   if (home.empty()) home = user_folder() / ".modelkettle";
   // The service has another working folder than the program that starts it.
   if (!home.is_absolute()) throw std::runtime_error("MODELKETTLE_HOME must be a full path.");
-  std::filesystem::create_directories(home);
   return home;
 }
 
@@ -124,6 +127,28 @@ void end_process(unsigned long number, const std::filesystem::path& folder) {
     TerminateProcess(process, 1);
   CloseHandle(process);
 }
+
+void end_processes(const std::filesystem::path& folder) {
+  std::vector<DWORD> numbers(1 << 16);
+  DWORD size = 0;
+  EnumProcesses(numbers.data(), static_cast<DWORD>(numbers.size() * sizeof(DWORD)), &size);
+  numbers.resize(size / sizeof(DWORD));
+  for (const auto number : numbers) end_process(number, folder);
+}
+
+void list_app(const std::string& name, const std::filesystem::path& program) {
+  const auto key = apps + std::wstring(name.begin(), name.end());
+  const auto set = [&](const wchar_t* value, const std::wstring& text) {
+    RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), value, REG_SZ, text.c_str(), static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
+  };
+  set(L"DisplayName", L"modelkettle");
+  set(L"DisplayVersion", L"" MODELKETTLE_VERSION);
+  // A program cannot delete its own file, so this line does it.
+  const auto file = L"\"" + program.wstring() + L"\"";
+  set(L"UninstallString", L"cmd.exe /d /c \"" + file + L" remove && del " + file + L" && rd \"" + program.parent_path().wstring() + L"\"\"");
+}
+
+void unlist_app(const std::string& name) { RegDeleteTreeW(HKEY_CURRENT_USER, (apps + std::wstring(name.begin(), name.end())).c_str()); }
 
 std::shared_ptr<void> take_turn() {
   const auto mutex = CreateMutexW(nullptr, FALSE, L"Local\\modelkettle-repair");

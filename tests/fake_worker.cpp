@@ -1,5 +1,6 @@
 #include "child.h"
 #include "json.h"
+#include "release.h"
 #include "worker.h"
 #include <atomic>
 #include <cstdlib>
@@ -39,6 +40,16 @@ const std::vector<CardFile> cuda_files{
     {"cublas64_12.dll", 3, "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"},
     {"cublasLt64_12.dll", 5, "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"},
     {"cudart64_12.dll", 4, "04efaf080f5a3e74e1c29d1ca6a48569382cbbcd324e8d59d2b83ef21c039f00"}};
+
+// A test writes these values into its home folder: the name in the Windows list.
+Release release(const std::filesystem::path& home) {
+  Release values;
+  std::ifstream file(home / "release.txt");
+  std::getline(file, values.entry);
+  return values;
+}
+
+void load_engine() {}
 
 // It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
 // file `room` is there. The language of a job tells the fake worker what to do: "slow" takes 2 s, "slower" 10 s,

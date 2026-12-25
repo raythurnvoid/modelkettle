@@ -18,6 +18,8 @@
 // `card` is the folder of the card library, or empty for the processor. The process ends with an
 // error when the card cannot be used. It ends when its input ends.
 int run_worker(const std::string& model, const std::string& card, const std::string& processor, int threads);
+// Loads the libraries of the engine. The service calls it once: without one of them it ends at its start, and not in each job.
+void load_engine();
 
 // The card library for CUDA that fits this worker, and its folder in .modelkettle. We do not ship it: an app that has these files
 // shares them (docs/contract.md, part 3).

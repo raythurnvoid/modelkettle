@@ -70,9 +70,19 @@ const holder = async (from = program) => {
     await new Client(process.argv[1]).hold(process.argv[2], { onDevice: (device) => console.log(device) })`, from, model.name], { stdio: ['ignore', 'pipe', 'inherit'] })
   const devices = []
   child.stdout.on('data', (data) => devices.push(...String(data).trim().split('\n')))
-  await until('the held model is on the card', () => devices.at(-1) === 'vulkan')
+  await until('the held model is on the card', () => ['vulkan', 'cuda'].includes(devices.at(-1)))
   return { devices, end: () => { child.kill(); return new Promise((resolve) => child.on('exit', resolve)) } }
 }
+// The program at the path that the contract promises.
+const promised = path.join(home, 'modelkettle.exe')
+// All files below a folder, with their size and the time of their last change.
+const files_in = (from) => Object.fromEntries(fs.readdirSync(from, { recursive: true }).sort().map((name) => {
+  const { size, mtimeMs } = fs.statSync(path.join(from, name))
+  return [name, [size, mtimeMs]]
+}))
+// The Windows list of installed apps of this user.
+const list = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+const registry = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8' }).stdout
 const running = () => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 // The fake worker looks only at the language.
@@ -627,6 +637,122 @@ const tests = {
     client.hold(model.name, { signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
     await until('the app holds the model in a new service', () => devices.at(-1) === 'vulkan')
     end.abort()
+  },
+  async 'two apps that install at the same moment make one good copy'() {
+    const files = path.join(path.dirname(program), 'files')
+    fs.mkdirSync(files)
+    for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(files, String(i)), 'x')
+    for (let round = 0; round < 20; round++) {
+      const home = path.join(folder, 'home ' + round), env = { ...process.env, MODELKETTLE_HOME: home }
+      // Each app unpacks the program into a temporary folder, runs connect and deletes the folder.
+      const lines = await Promise.all(['one', 'two'].map(async (name) => {
+        const temporary = path.join(folder, name + round)
+        fs.cpSync(path.dirname(program), temporary, { recursive: true })
+        const line = await connect(path.join(temporary, 'modelkettle.exe'), { env })
+        fs.rmSync(temporary, { recursive: true })
+        return line
+      }))
+      assert.equal(lines[1], lines[0], 'both apps got the same service')
+      assert.deepEqual(fs.readdirSync(path.join(home, 'versions')), ['0.1.0'])
+      assert.equal(fs.readdirSync(path.join(home, 'versions/0.1.0/files')).length, 100)
+      assert.equal(await connect(path.join(home, 'modelkettle.exe'), { env }), lines[0], 'the promised program finds it too')
+      process.kill(JSON.parse(lines[0]).pid)
+    }
+  },
+  async 'the promised program is the newest one that started'() {
+    const same = (version) => fs.statSync(promised).ino === fs.statSync(path.join(versions, version, 'modelkettle.exe')).ino
+    await connect()
+    assert(same('0.1.0'))
+    const broken = path.join(versions, '0.9.0')
+    fs.mkdirSync(broken)
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/license.rtf'), path.join(broken, 'modelkettle.exe'))
+    await service_ends()
+    // An app can use the promised program while it gets a newer one.
+    const old = spawn(promised, ['connect'], { stdio: 'ignore' })
+    assert.equal(JSON.parse(await connect()).version, '0.1.0')
+    assert(same('0.1.0'), 'a version that does not start never gets the path')
+    await once(old, 'exit')
+    await crash()
+    await connect(next)
+    assert(same('0.10.0'))
+    await crash()
+    assert.equal(JSON.parse(await connect(promised)).version, '0.10.0')
+    // Without any version it starts nothing, and it does not copy the folder that it is in.
+    await crash()
+    await until('the versions are gone', () => { try { fs.rmSync(versions, { recursive: true }); return true } catch { return false } })
+    await assert.rejects(connect(promised), { code: 2, stderr: /No version of the service started/ })
+    assert(!fs.existsSync(versions))
+  },
+  async 'what nobody needs goes after a day'() {
+    const add = (name, ...files) => {
+      fs.mkdirSync(path.join(versions, name), { recursive: true })
+      for (const file of files) fs.writeFileSync(path.join(versions, name, file), 'x')
+    }
+    add('0.0.1', 'works'), add('0.0.2', 'works'), add('0.0.3', 'works'), add('0.0.4'), add('new-1')
+    // Somebody runs a program in this one, so Windows does not delete it.
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), path.join(versions, '0.0.1/modelkettle.exe'))
+    const other = spawn(path.join(versions, '0.0.1/modelkettle.exe'), ['modelkettle' + process.pid], { stdio: 'ignore' })
+    await share()
+    fs.rmSync(path.join(folder, 'cuda'), { recursive: true })
+    const older = path.join(home, 'cuda/b1'), gone = path.join(home, 'cuda/b2')
+    fs.mkdirSync(older), fs.mkdirSync(gone)
+    for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll', cuda_file('cublas64_12.dll.wrong')]) fs.writeFileSync(file, 'x')
+    fs.linkSync(older + '/shared.dll', path.join(folder, 'the file of the app.dll'))
+    const before = Object.keys(files_in(home)).filter((name) => !name.startsWith('hub'))
+    const app = await holder(), client = new Client(program), left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
+    // A day has 5 seconds here. It begins with the first good job.
+    await sleep(7000)
+    assert.deepEqual(left(), before, 'a version without a good job removes nothing')
+    await client.transcribe(wav, fields)
+    await sleep(3000)
+    assert.deepEqual(left(), before, 'a version removes nothing on its first day')
+    await until('the old versions are gone', () => !fs.existsSync(path.join(versions, '0.0.2')) && !fs.existsSync(gone))
+    const rest = fs.readdirSync(versions).filter((name) => !['0.0.3', '0.1.0'].includes(name))
+    assert(rest.length === 1 && rest[0].startsWith('old-'), 'the last two that work stay, and what is left of another one has no version')
+    assert.deepEqual(fs.readdirSync(older), ['shared.dll'], 'a file that an app still has stays')
+    assert.deepEqual(fs.readdirSync(cuda_file('')).sort(), cuda.map(([name]) => name).sort(), 'the files of this version stay')
+    other.kill()
+    await until('the rest goes a day later', () => fs.readdirSync(versions).length === 2)
+    await app.end()
+  },
+  async 'remove takes away all of modelkettle and nothing else'() {
+    const entry = 'modelkettle-test-' + process.pid, before = registry('query', list)
+    const hub = path.join(folder, 'huggingface'), other = path.join(folder, 'other')
+    // The model of the user, with a second name in our folder, and a link from our folder to another one.
+    fs.mkdirSync(hub), fs.mkdirSync(other)
+    fs.linkSync(model.place, path.join(hub, 'model.gguf'))
+    fs.writeFileSync(path.join(other, 'letter.txt'), 'x')
+    fs.symlinkSync(other, path.join(home, 'hub/link'), 'junction')
+    await share()
+    fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')
+    try {
+      const app = await holder()
+      const [, line] = /UninstallString\s+REG_SZ\s+(.+?)\r?\n/.exec(registry('query', list + '\\' + entry))
+      assert.match(registry('query', list + '\\' + entry), /DisplayName\s+REG_SZ\s+modelkettle\r?\n/)
+      await app.end()
+      const outside = () => Object.fromEntries(Object.entries(files_in(folder)).filter(([name]) => !name.startsWith('home')))
+      const files = outside(), pid = running().pid
+      // As the settings of Windows do it.
+      const remove = () => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true }, (_, out, errors) => resolve(out + errors)))
+      assert.match(await remove(), /^Removed/)
+      assert.throws(() => process.kill(pid, 0), 'the service has ended')
+      // This file is not ours.
+      assert.deepEqual(fs.readdirSync(home), ['release.txt'])
+      assert.deepEqual(outside(), files, 'nothing outside has changed')
+      assert.equal(registry('query', list), before, 'the list of Windows is as before')
+      fs.rmSync(home, { recursive: true })
+      // An app holds the model and starts the service again at once. The user removes modelkettle a second time.
+      fs.mkdirSync(home)
+      shareModel(path.join(folder, 'model.gguf'), model.name)
+      await connect()
+      const holding = await holder(promised)
+      assert.match(await remove(), /^Removed/)
+      await sleep(1000)
+      assert(!fs.existsSync(home), 'the folder is gone')
+      await holding.end()
+    } finally {
+      registry('delete', list + '\\' + entry, '/f')
+    }
   },
   async 'a half copy is never used'() {
     // Many files, so that the copy takes some time.

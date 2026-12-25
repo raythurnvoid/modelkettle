@@ -3,6 +3,7 @@
 #include "json.h"
 #include "models.h"
 #include "system.h"
+#include "upkeep.h"
 #include "worker.h"
 #include <httplib.h>
 #include <algorithm>
@@ -63,6 +64,8 @@ void write(std::ofstream& log, const std::string& event) {
 }
 
 void serve(const std::string& program, std::ofstream& log) {
+  load_engine();
+  const std::filesystem::path self = std::u8string(program.begin(), program.end());
   httplib::Server server;
   server.set_tcp_nodelay(true);
   // A job holds its thread while it waits. There must always be one for a proof.
@@ -90,7 +93,7 @@ void serve(const std::string& program, std::ofstream& log) {
   // that is already here did not start, else it would run now.
   const auto newest = [] {
     const auto versions = installed("versions");
-    return versions.empty() ? std::array<int, 3>() : versions.begin()->first;
+    return versions.empty() ? std::vector<int>() : version_of(versions.front());
   };
   const auto known = newest();
   std::mutex log_mutex;
@@ -99,6 +102,7 @@ void serve(const std::string& program, std::ofstream& log) {
     write(log, event);
   });
   std::atomic<int> jobs = 0, holds = 0;
+  std::once_flag worked;
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
   server.set_pre_routing_handler([&](const httplib::Request& request, httplib::Response& response) {
@@ -176,6 +180,9 @@ void serve(const std::string& program, std::ofstream& log) {
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
+    std::call_once(worked, [&] {
+      if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) std::ofstream{works};
+    });
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
@@ -183,10 +190,16 @@ void serve(const std::string& program, std::ofstream& log) {
         ",\"suspect\":" + (answer.suspect.empty() ? "false" : "true,\"suspect_reason\":" + quote(answer.suspect)) + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
+  offer(self);
   write_address("{\"contract\":\"0.2\",\"version\":\"" MODELKETTLE_VERSION "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n");
   std::thread end([&] {
+    auto next_day = std::chrono::steady_clock::now();
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
+      if (const auto now = std::chrono::steady_clock::now(); now >= next_day) {
+        next_day = now + a_day;
+        clean_up(self);
+      }
       const bool old = newest() > known;
       // Two jobs of the same app can be only some milliseconds apart.
       for (int i = 0; old && i < 500; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(2)))
@@ -218,7 +231,8 @@ int start(const std::vector<std::string>& args) try {
   if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
   if (args.size() == 2 && args[1] == "serve") return serve(args[0]);
   if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
-  throw std::invalid_argument("Usage: modelkettle connect");
+  if (args.size() == 2 && args[1] == "remove") return uninstall();
+  throw std::invalid_argument("Usage: modelkettle connect|remove");
 } catch (const std::exception& error) {
   std::cerr << error.what() << std::endl;
   return 2;

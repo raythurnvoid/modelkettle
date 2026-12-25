@@ -196,6 +196,8 @@ std::string answer(cohere_v2_context* model, const Job& job) {
 }
 }
 
+void load_engine() { ggml_backend_reg_count(); }
+
 int run_worker(const std::string& path, const std::string& card, const std::string& processor, int threads) try {
   const auto begun = std::chrono::steady_clock::now();
   binary_pipes();
