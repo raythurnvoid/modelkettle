@@ -505,8 +505,8 @@ const tests = {
     app.devices.push('the service ends')
     const { pid } = running()
     await crash()
-    await until('the app holds the model in a new service', () => app.devices.at(-1) === 'vulkan')
-    assert.notEqual(running().pid, pid)
+    // A line of the old service can come late.
+    await until('the app holds the model in a new service', () => fs.existsSync(file) && fs.statSync(file).size && running().pid !== pid && app.devices.at(-1) === 'vulkan')
     await app.end()
   },
   async 'an app that knows only an old address can hold a model'() {
@@ -548,8 +548,8 @@ const tests = {
     // While somebody has the file open, Windows does not let the folder go.
     const open = fs.openSync(copy)
     await assert.rejects(connect(program, { timeout: 12_000 }), { code: 2, stderr: /No version of the service started/ })
-    fs.closeSync(open)
-    // Two apps can start at the same moment.
+    // Two apps start at the same moment, and somebody has the file open a little longer.
+    setTimeout(() => fs.closeSync(open), 500)
     const lines = await Promise.all([connect(), connect()].map((line) => line.catch(() => '{}')))
     assert.equal(JSON.parse(lines[0]).version, '0.1.0', 'the damaged copy is replaced')
     assert.equal(lines[1], lines[0], 'the other app gets the same service')

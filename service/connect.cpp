@@ -62,7 +62,11 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
   for (const auto& file : std::filesystem::recursive_directory_iterator(program.parent_path(), error))
     good = good && (file.is_directory() || hash(file.path()) == hash(place / file.path().lexically_relative(program.parent_path())));
   if (good || error) return {};
-  std::filesystem::rename(place, old, error);
+  // Another app that tries to start this program, or a virus scanner, has it open for a moment.
+  for (int i = 0; i < 40; ++i, std::this_thread::sleep_for(50ms)) {
+    std::filesystem::rename(place, old, error);
+    if (!error) break;
+  }
   std::filesystem::remove_all(old, error);
   bool copied = false;
   return install(program, versions, copied);
