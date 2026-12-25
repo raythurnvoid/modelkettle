@@ -262,12 +262,13 @@ const tests = {
   },
   async 'a word list goes to the worker with each job'() {
     const client = new Client(program), list = { ...fields, language: 'hotwords', hotwords: 'Zoë, Rossi\nNguyễn' }
-    assert.equal((await client.transcribe(wav, list)).text, 'Zoë, Rossi,,Nguyễn')
+    assert.equal((await client.transcribe(wav, list)).text, 'Zoë, Rossi,Nguyễn')
     assert.equal((await client.transcribe(wav, { ...list, hotwords: '' })).text, '')
     // A checked list has one name on each line, and a comma belongs to the name.
     assert.equal((await client.transcribe(wav, { ...list, hotwords: 'Rossi, Inc\nZoë', hotwords_mode: 'checked' })).text, 'checked Rossi, Inc\nZoë')
-    const long = 'x'.repeat(256_000)
-    assert.equal((await client.transcribe(silence(30), { ...list, hotwords: long })).text, long)
+    // A web form sends two bytes for each new line. They count as one.
+    const long = 'x\n'.repeat(128_000)
+    assert.equal((await client.transcribe(silence(30), { ...list, hotwords: long })).text, long.replaceAll('\n', ','))
   },
   async 'a field or value that the service cannot use is refused'() {
     const client = new Client(program), other = add_model('other.gguf', 'other')

@@ -53,8 +53,9 @@ class Engine {
   // What the next job runs on. Empty while the model starts.
   std::string device();
 
-  // How long a worker can take to start, and to answer a job with this many seconds of audio.
-  static constexpr std::chrono::seconds start_limit{60};
+  // How long a worker can take to start, and to answer a job with this many seconds of audio. At the very first start the
+  // card driver builds its programs, which can take minutes. The processor works in that time.
+  static constexpr std::chrono::minutes start_limit{10};
   static std::chrono::milliseconds limit(double seconds, bool slow);
   // After this time a job does not wait longer for a card that starts.
   static constexpr std::chrono::seconds patience{5};

@@ -17,7 +17,7 @@ index 8ff928b..35dd94d 100644
      }
  
 diff --git a/src/cohere_v2.cpp b/src/cohere_v2.cpp
-index 2cc296d..8fedbf9 100644
+index 2cc296d..c5630f0 100644
 --- a/src/cohere_v2.cpp
 +++ b/src/cohere_v2.cpp
 @@ -10,4 +10,5 @@
@@ -112,7 +112,15 @@ index 2cc296d..8fedbf9 100644
 +    c->step_cache.width = 128;
      c->kstep = metal ? 4 : 0; // Metal: K=4 measured fastest (25 s: -6.5% Q8_0, -8.1% F16; K=8 less)
      if (const char* v = std::getenv("CRISPASR_COHERE_V2_KSTEP"); v && *v)
-@@ -4178,9 +4203,12 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4096,4 +4121,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+                     float greedy_eos_lp = 0.0f;
+                     bool greedy_ended_eos = false;
++                    if (hooks::prepare && prepare_cross(c, st.enc.data(), st.T_enc, true) && st.T_enc > 64)
++                        for (const int n : {20, 32, 50, 64, 100, 128})
++                            score_sequence_aed(c, empty_prompt, std::vector<int32_t>(n - empty_prompt.size(), c->m.hp.eos), greedy_eos_lp, st.lp);
+                     if (!greedy(c, st.enc.data(), st.T_enc, empty_prompt, c->params.max_new_tokens, st.ids, &st.lp,
+                                 nullptr, true, &greedy_eos_lp, &greedy_ended_eos))
+@@ -4178,9 +4206,12 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
                                                      : encode_ctc_labels_internal(c->m, txt, lang.c_str());
                              };
 +                            hooks::deadline = hooks::Clock::now() + std::chrono::seconds(1);
@@ -126,14 +134,14 @@ index 2cc296d..8fedbf9 100644
 +                            if (final_text != base_text && in_time) {
                                  st.verified_text_override = final_text;
                                  st.ids = vcb.tokenize_aed(final_text);
-@@ -4233,5 +4261,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4233,5 +4264,5 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
              // output we already have (this also covers batched greedy output),
              // then in parts. Never truncate repetitions and call that recovery.
 -            if (!excessive_repetition(st.ids)) {
 +            if (!hooks::repair || !excessive_repetition(st.ids)) {
                  done.push_back(std::move(st));
                  continue;
-@@ -4263,4 +4291,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
+@@ -4263,4 +4294,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct
          }
          for (auto& st : done) {
 +            // Only the text that is kept: it repeats itself, or greedy() came to its limit before the end of the text.

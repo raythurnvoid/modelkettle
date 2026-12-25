@@ -217,9 +217,12 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
   // after a driver update can take a minute: the driver builds its programs then. The card has six
   // kinds: for up to 32, up to 64 and more steps of 80 ms, each also for a multiple of 32, 64 or 128.
   // The longest is first, so the card memory does not grow later.
+  hooks::prepare = true;
   if (hooks::card)
-    for (const double seconds : {30.0, 10.2, 5.1, 4.0, 2.5, 1.0})
-      answer(model, {"0", "now", "once", "verbatim", "boost", "auto", "", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
+    for (const char* words : {"checked", "boost"})
+      for (const double seconds : {30.0, 10.2, 5.1, 4.0, 2.5, 1.0})
+        answer(model, {"0", "now", "once", "verbatim", words, "auto", "word", std::vector<float>(static_cast<std::size_t>(seconds * rate))});
+  hooks::prepare = false;
   const auto device = hooks::card ? hooks::card : ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
   const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begun).count();
   std::cout << "ready {\"device\":" << quote(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) << ",\"name\":"

@@ -115,7 +115,7 @@ break just when you send, for example with `fetch` in Node.
 | `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
 | `priority` | `live`, `interactive` (default) or `background` |
 | `transcript_mode` | `verbatim` (default, exact words) or `clean` |
-| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 256,000 bytes. A new line can count as two. Do not use `^`, the model reads it as a weight |
+| `hotwords` | Names and rare words to prefer, with commas or new lines, at most 256,000 bytes. Do not use `^`, the model reads it as a weight |
 | `hotwords_mode` | `boost` (default): each word of the list gets a small plus. `checked`: the model writes the text a second time with the words that it seems to hear, and a word stays only when it fits the sound. This finds a little more names and takes longer. After 1 second the first text stays. Here only a new line ends a word, so a name can have a comma |
 | `repair` | `true`: when the text repeats itself, the model writes it again in slower ways. That can take longer than the sound. `false` is the default, but a `background` job on the card always does it |
 
@@ -160,7 +160,7 @@ The service picks the card, the same for all apps. If the card is missing, full 
 the processor (CPU), and `device` says so. The service tries the card again after 30 seconds, also when no job comes.
 After each more failure in a row it waits two times as long, at most an hour. A card that is too full for the model does
 not count as a failure. The first use of
-a card, or of a new driver, can take up to a minute. Until then, jobs run on the processor.
+a card, or of a new driver, can take some minutes. Until then, jobs run on the processor.
 
 **Keep the sound until you have its text, whatever the error.** Tell the user when a `live` text is not there after 10
 seconds, and go on waiting.

@@ -151,8 +151,8 @@ void serve(const std::string& program, std::ofstream& log) {
     if (words == "checked") job.words = Words::checked;
     else if (words != "boost") return fail(response, 400, "It must be boost or checked.", "hotwords_mode");
     // A web form makes "\r\n" of a new line. In a checked list a comma belongs to its word.
-    if (job.words == Words::checked) std::erase(job.hotwords, '\r');
-    else std::replace_if(job.hotwords.begin(), job.hotwords.end(), [](char c) { return c == '\r' || c == '\n'; }, ',');
+    std::erase(job.hotwords, '\r');
+    if (job.words == Words::boost) std::replace(job.hotwords.begin(), job.hotwords.end(), '\n', ',');
     if (repair != "true" && repair != "false") return fail(response, 400, "It must be true or false.", "repair");
     job.repair = repair == "true";
     // The pipe to a worker takes 2 MiB at once: 30 s of sound, the language and the list. So nothing waits for a worker that

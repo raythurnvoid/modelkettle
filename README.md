@@ -80,7 +80,7 @@ node examples/app.mjs build/install/modelkettle.exe <model.gguf> <sound.wav>
 ```
 
 Each line ends with the start of the text of your sound. The first line takes about 3 seconds, because the model loads.
-The very first time on a computer the card can need up to a minute, and the lines say `cpu` until then. Some later lines
+The very first time on a computer the card can need some minutes, and the lines say `cpu` until then. Some later lines
 of a real run:
 
 ```

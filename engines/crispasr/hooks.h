@@ -17,6 +17,10 @@ inline bool repeats = false, no_end = false;
 using Clock = std::chrono::steady_clock;
 inline Clock::time_point deadline = Clock::time_point::max();
 inline bool late() { return Clock::now() > deadline; }
+// The check of a word list scores texts in steps of many words, for which the card needs other programs than for a normal
+// text. The card library builds a program when a step first needs it. That can take 15 seconds, so it must not happen in a
+// real job. Set: the job runs such steps of all sizes.
+inline bool prepare = false;
 // The graphics card to run on. Null: the processor.
 inline ggml_backend_dev_t card = nullptr;
 
