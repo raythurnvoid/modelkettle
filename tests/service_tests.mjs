@@ -616,8 +616,8 @@ const tests = {
     app.devices.push('the service ends')
     const { pid } = running()
     await crash()
-    // A line of the old service can come late.
-    await until('the app holds the model in a new service', () => fs.existsSync(file) && fs.statSync(file).size && running().pid !== pid && app.devices.at(-1) === 'vulkan')
+    // A line of the old service can come late. Its file goes away, and the new one is empty at first.
+    await until('the app holds the model in a new service', () => { try { return running().pid !== pid && app.devices.at(-1) === 'vulkan' } catch { return false } })
     await app.end()
   },
   async 'an app that knows only an old address can hold a model'() {
