@@ -313,20 +313,36 @@ keep its own copy there.
 
 ## 8. Vulkan for every card, CUDA as the exception
 
-**Chosen:** one card library for all: Vulkan. It comes with the program. A card that needs CUDA gets it as an exception.
-There is none today: on the one card that we tested, CUDA was about as fast in the two biggest tests.
+**Chosen:** Vulkan comes with the program and runs on every card. An NVIDIA card uses CUDA, but only when an app on this
+computer already has the CUDA files and [shares them](contract.md#share-your-cuda-files). The service never downloads
+them.
 
 **Else:**
 
-- CUDA first on every NVIDIA card. It is made by NVIDIA. But it needs 1.39 GB of files on the disk (a download of 769
-  MB), NVIDIA's own license terms, and 330 MiB more card memory. It does nothing for AMD and Intel cards, so we need
-  Vulkan in any case.
-- CUDA only when an app on the computer has the files already. Then the same card works in two ways on two computers,
-  and each copy takes 330 MiB more.
+- Only Vulkan. It is the simplest way, and it was our first choice. But a dictation app that uses CUDA today would get
+  slower on some cards (first table).
+- CUDA on every NVIDIA card. It needs 1.39 GB of files on the disk (a download of 769 MB) with NVIDIA's own license
+  terms. It does nothing for AMD and Intel cards, so we need Vulkan in any case.
 
-**Proof (measured).** The card had room, and other programs ran too. First three rows: the middle of 45 pieces, 22
-December. Next three: 20 fresh starts each, 23 December, the same clip of 30 seconds six times per start. Last row: two
-speakers for a minute, in a test program with the same engine:
+**Proof (measured).** A second laptop: Windows 11, AMD Ryzen 9 4900H, NVIDIA RTX 2060 (6 GB), driver 555.97, 25 December
+2026. 48 public clips, 215 jobs for each program, in turns. The computer was quiet (processor under 31% in all samples,
+the card at 0% before the run), and all three were loaded at the same time.
+
+| Middle time of a whole job (95 of 100 under) | CUDA | Vulkan | The dictation app's own program with CUDA |
+|---|---|---|---|
+| 3 s of sound | 64 ms (117) | 82 ms (98) | 60 ms (83) |
+| 12 s of sound | 136 ms (162) | 211 ms (265) | 132 ms (155) |
+| 25 s of sound | 248 ms (299) | 368 ms (444) | 246 ms (284) |
+| Card memory of the program after the test, its own + shared | 637 + 78 MiB | 497 + 49 MiB | 635 + 78 MiB |
+
+All three wrote the same text in 48 of 48 clips. The setting `CRISPASR_COHERE_V2_DIRECT_CONV` makes the difference. In an
+earlier run on a busy computer CUDA without it was as slow as Vulkan (292 against 290 ms for 12 s of sound, with it 192)
+and took 218 MiB more. So we now turn it on for all cards.
+
+**The numbers of the first laptop** (RTX 4060) are without this setting on CUDA, so they do not tell how fast CUDA is there
+now. The card had room, and other programs ran too. First three rows: the middle of 45 pieces, 22 December. Next three: 20
+fresh starts each, 23 December, the same clip of 30 seconds six times per start. Last row: two speakers for a minute, in a
+test program with the same engine:
 
 | | CUDA | Vulkan |
 |---|---|---|
@@ -370,13 +386,39 @@ made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s f
 for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the processor then works
 more often.
 
-**Costs:** the slow answers of Vulkan. And on a nearly full NVIDIA card CUDA may be better. That is not tested.
+**The rules for the CUDA files.** An app gives the service a second name for each of its files, so they take no more space.
+The service uses them when all four are there with the right size. It does not read 1.39 GB for a SHA-256 at each start
+(1.6 to 2.3 s). Only when CUDA does not start, it does that, once in each run, and removes a wrong file. In both cases
+Vulkan does the work. Wrong bytes that still start are possible, but the app checked the SHA-256 before it made the
+second name, and no app writes into these files.
+
+**Costs:**
+
+- The same card works in two ways on two computers. In the names test of [decision
+  12](#12-word-lists-the-simple-way) 322 of 326 texts were the same with both. The others differed only in capital letters
+  or a comma.
+- The first start takes longer. The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver
+  builds them first: 165 s with CUDA, 33 s with Vulkan (one start each, RTX 2060). The processor does the jobs in this time.
+  When another app had used the same files on this computer before, it was 5 s.
+- The files fit only one version of GGML. After a change of that version NVIDIA cards use Vulkan until the apps bring new
+  files.
+- A computer without such an app has the slow answers of Vulkan.
 
 **Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory, and then the processor
 does the work.
 
-**What would change it:** slow starts with the switch. Or a card where Vulkan gives wrong text or half the speed of
-CUDA: that card becomes the first exception, and gets the files as an extra download.
+**Open: may two programs use one set of NVIDIA's files?** Part 1.1.2 of its
+[terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5, read on 25 December 2026) says: "The distributable
+portions of the SDK shall only be accessed by your application." Read word for word, this speaks against sharing when an
+app is given to other people. We are not lawyers, and nobody asked NVIDIA yet. Until then the files are shared only on our
+own computers. There are three ways out:
+
+1. Ask NVIDIA. The address is in part 2.5 of the terms.
+2. The service gets its own set of the files. This costs 1.39 GB more on the disk, and a download of 769 MB.
+3. Only Vulkan. This costs the time in the first table.
+
+**What would change it:** slow starts with the switch. A CUDA library that is small enough to ship and has ready programs
+for the usual cards. Or a card where CUDA gives wrong text or is slower than Vulkan.
 
 ## 9. The processor as the backup, inside the service
 
@@ -413,9 +455,12 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   evening.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
-- A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. The program itself takes 500
-  to 681 MiB, or up to 980 MiB and more with CUDA. We ask the NVIDIA driver for the free memory, because on Windows the
-  card libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).
+- A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. On the first laptop the program
+  took 500 to 681 MiB with Vulkan. On the second one it took up to 903 MiB with CUDA, in the names test with lists of
+  1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card libraries tell what the program
+  may use, not what is free (7,106 against 3,613 MiB).
+- With the CUDA files of an app there are three ways: CUDA, then Vulkan, then the processor. When one does not start, the
+  next one does the work. While Vulkan works, the service does not try CUDA again ([later](later.md)).
 
 **Graphics units inside a processor** are left out today. The one in this laptop gives the same text. On a busy computer
 it is 1.8 to 2.9 times faster than the processor, on a free one it is slower for short sound. We must first test that it
@@ -518,6 +563,15 @@ sounds like it. So an app sends the names that can come, not a dictionary.
 
 **Added in 0.2:** the checked spotter as a second way (`hotwords_mode=checked`). A dictation app already works with it,
 and its texts must not change when it moves to the service. The simple way stays the default.
+
+**The names test again, on the second laptop** (25 December, RTX 2060, the final program of this version,
+one run with CUDA and one with Vulkan). Both gave the same counts:
+
+| List | Way | Names right, of 71 | Other words wrong |
+|---|---|---|---|
+| None | | 59 | 77 |
+| 1,000 words | simple | 63 | 73 |
+| | checked spotter | 65 | 71 |
 
 ## 13. An open connection keeps a model loaded
 

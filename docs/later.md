@@ -56,5 +56,5 @@ for word lists, and a new copy in place of a damaged one.
 | Two workers for the card at the same time, so that Vulkan works while CUDA starts for the first time | The processor does the jobs in these minutes |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
 | A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then the processor takes it |
-| A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer |
+| A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer. When a draft of 25 s was only 50 ms old, the last job came 59 ms later, and 21 ms later with the own program of a dictation app (middle of 40, RTX 2060) |
 | A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |
