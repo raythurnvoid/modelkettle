@@ -845,6 +845,25 @@ const tests = {
     }
     await app.end()
   },
+  async 'the old service stays when the new one has an address but does not answer'() {
+    const client = new Client(program)
+    await client.transcribe(wav, fields)
+    const { pid } = running()
+    add_version('0.2.0', 'late')
+    await until('0.2.0 starts', () => events('start').length === 2)
+    // Pause the old service until the new one has written its address and frozen.
+    const job = client.transcribe(wav, { ...fields, language: 'sleep-' + pid })
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    const frozen = running().pid
+    raw_job('freeze-' + frozen).catch(() => {})
+    try {
+      assert.equal((await job).text, 'verbatim')
+      await until('the old service takes its address back', () => version_now() === '0.1.0')
+      assert.equal(JSON.parse(await connect()).pid, pid)
+    } finally {
+      if (version_now() === '0.2.0') process.kill(frozen)
+    }
+  },
   async 'after a crash in a change there is one service'() {
     const client = new Client(program), starts = (version) => events('start').filter((line) => line.version === version)
     await client.transcribe(wav, fields)
