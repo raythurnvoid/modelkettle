@@ -214,7 +214,7 @@ December 2026:
 | Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
-**Tested only with a small made-up model:** installing, updating and removing the program, a service that hangs.
+**Tested only with a small made-up model:** an update from a server, a service that hangs.
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build

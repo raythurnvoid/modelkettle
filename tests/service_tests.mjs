@@ -796,6 +796,31 @@ const tests = {
     await crash()
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
   },
+  async 'an error in a change does not end the service, and a new version that hangs is ended'() {
+    const app = await holder(), { pid } = running()
+    add_version('0.2.0', 'hang')
+    await until('0.2.0 has failed', () => has('0.2.0', 'failed'))
+    await service_ends(events('start')[1].pid)
+    // A mark that nobody can delete: it is a folder with a file in it.
+    const mark = path.join(versions, '0.3.0/failed'), then = new Date(Date.now() - 36_000)
+    fs.mkdirSync(mark, { recursive: true })
+    fs.writeFileSync(path.join(mark, 'x'), '')
+    fs.utimesSync(mark, then, then)
+    await until('the error is in the log', () => events('error').length)
+    assert.equal((await new Client(program).transcribe(wav, fields)).text, 'verbatim')
+    assert.equal(running().pid, pid, 'the service goes on')
+    await app.end()
+  },
+  async 'nothing is left of a longer address'() {
+    const client = new Client(program)
+    // The number of a process has up to 6 digits, so a long version makes the first address longer in any case.
+    add_version('0.9999999.0')
+    await client.transcribe(wav, fields)
+    assert.equal(client.service.version, '0.9999999.0')
+    add_version('1.0.0')
+    await until('1.0.0 has the address', () => version_now() === '1.0.0')
+    assert.equal(JSON.parse(await connect()).version, '1.0.0')
+  },
   async 'a newer version that is slower here waits for the next start'() {
     await share()
     const app = await holder(), client = new Client(program)
@@ -897,6 +922,7 @@ const tests = {
       ['no signed file', undefined, zip, 1],
       ['a signed file without an end', for_ever, zip, 1],
     ])
+    assert.equal(events('failed').length, 4, 'only a wrong signature is told')
     // An answer that never comes does not stop the next look.
     files[info_url] = () => {}
     asked.length = 0
@@ -1152,6 +1178,27 @@ const tests = {
       assert(!fs.existsSync(home), 'the folder is gone')
       await holding.end()
     } finally {
+      registry('delete', list + '\\' + entry, '/f')
+    }
+  },
+  async 'remove tells when a file stays in use, and the user can try again'() {
+    fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')
+    const busy = path.join(versions, '0.0.1/modelkettle.exe')
+    fs.mkdirSync(path.dirname(busy), { recursive: true }), fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), busy)
+    // Windows does not delete a program that runs.
+    const runs = spawn(busy, ['modelkettle' + process.pid], { stdio: 'ignore' })
+    try {
+      await connect()
+      const line = line_of_list()
+      assert.match(registry('query', list + '\\' + entry), /DisplayVersion\s+REG_SZ\s+0\.1\.0\r?\n/)
+      assert.match(await remove(line), /^Some files are still in use/)
+      assert(registry('query', list).includes(entry) && fs.existsSync(promised), 'the user can try again')
+      runs.kill()
+      assert.match(await remove(line), /^Removed/)
+      assert.deepEqual(fs.readdirSync(home), ['release.txt'])
+      assert(!registry('query', list).includes(entry))
+    } finally {
+      runs.kill()
       registry('delete', list + '\\' + entry, '/f')
     }
   },
