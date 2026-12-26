@@ -74,6 +74,12 @@ const holder = async (from = program) => {
   await until('the held model is on the card', () => ['vulkan', 'cuda'].includes(devices.at(-1)))
   return { devices, end: () => { child.kill(); return new Promise((resolve) => child.on('exit', resolve)) } }
 }
+// A program that starts with the word `serve` and never answers: Node, with this file in the folder where it works. Not
+// waitfor.exe: on one computer only one of them can wait for the same word, and the tests run next to each other.
+const hanging = () => {
+  fs.writeFileSync(path.join(home, 'serve'), 'setInterval(() => {}, 1000)')
+  return process.execPath
+}
 // The program at the path that the contract promises.
 const promised = path.join(home, 'modelkettle.exe')
 // All files below a folder, with their size and the time of their last change.
@@ -1177,7 +1183,7 @@ const tests = {
       // All goes away while an app with its own copy waits for this program, which never answers. Windows can delete a program
       // that runs when it has a second name.
       const slow = path.join(folder, 'slow.exe'), copy = path.join(versions, '0.1.0/modelkettle.exe')
-      fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), slow)
+      fs.copyFileSync(hanging(), slow)
       fs.mkdirSync(path.dirname(copy), { recursive: true }), fs.linkSync(slow, copy)
       const waiting = assert.rejects(connect(), /No version of the service started/, 'an own copy does not come back')
       const find = () => Number(spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process modelkettle | Where-Object Path -eq '${copy}').Id`], { encoding: 'utf8' }).stdout)
@@ -1209,7 +1215,7 @@ const tests = {
       await crash()
       const mark = path.join(versions, 'remove'), then = Date.now() / 1000 - 5
       fs.writeFileSync(mark, ''), fs.utimesSync(mark, then, then)
-      assert.equal(JSON.parse(await connect(promised)).version, '0.1.0', 'a `remove` that was stopped does not count')
+      assert.equal(JSON.parse(await connect(promised).catch(() => '{}')).version, '0.1.0', 'a `remove` that was stopped does not count')
       await new Client(program).transcribe(wav, fields)
       add_version('0.2.0', 'hang')
       await until('0.2.0 starts', () => events('start').some(({ version }) => version === '0.2.0'))
@@ -1253,12 +1259,13 @@ const tests = {
   },
   async 'an older version runs when the newest ones are broken'() {
     // One ends at once, one never answers, and one is no program.
-    const broken = { '0.3.0': 'where.exe', '0.4.0': 'waitfor.exe', '0.10.0': 'license.rtf' }
+    const broken = { '0.3.0': 'where.exe', '0.4.0': hanging(), '0.10.0': 'license.rtf' }, begun = Date.now()
     for (const [version, name] of Object.entries(broken)) {
       fs.mkdirSync(path.join(versions, version), { recursive: true })
-      fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', name), path.join(versions, version, 'modelkettle.exe'))
+      fs.copyFileSync(path.resolve(process.env.SystemRoot, 'System32', name), path.join(versions, version, 'modelkettle.exe'))
     }
     assert.equal(JSON.parse(await connect()).version, '0.1.0')
+    assert(Date.now() - begun > 15_000, 'the one that never answers gets 15 seconds')
   },
   async 'a damaged copy is replaced, and connect tells at once when that does not work'() {
     const copy = path.join(versions, '0.1.0', 'modelkettle.exe')
