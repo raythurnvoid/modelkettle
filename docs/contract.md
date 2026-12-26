@@ -262,9 +262,9 @@ as always when the service is gone, and finds the loaded model.
 - When the new one would be slower here, the old one goes on too: the card has no room for two copies, or the new one needs
   CUDA files that no app has shared yet. It is tried again a day later, and the next start of the service takes it.
 
-The user removes "modelkettle" in the Windows list of installed apps. The service ends after the job that runs, or after 5
-seconds, and the folder `.modelkettle` is deleted. The model files in the Hugging Face folder stay. Your app does not remove
-it when it is removed itself: other apps can use it. It only deletes its own names in `.modelkettle/hub` (part 3).
+The user removes "modelkettle" in the Windows list of installed apps. The service ends after the jobs that it has, or after
+5 seconds, and the folder `.modelkettle` is deleted. The model files in the Hugging Face folder stay. Your app does not
+remove it when it is removed itself: other apps can use it. It only deletes its own names in `.modelkettle/hub` (part 3).
 
 The service deletes old versions of itself. The last two that worked stay. It also deletes CUDA files of other builds when
 no app has them any more.

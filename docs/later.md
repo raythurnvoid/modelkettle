@@ -29,9 +29,9 @@ for word lists, and a new copy in place of a damaged one.
 | Copy an older version not at all when a newer one works here | Only an app that ships its own copy does this. The copy goes away again a day later |
 | After a change, wait up to 30 days for the CUDA files of the new version | The old version goes on as long as it runs. After the next start the new one uses Vulkan until an app shares the new files |
 | Delete a CUDA file of this version that no app has any more | It takes up to 1.4 GB, and the service uses it for the other apps. It goes with the next version that needs other files, or with modelkettle |
+| Keep an app with its own copy from connecting while the user removes modelkettle | When such an app connects again and again, `remove` can say after 15 seconds that some files are still in use. The user closes the app and tries again |
 | **Updates** | |
 | Notice that somebody hides a new release, or offers an old one (a date in the signed file) | A person who controls the network can keep a user on the old version. Who has the account with the releases can offer an old one that we signed, above the version of the user |
-| End a download when the user removes modelkettle | `remove` can say that some files are still in use, for at most ten minutes |
 | A message before a change, or a window about updates | The user sees the version only in the Windows list of installed apps |
 | Look for a paid internet connection | A release takes 23 MB of it |
 | The proxy of a company network | The download fails, and the apps bring newer versions |

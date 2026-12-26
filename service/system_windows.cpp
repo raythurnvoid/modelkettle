@@ -145,9 +145,11 @@ void list_app(const std::string& name, const std::string& version, const std::fi
   };
   set(L"DisplayName", L"modelkettle");
   set(L"DisplayVersion", std::wstring(version.begin(), version.end()));
-  // A program cannot delete its own file, so this line does it. The user can have another MODELKETTLE_HOME.
+  // A program cannot delete its own file, so this line does it, and again when an app runs it at this moment (ping waits a
+  // second). The user can have another MODELKETTLE_HOME.
   const auto file = L"\"" + program.wstring() + L"\"", home = program.parent_path().wstring();
-  set(L"UninstallString", L"cmd.exe /d /c \"set \"MODELKETTLE_HOME=" + home + L"\"&& " + file + L" remove && del " + file + L" && rd \"" + home + L"\"\"");
+  set(L"UninstallString", L"cmd.exe /d /c \"set \"MODELKETTLE_HOME=" + home + L"\"&& " + file + L" remove && ((for /l %i in (1,1,5) do @if exist " + file + L" (del " + file +
+      L" 2>nul & ping -n 2 127.0.0.1 >nul)) & rd \"" + home + L"\")\"");
 }
 
 void unlist_app(const std::string& name) { RegDeleteTreeW(HKEY_CURRENT_USER, (apps + std::wstring(name.begin(), name.end())).c_str()); }

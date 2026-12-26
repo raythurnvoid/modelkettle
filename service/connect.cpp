@@ -140,9 +140,10 @@ int connect(const std::filesystem::path& program) {
       if (tried || next.front() != versions / MODELKETTLE_VERSION) {
         next.erase(next.begin());
       } else {
-        // Our own version gets a second try. Only a program that ended by itself can be damaged, not one that is slow.
+        // Our own version gets a second try. Only a program that ended by itself can be damaged, not one that is slow. Without
+        // its folder it is not damaged: the user has removed it at this moment.
         tried = true;
-        if (code) problem += replace_damaged(program, versions);
+        if (code && std::filesystem::exists(next.front())) problem += replace_damaged(program, versions);
       }
     }
   }

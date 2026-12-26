@@ -22,10 +22,14 @@ bool is_new(const std::filesystem::path& file, std::chrono::seconds time) {
 
 bool updates_are_on(const std::filesystem::path& home) { return !release(home).key.empty() && !std::filesystem::exists(home / "updates off"); }
 
+// The user removes modelkettle at this moment. A `remove` that was stopped can leave this file, so only a new one counts.
+bool is_removed() { return is_new("versions/remove", 2s); }
+
 // Runs a program that comes with Windows, in the home folder.
 bool run(const std::string& name, const std::string& words) {
   const auto program = start_program(environment("SystemRoot") / "System32" / name, words, std::filesystem::current_path());
-  while (program && !exit_code(program)) std::this_thread::sleep_for(20ms);
+  for (; program && !exit_code(program); std::this_thread::sleep_for(20ms))
+    if (is_removed()) end_service(program);
   return program && exit_code(program) == 0;
 }
 
@@ -49,20 +53,24 @@ void offer(const std::filesystem::path& program) {
 
 int uninstall() {
   const auto home = home_folder();
-  // The service ends by itself after its job (see look): the driver of a card can fail when a program ends in the middle of one.
-  for (const auto end = Clock::now() + 5s; !read_address(home).empty() && Clock::now() < end; std::this_thread::sleep_for(20ms)) std::ofstream{home / "remove"};
-  bool done = false;
-  for (const auto end = Clock::now() + 10s; !done; std::this_thread::sleep_for(100ms)) {
-    if (Clock::now() > end) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
-    // An app can start the service again until its program is gone.
+  const auto begun = Clock::now();
+  // An app can start the service again at once. So it is done when nothing was there for a whole second.
+  for (auto seen = begun; Clock::now() < seen + 1s; std::this_thread::sleep_for(20ms)) {
+    std::error_code error;
+    const auto now = Clock::now();
+    if (now > begun + 15s) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
+    // The service ends by itself after its jobs (see look): the driver of a card can fail when a program ends in the middle of one.
+    if (now < begun + 5s && std::filesystem::exists(home / "service.txt", error)) {
+      std::ofstream{home / "versions/remove"};
+      seen = now;
+      continue;
+    }
     const auto line = read_address(home);
     if (const auto at = line.find("\"pid\":"); at != std::string::npos) end_process(std::stoul(line.substr(at + 6)), home / "versions");
-    done = true;
     // Only our own names: a user can choose any folder with MODELKETTLE_HOME.
-    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off", "remove"}) {
-      std::error_code error;
+    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off"}) {
       std::filesystem::remove_all(home / name, error);
-      done = done && !std::filesystem::exists(home / name, error);
+      if (std::filesystem::exists(home / name, error)) seen = now;
     }
   }
   if (const auto entry = release(home).entry; !entry.empty()) unlist_app(entry);
@@ -79,7 +87,7 @@ int updates(const std::string& wish) {
 }
 
 bool Upkeep::look(bool quiet, const std::string& models) try {
-  if (std::filesystem::remove("remove")) return true;
+  if (is_removed()) return true;
   const auto now = Clock::now();
   if (now >= next_day) {
     next_day = now + a_day;
@@ -111,6 +119,8 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
   std::optional<int> code = 1;
   // At the first start of a new version the driver of the card can need minutes.
   for (const auto end = Clock::now() + 10 * a_minute; next && !(code = exit_code(next)) && Clock::now() < end; std::this_thread::sleep_for(50ms)) {
+    // Without this service the new one ends too.
+    if (is_removed()) return true;
     const auto other = read_address(std::filesystem::current_path());
     if (other != line && is_real(other)) return true;
   }

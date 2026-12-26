@@ -85,6 +85,17 @@ const files_in = (from) => Object.fromEntries(fs.readdirSync(from, { recursive: 
 const list = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 const registry = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8' }).stdout
 const running = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+const entry = 'modelkettle-test-' + process.pid
+// The line of the Windows list that removes modelkettle, and what the settings of Windows do with it.
+const line_of_list = () => /UninstallString\s+REG_SZ\s+(.+?)\r?\n/.exec(registry('query', list + '\\' + entry))[1]
+const remove = (line = line_of_list(), env = process.env) => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true, env }, (_, out, errors) => resolve(out + errors)))
+// One job without the client, which would send it again. Gives its status.
+const raw_job = async (language) => {
+  const { url, key } = running(), form = new FormData()
+  for (const [name, value] of Object.entries({ ...fields, language })) form.set(name, value)
+  form.set('file', new Blob([wav]), 'sound.wav')
+  return (await fetch(url + '/v1/audio/transcriptions', { method: 'POST', body: form, headers: { authorization: 'Bearer ' + key } })).status
+}
 // The version of the service. In the middle of a change the file is empty for a moment.
 const version_now = () => {
   try {
@@ -1081,7 +1092,8 @@ const tests = {
     await app.end()
   },
   async 'remove takes away all of modelkettle and nothing else'() {
-    const entry = 'modelkettle-test-' + process.pid, before = registry('query', list)
+    // Other tests can have entries of their own at this moment.
+    const others = () => registry('query', list).split('\n').filter((line) => !line.includes('modelkettle-test-')), before = others()
     const hub = path.join(folder, 'huggingface'), other = path.join(folder, 'other')
     // The model of the user, with a second name in our folder, and a link from our folder to another one.
     fs.mkdirSync(hub), fs.mkdirSync(other)
@@ -1092,7 +1104,7 @@ const tests = {
     fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')
     try {
       const app = await holder()
-      const [, line] = /UninstallString\s+REG_SZ\s+(.+?)\r?\n/.exec(registry('query', list + '\\' + entry))
+      const line = line_of_list()
       assert.match(registry('query', list + '\\' + entry), /DisplayName\s+REG_SZ\s+modelkettle\r?\n/)
       await app.end()
       const outside = () => Object.fromEntries(Object.entries(files_in(folder)).filter(([name]) => !name.startsWith('home')))
@@ -1101,18 +1113,22 @@ const tests = {
       const another = path.join(folder, 'another home')
       fs.mkdirSync(path.join(another, 'hub'), { recursive: true }), fs.writeFileSync(path.join(another, 'hub/letter.txt'), 'x')
       const before_remove = outside(), env = { ...process.env, MODELKETTLE_HOME: another }
-      const remove = () => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true, env }, (_, out, errors) => resolve(out + errors)))
       // Windows does not delete a program that runs, so `remove` has to try again.
       const busy = path.join(versions, '0.0.1/modelkettle.exe')
       fs.mkdirSync(path.dirname(busy)), fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), busy)
-      const runs = spawn(busy, ['modelkettle-remove' + process.pid], { stdio: 'ignore' })
+      const runs = spawn(busy, ['modelkettle' + process.pid], { stdio: 'ignore' })
       setTimeout(() => runs.kill(), 4000)
-      assert.match(await remove(), /^Removed/)
+      // And an app runs the program at the fixed path until after the end of `remove`.
+      const last = spawn(promised, ['worker', 'model', '', versions, '1'], { stdio: ['pipe', 'ignore', 'ignore'] })
+      setTimeout(() => last.kill(), 7000)
+      assert.match(await remove(line, env), /^Removed/)
+      assert(runs.killed, '`remove` has waited for the program in the way')
       assert.throws(() => process.kill(pid, 0), 'the service has ended')
       // This file is not ours.
       assert.deepEqual(fs.readdirSync(home), ['release.txt'])
       assert.deepEqual(outside(), before_remove, 'nothing outside has changed')
-      assert.equal(registry('query', list), before, 'the list of Windows is as before')
+      assert.deepEqual(others(), before)
+      assert(!registry('query', list).includes(entry), 'the entry in the list of Windows is gone')
       fs.rmSync(home, { recursive: true })
       // An app holds the model and starts the service again at once. The user removes modelkettle a second time.
       fs.mkdirSync(home)
@@ -1120,28 +1136,103 @@ const tests = {
       await connect()
       const holding = await holder(promised)
       // A job that runs is done first.
-      const { url, key } = running(), form = new FormData()
-      for (const [name, value] of Object.entries({ ...fields, language: 'slow' })) form.set(name, value)
-      form.set('file', new Blob([wav]), 'sound.wav')
-      const job = fetch(url + '/v1/audio/transcriptions', { method: 'POST', body: form, headers: { authorization: 'Bearer ' + key } }).then(({ status }) => status, String)
+      const job = raw_job('slow').catch(String)
       await sleep(300)
       const from = performance.now()
-      assert.match(await remove(), /^Removed/)
+      assert.match(await remove(line), /^Removed/)
       assert.equal(await job, 200, 'the job is done before the service ends')
-      assert(performance.now() - from < 4800, 'the service ends by itself')
+      assert(performance.now() - from < 5800, 'the service ends by itself')
       await sleep(1000)
       assert(!fs.existsSync(home), 'the folder is gone')
       await holding.end()
-      // In the middle of a change two services run.
-      fs.mkdirSync(home)
-      shareModel(path.join(folder, 'model.gguf'), model.name)
-      await new Client(program).transcribe(wav, fields)
-      add_version('0.2.0', 'very late')
-      await until('0.2.0 starts', () => events('start').some(({ version }) => version === '0.2.0'))
-      assert.match(await remove(), /^Removed/, 'both services have ended')
-      assert(!fs.existsSync(home), 'the folder is gone again')
     } finally {
       registry('delete', list + '\\' + entry, '/f')
+    }
+  },
+  async 'remove also wins against apps that connect at that moment'() {
+    fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')
+    try {
+      await new Client(program).transcribe(wav, fields)
+      // This app connects again as soon as its connection ends, until `connect` gives an error.
+      const app = (async () => {
+        for (;;) {
+          const { url, key } = JSON.parse(await connect(promised))
+          await fetch(url + '/v1/hold?model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key } }).then((answer) => answer.text()).catch(() => {})
+        }
+      })().catch(() => {})
+      await sleep(1000)
+      assert.match(await remove(), /^Removed/)
+      await app
+      await sleep(1000)
+      assert.deepEqual(fs.readdirSync(home), ['release.txt'], 'the app does not bring it back')
+      // An app installs it again before `remove` has ended.
+      shareModel(path.join(folder, 'model.gguf'), model.name)
+      await new Client(program).transcribe(wav, fields)
+      const removed = remove()
+      await until('the programs are gone', () => !fs.existsSync(versions))
+      await sleep(100)
+      await connect().catch(() => {})
+      assert.match(await removed, /^Removed/)
+      assert.deepEqual(fs.readdirSync(home), ['release.txt'], 'nothing was there for a whole second')
+      // All goes away while an app with its own copy waits for this program, which never answers. Windows can delete a program
+      // that runs when it has a second name.
+      const slow = path.join(folder, 'slow.exe'), copy = path.join(versions, '0.1.0/modelkettle.exe')
+      fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), slow)
+      fs.mkdirSync(path.dirname(copy), { recursive: true }), fs.linkSync(slow, copy)
+      const waiting = assert.rejects(connect(), /No version of the service started/, 'an own copy does not come back')
+      const find = () => Number(spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process modelkettle | Where-Object Path -eq '${copy}').Id`], { encoding: 'utf8' }).stdout)
+      await until('the program runs', find)
+      const pid = find()
+      fs.rmSync(versions, { recursive: true })
+      process.kill(pid)
+      await waiting
+    } finally {
+      registry('delete', list + '\\' + entry, '/f')
+    }
+  },
+  async 'remove ends no job in the middle, also in a change or a download'() {
+    const { files, asked, end } = await release_server(), values = path.join(home, 'release.txt'), zip = zip_of('0.2.0')
+    fs.writeFileSync(values, entry + fs.readFileSync(values, 'utf8'))
+    // Jobs of 2 seconds, one after the other, until one gets no text. The 5 seconds of `remove` end in the middle of the third one.
+    const last_job = async () => {
+      for (;;) {
+        const begun = Date.now(), status = await raw_job('slow').catch(({ cause }) => cause?.code !== 'ECONNREFUSED' && Date.now() - begun > 300 ? 'ended in the middle' : 'no service')
+        if (status !== 200) return status
+      }
+    }
+    const start = async () => {
+      shareModel(path.join(folder, 'model.gguf'), model.name)
+      await new Client(program).transcribe(wav, fields)
+    }
+    try {
+      await start()
+      await crash()
+      const mark = path.join(versions, 'remove'), then = Date.now() / 1000 - 5
+      fs.writeFileSync(mark, ''), fs.utimesSync(mark, then, then)
+      assert.equal(JSON.parse(await connect(promised)).version, '0.1.0', 'a `remove` that was stopped does not count')
+      await new Client(program).transcribe(wav, fields)
+      add_version('0.2.0', 'hang')
+      await until('0.2.0 starts', () => events('start').some(({ version }) => version === '0.2.0'))
+      const in_change = last_job()
+      assert.match(await remove(), /^Removed/, 'both services have ended')
+      assert.notEqual(await in_change, 'ended in the middle', 'a job in a change')
+      // The server begins an answer and does not go on.
+      files[info_url] = update_file('0.2.0', zip, privateKey)
+      files[zip_url('0.2.0')] = (response) => response.writeHead(200, { 'content-length': zip.length }).flushHeaders()
+      await start()
+      await until('the update loads', () => asked.includes(zip_url('0.2.0')))
+      const in_download = last_job()
+      assert.match(await remove(), /^Removed/, 'the download has ended')
+      assert.notEqual(await in_download, 'ended in the middle', 'a job in a download')
+      // This one cannot end by itself.
+      await start()
+      raw_job('freeze-' + running().pid).catch(() => {})
+      await sleep(1000)
+      assert.match(await remove(), /^Removed/, 'a service that hangs is ended')
+      assert.deepEqual(fs.readdirSync(home), ['release.txt'])
+    } finally {
+      registry('delete', list + '\\' + entry, '/f')
+      end()
     }
   },
   async 'a half copy is never used'() {
