@@ -62,7 +62,6 @@ for word lists, and a new copy in place of a damaged one.
 | Make the unused reserve of the engine smaller | For each loaded model, Windows promises 631 MiB to the engine, which uses less than 0.1 MiB of them. The rest takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |
-| Sound as 32-bit numbers | An app that has such sound makes 16-bit sound of it first. Nobody measured yet if that changes a text |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
 | A place where the driver keeps the programs of CUDA | The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver first builds them: 165 s on an RTX 2060, and an app measured up to 5 minutes. Our limit is 10 minutes. The driver keeps these programs, but only up to a size that the user can change |
 | Try CUDA again while Vulkan works | When CUDA did not start, had no room or failed two times in 10 minutes, the model stays on Vulkan until it leaves the memory or Vulkan fails. With an app that holds it, this can be days. The texts are the same, but can come later |
