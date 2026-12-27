@@ -25,7 +25,7 @@ build it as an open project for many apps: ten apps on one service took 630 MiB,
 | 7 | [Three priorities, and a stop inside a piece](#7-three-priorities-and-a-stop-inside-a-piece) |
 | 8 | [Vulkan for every card, CUDA as the exception](#8-vulkan-for-every-card-cuda-as-the-exception) |
 | 9 | [The processor as the backup, inside the service](#9-the-processor-as-the-backup-inside-the-service) |
-| 10 | [The apps bring the program](#10-the-apps-bring-the-program) |
+| 10 | [The apps bring the program](#10-one-program-for-all-apps-and-a-safe-switch-after-an-update) |
 | 11 | [Apache-2.0](#11-apache-20) |
 | 12 | [Word lists: the simple way](#12-word-lists-the-simple-way) |
 | 13 | [An open connection keeps a model loaded](#13-an-open-connection-keeps-a-model-loaded) |
