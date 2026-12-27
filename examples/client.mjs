@@ -39,13 +39,22 @@ function request(url, options, body) {
 // Not os.homedir(): the app can have another USERPROFILE than the service.
 const home = () => process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homedir, '.modelkettle')
 
-// The program that all apps of this user share. It can be missing: then call install().
+// All apps connect here. If the user removed it, wait for a new request.
 export const programPath = () => path.join(home(), 'modelkettle.exe')
 
-// Puts modelkettle on this computer, for all apps. Part 1 of the contract says when to call it. `url` and `sha256` are those of the
+// Only when the user asks for setup or repair. To update, run programPath() with the argument "update".
+// Never download a newer copy on startup or after a connection error. `url` and `sha256` are those of the
 // ZIP of one release: write them into the code of your app. Never call it with administrator rights: other programs of the user can
 // change the temporary folder.
 export async function install(url, sha256) {
+  if (fs.existsSync(programPath())) {
+    try {
+      await new Client().connect()
+      return
+    } catch {
+      // Removal can leave the program at this path, or a file of its version can be missing.
+    }
+  }
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle-')), zip = path.join(folder, 'modelkettle.zip'), files = path.join(folder, 'files')
   try {
     const content = Buffer.from(await (await fetch(url)).arrayBuffer())
@@ -129,7 +138,7 @@ export class Client {
   service
   #program
 
-  // `program` is another copy, for an app that ships its own.
+  // Only the example and tests start from another copy.
   constructor(program = programPath()) {
     this.#program = program
   }
@@ -138,6 +147,8 @@ export class Client {
   // and the reason is in the error or in log.txt. transcribe() tries again and does not say why.
   async connect() {
     this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
+    // Reconnect only through the installed program. A retry must never install it again.
+    this.#program = programPath()
   }
 
   // The service, after a proof that the program at this address is still the service, and the connection of this proof. It gets

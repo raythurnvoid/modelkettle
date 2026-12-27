@@ -4,6 +4,7 @@
 #include <sddl.h>
 #include <shlobj.h>
 #include <userenv.h>
+#include <wrl/client.h>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -23,6 +24,43 @@ HANDLE address = nullptr;
 
 // The list of installed apps of this user.
 const std::wstring apps = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\";
+
+std::filesystem::path known_folder(REFKNOWNFOLDERID id) {
+  PWSTR name = nullptr;
+  const auto result = SHGetKnownFolderPath(id, 0, nullptr, &name);
+  const std::filesystem::path folder = SUCCEEDED(result) ? name : L"";
+  CoTaskMemFree(name);
+  return folder;
+}
+
+// A shortcut is optional. Never replace an existing one or remove one with a different target.
+void update_shortcut(const std::filesystem::path& menu, const std::filesystem::path& program, bool remove) {
+  if (menu.empty()) return;
+  const auto path = menu / "Update modelkettle.lnk";
+  const std::wstring description = L"Check for a signed update to modelkettle";
+  std::error_code error;
+  if (std::filesystem::exists(path, error) != remove || FAILED(CoInitialize(nullptr))) return;
+  const std::shared_ptr<void> done(nullptr, [](void*) { CoUninitialize(); });
+  Microsoft::WRL::ComPtr<IShellLinkW> link;
+  Microsoft::WRL::ComPtr<IPersistFile> file;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+      FAILED(link.As(&file))) return;
+  if (remove) {
+    std::wstring target(32'768, L'\0');
+    wchar_t args[256]{}, label[256]{};
+    if (SUCCEEDED(file->Load(path.c_str(), STGM_READ)) &&
+        SUCCEEDED(link->GetPath(target.data(), static_cast<int>(target.size()), nullptr, SLGP_RAWPATH)) &&
+        program == target.c_str() && SUCCEEDED(link->GetArguments(args, 256)) && !*args &&
+        SUCCEEDED(link->GetDescription(label, 256)) && label == description)
+      DeleteFileW(path.c_str());
+  } else {
+    const auto temp = program.parent_path() / "versions" / ("new-" + random_hex(8) + ".lnk");
+    if (SUCCEEDED(link->SetPath(program.c_str())) && SUCCEEDED(link->SetDescription(description.c_str())) &&
+        SUCCEEDED(link->SetShowCmd(SW_SHOWMINNOACTIVE)) && SUCCEEDED(file->Save(temp.c_str(), TRUE)))
+      CopyFileW(temp.c_str(), path.c_str(), TRUE);
+    DeleteFileW(temp.c_str());
+  }
+}
 }
 
 unsigned long process_number() { return GetCurrentProcessId(); }
@@ -34,10 +72,7 @@ std::filesystem::path environment(const char* name) {
 
 std::filesystem::path user_folder() {
   // Not from USERPROFILE: an app can change that, and then it would get a service of its own.
-  PWSTR user = nullptr;
-  const auto result = SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &user);
-  const std::filesystem::path folder = SUCCEEDED(result) ? user : L"";
-  CoTaskMemFree(user);
+  const auto folder = known_folder(FOLDERID_Profile);
   if (folder.empty()) throw std::runtime_error("The home folder of the user was not found.");
   return folder;
 }
@@ -145,6 +180,7 @@ void list_app(const std::string& name, const std::string& version, const std::fi
   };
   set(L"DisplayName", L"modelkettle");
   set(L"DisplayVersion", std::wstring(version.begin(), version.end()));
+  if (name == "modelkettle") update_shortcut(known_folder(FOLDERID_Programs), program, false);
   // A program cannot delete its own file, so this line does it, and again when an app runs it at this moment (ping waits a
   // second). The user can have another MODELKETTLE_HOME.
   const auto file = L"\"" + program.wstring() + L"\"", home = program.parent_path().wstring();
@@ -152,13 +188,36 @@ void list_app(const std::string& name, const std::string& version, const std::fi
       L" 2>nul & ping -n 2 127.0.0.1 >nul)) & rd \"" + home + L"\")\"");
 }
 
-void unlist_app(const std::string& name) { RegDeleteTreeW(HKEY_CURRENT_USER, (apps + std::wstring(name.begin(), name.end())).c_str()); }
+void unlist_app(const std::string& name, const std::filesystem::path& program) {
+  if (name == "modelkettle") update_shortcut(known_folder(FOLDERID_Programs), program, true);
+  RegDeleteTreeW(HKEY_CURRENT_USER, (apps + std::wstring(name.begin(), name.end())).c_str());
+}
+
+bool confirm_update() {
+  // Only the window uses this path. Leave any console of the caller alone.
+  FreeConsole();
+  return MessageBoxW(nullptr, L"Check for a newer version and install it if available?", L"Update modelkettle",
+                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+}
+
+void show_update_result(const std::string& message, bool failed) {
+  MessageBoxA(nullptr, message.c_str(), "Update modelkettle", MB_OK | (failed ? MB_ICONERROR : MB_ICONINFORMATION));
+}
 
 std::shared_ptr<void> take_turn() {
-  const auto mutex = CreateMutexW(nullptr, FALSE, L"Local\\modelkettle-repair");
+  const auto mutex = CreateMutexW(nullptr, FALSE, L"Local\\" REPAIR_MUTEX);
   if (!mutex) return nullptr;
-  WaitForSingleObject(mutex, 20'000);
+  const auto result = WaitForSingleObject(mutex, 20'000);
+  if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) {
+    CloseHandle(mutex);
+    return nullptr;
+  }
   return {mutex, [](void* held) { ReleaseMutex(held); CloseHandle(held); }};
+}
+
+std::shared_ptr<void> begin_update(const std::filesystem::path& file) {
+  const auto handle = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  return handle == INVALID_HANDLE_VALUE ? nullptr : std::shared_ptr<void>(handle, CloseHandle);
 }
 
 std::shared_ptr<void> hold_file(const std::filesystem::path& file) {

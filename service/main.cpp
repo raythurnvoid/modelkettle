@@ -103,7 +103,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   std::atomic<std::chrono::steady_clock::time_point> last_job = std::chrono::steady_clock::now();
   // A newer version has the address, and this service ends after its last job.
   std::atomic<bool> replaced = false;
-  // `connect` takes a version with this mark before all others.
+  // `connect` prefers a version with this mark unless it failed a later check.
   const auto note_good_job = [&] {
     if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) std::ofstream{works};
   };
@@ -198,6 +198,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
+  bool slower = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
     const auto speed = [](const std::string& device) { return device == "cuda" ? 2 : device == "vulkan" || device == "metal" ? 1 : 0; };
     Answer answer;
@@ -211,10 +212,14 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
     const int here = speed(device_name(answer.device)), there = speed(device_name(args[i + 1]));
     if (!here && there && !model->full()) throw std::runtime_error("The card does not work with this version.");
-    note_good_job();
-    // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
-    if (here < there) return slower_now;
+    if (here < there) slower = true;
   }
+  if (older) {
+    note_good_job();
+    std::filesystem::remove(self.parent_path() / "pending");
+  }
+  // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
+  if (slower) return slower_now;
 
   offer(self);
   const auto line = "{\"contract\":\"0.3\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
@@ -252,12 +257,35 @@ int serve(const std::vector<std::string>& args) {
 }
 
 int start(const std::vector<std::string>& args) try {
+  if (args.size() == 1 || (args.size() == 2 && args[1] == "update")) {
+    const bool window = args.size() == 1;
+    if (window && !confirm_update()) return 0;
+    try {
+      const auto result = update(std::u8string(args[0].begin(), args[0].end()));
+      if (window) show_update_result(result, false);
+      else std::cout << result << std::endl;
+      return 0;
+    } catch (const std::exception& error) {
+      const auto message = std::string("Update failed. No version was replaced. ") + error.what();
+      if (window) show_update_result(message, true);
+      else std::cerr << message << std::endl;
+      return 2;
+    }
+  }
+  if (args.size() == 2 && args[1] == "release-info") {
+    const auto info = release({});
+    std::cout << "{\"version\":" << quote(MODELKETTLE_VERSION) << ",\"feed\":" << quote(info.address) << ",\"key\":" << quote(info.key) << "}\n";
+    return 0;
+  }
   if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
   if (args.size() > 1 && args[1] == "serve") return serve(args);
   if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
   if (args.size() == 2 && args[1] == "remove") return uninstall();
-  if ((args.size() == 2 || args.size() == 3) && args[1] == "updates") return updates(args.back());
-  throw std::invalid_argument("Usage: modelkettle connect | updates [on|off] | remove");
+  if ((args.size() == 2 || (args.size() == 3 && args[2] == "off")) && args[1] == "updates") {
+    std::cout << "Automatic updates are off. Run modelkettle update to update once." << std::endl;
+    return 0;
+  }
+  throw std::invalid_argument("Usage: modelkettle connect | update | release-info | remove");
 } catch (const std::exception& error) {
   std::cerr << error.what() << std::endl;
   return 2;

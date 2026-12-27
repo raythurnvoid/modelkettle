@@ -67,6 +67,7 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
   binary_pipes();
   std::string behaves;
   std::getline(std::ifstream(std::filesystem::path(program) / "behaves"), behaves);
+  if (behaves == "no job for " + model) behaves = "no job";
   if (behaves == "hang") std::this_thread::sleep_for(60s);
   if (behaves == "late") std::this_thread::sleep_for(3s);
   if (behaves == "very late" && kind != "processor") std::this_thread::sleep_for(6s);

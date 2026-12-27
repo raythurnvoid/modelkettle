@@ -19,18 +19,25 @@ std::string value(const std::string& line, const std::string& start) {
 
 // Copies the folder of this program to its place in `versions`. Other apps can do the same at this moment, and this
 // program can end in the middle. So the copy gets its name when it is complete. Gives the reason when it did not work.
-std::string install(const std::filesystem::path& program, const std::filesystem::path& versions) {
+std::string install(const std::filesystem::path& program, const std::filesystem::path& versions, bool repair = false) {
   const auto place = versions / MODELKETTLE_VERSION;
-  if (std::filesystem::exists(place)) return {};
+  if (std::filesystem::exists(place) || (!repair && !installed(versions).empty())) return {};
   std::filesystem::create_directories(versions);
   const auto copy = versions / ("new-" + random_hex(8));
   std::error_code error;
   std::filesystem::copy(program.parent_path(), copy, std::filesystem::copy_options::recursive, error);
-  if (!error) error = move_folder(copy, place);
-  if (!error) return {};
+  if (!error) {
+    // Two apps can bring different first versions. Only the first copy wins.
+    const auto turn = take_turn();
+    if (!turn) error = std::make_error_code(std::errc::device_or_resource_busy);
+    else if (repair || installed(versions).empty()) {
+      error = move_folder(copy, place);
+      if (!error) return {};
+    }
+  }
   std::error_code ignored;
   std::filesystem::remove_all(copy, ignored);
-  return " The program was not copied: " + error.message();
+  return error ? " The program was not copied: " + error.message() : "";
 }
 
 // The same as install(), when the copy that is there has a file that is not the one of this program: a virus scanner took it,
@@ -43,6 +50,7 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
   };
   // Nobody can move the folder while another app reads it. The next app then finds a good copy.
   const auto turn = take_turn();
+  if (!turn) return " Could not lock the folder for repair.";
   std::error_code error;
   bool good = true;
   for (const auto& file : std::filesystem::recursive_directory_iterator(program.parent_path(), error))
@@ -50,7 +58,7 @@ std::string replace_damaged(const std::filesystem::path& program, const std::fil
   if (good || error) return {};
   move_folder(place, old);
   std::filesystem::remove_all(old, error);
-  return install(program, versions);
+  return install(program, versions, true);
 }
 }
 
@@ -90,7 +98,9 @@ std::vector<std::filesystem::path> installed(const std::filesystem::path& versio
   for (const auto& folder : std::filesystem::directory_iterator(versions, missing))
     if (!version_of(folder).empty()) found.push_back(folder);
   const auto order = [](const std::filesystem::path& folder) {
-    return std::pair(std::filesystem::exists(folder / "works") - std::filesystem::exists(folder / "failed"), version_of(folder));
+    // Older versions could leave both marks when the second model failed.
+    const int rank = std::filesystem::exists(folder / "failed") ? -1 : std::filesystem::exists(folder / "works");
+    return std::pair(rank, version_of(folder));
   };
   std::sort(found.begin(), found.end(), [&](const auto& a, const auto& b) { return order(a) > order(b); });
   return found;
@@ -107,6 +117,8 @@ int connect(const std::filesystem::path& program) {
   bool tried = promised;
   auto problem = high_rights ? " This program has administrator rights, so it can only use a service that runs." : promised ? "" : install(program, versions);
   auto next = high_rights ? std::vector<std::filesystem::path>() : installed(versions);
+  // The running service tries a download first, with its own models.
+  std::erase_if(next, [](const auto& folder) { return std::filesystem::exists(folder / "pending"); });
   void* service = nullptr;
   std::string last;
   for (auto started = begun, seen = begun; std::chrono::steady_clock::now() < begun + 55s; std::this_thread::sleep_for(50ms)) {

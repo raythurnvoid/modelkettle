@@ -62,10 +62,10 @@ A *job* is one piece of sound to turn into text.
 | When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After one failure the card starts again at once, later after 30 seconds, 1, 2, 4 … minutes |
 | An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
-| One program for all apps at a fixed path. The first app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
+| One program for all apps at a fixed path. One app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
 | A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that is no good is never used | **works** (Windows) |
 | A damaged copy or a service that hangs is replaced | **works** (Windows) |
-| The service gets newer versions by itself, only with our signature | built and tested with a test key. **It is off**: there is no real key and no public release yet |
+| **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | tested with a disposable key |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
@@ -108,17 +108,19 @@ folder `.modelkettle` in your home folder. The example also leaves folders `mode
 
 Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
 [contract](docs/contract.md) has all rules. The program is at `.modelkettle/modelkettle.exe` in the user's home folder, the same
-one for all apps. When it is not there, your app gets it once.
+one for all apps. One app gets it once. Other apps can use it when present. No app ships a copy.
 
 ```js
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { Client, install, programPath, shareModel } from './client.mjs'
+import { Client, install, shareModel } from './client.mjs'
 
-// In the setup of your app. The address and the SHA-256 are those of the ZIP of one release. There is no public one yet: until
-// then make a ZIP of build/install, or run `build/install/modelkettle.exe connect` once.
-if (!existsSync(programPath())) await install('https://…/modelkettle-0.3.0.zip', '<SHA-256>')
+// Only the installing app calls this, when the user asks for setup or repair.
+// Until the first public release, make a ZIP of build/install or run `build/install/modelkettle.exe connect` once.
+async function installOnRequest() {
+  await install('https://…/modelkettle-0.3.0.zip', '<SHA-256>')
+}
 
+// On normal startup, connect only. After removal, wait for the user to request setup again.
 const client = new Client()
 await client.connect() // once, when your app starts: an error here means that the service did not start
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
@@ -230,16 +232,37 @@ node scripts/build.mjs
 The program is then in `build/install`. A build in another folder needs no second download: `--build <folder>
 --downloads build/downloads`. [AGENTS.md](AGENTS.md) has the working rules of this repo.
 
-**A release:** `node scripts/release.mjs --key <private key> --out <new folder>` builds a clean commit, makes the ZIP and the
-signed file, and tests them. It publishes nothing.
+### Make a Windows release
+
+Only the publisher needs a signing tool. Users and apps need no account or key to update.
+The program and the release script must agree on the public key. The signer also needs proof that the recovery copy works.
+
+On the publisher's computer, start with a clean commit and current tags from the official repository. Run
+`node scripts/release.mjs --out <new folder outside the repo>`. It builds and tests the program, checks the ZIP,
+tries installing and removing it in a separate folder, and calls the local signer. It verifies
+the signature before writing the final ZIP and `update.txt`. It never uploads them.
+
+Before publishing, check the text and word times with the real model. Get the owner's approval for those exact
+files and commit. Check the remote tag is free and the files still match. Check the tag and both downloads
+from the draft before publishing. See the [signer interface](docs/decisions.md#14-updates-need-our-signature).
 
 ## Updates and the internet
 
-The service uses the internet only to look for a newer version, once a day. The server sees your address on the internet
-and that you use curl, nothing else. `modelkettle.exe updates off` stops it. For now it is always off, because there is no
-key yet ([decision 14](docs/decisions.md#14-updates-need-our-signature)). Windows Smart App Control can block the program,
+Ask your agent to **update modelkettle**. Or open **Start**, search for **Update modelkettle** and choose **Yes**.
+If the shortcut is missing, double-click `.modelkettle/modelkettle.exe` in your home folder. **No** closes the window
+without a network request.
+
+An agent runs `& "$HOME\.modelkettle\modelkettle.exe" update` once in PowerShell, without administrator rights.
+There is no prompt. Both ways check the same signed release. The result says if there is no newer version,
+if one is installed and can take over when safe, or if the update failed. Jobs finish on the old version.
+An installed version must pass its local checks to take over.
+
+The service never checks in the background. The old `updates off` command still works as a no-op. `updates on`
+is no longer supported. Only a requested update contacts the release server. It sees your internet address
+and that you use curl. See [decision 14](docs/decisions.md#14-updates-need-our-signature).
+Windows Smart App Control can block the program,
 because it has no certificate that Microsoft knows ([decision
-10](docs/decisions.md#10-one-program-for-all-apps-and-it-changes-to-a-newer-version-by-itself)).
+10](docs/decisions.md#10-one-program-for-all-apps-and-a-safe-switch-after-an-update)).
 
 ## License
 

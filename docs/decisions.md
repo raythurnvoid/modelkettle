@@ -480,16 +480,16 @@ does not slow down the screen.
 **What would change it:** a computer where the processor needs longer than the sound is long. Then captions must wait
 for the card.
 
-## 10. One program for all apps, and it changes to a newer version by itself
+## 10. One program for all apps and a safe switch after an update
 
-**Chosen:** modelkettle has its own releases. The first app that needs it gets the ZIP of one release and runs `connect` from
-it. This puts the program into `.modelkettle` in the user's home folder, and all apps use it there, at a path that never
-changes. The service belongs to no app.
+**Chosen:** modelkettle has its own releases. One app gets the ZIP of one release and runs `connect` from it. This puts
+the program into `.modelkettle` in the user's home folder at a fixed path. Other apps can use it there and run their
+own engine when it is missing. No app ships the service. The service belongs to no app.
 
 **Until 0.2 each app brought a copy** of 70 MB. A security fix then reached the user only with a new version of one of the
 apps, and an app that held a model kept the old service for days.
 
-**The change to a newer version.** The old service starts the new one next to itself and goes on. The new one loads the same
+**After a requested update.** The old service starts the new one next to itself and goes on. The new one loads the same
 models and does a silent job. Then it writes its address over the old one. We looked at four ways:
 
 | Way | Problem |
@@ -504,18 +504,24 @@ moment without a lock, in which a `connect` could start a third service. When th
 done its silent job, the new one ends too, and the next `connect` starts a service. When the new one crashes, the old
 one writes its address again.
 
-**Which version starts.** A version gets the mark `works` after its first good job, and `failed` when it was no good in
-a change. After a week it gets one more try: the reason can be a computer that slept in the middle, and without this
-rule that would stop a security fix for ever. `connect` takes the newest version with `works` before all others. So a
-version that nobody tried never takes the place of a good one, also when no service runs. A version that starts and then
-fails in each job is found by the silent job.
+**Which version starts.** A version gets the mark `works` after its first good job. During a change it must first
+pass a silent job with every loaded model. A downloaded version has a `pending` mark until then. A normal
+`connect` skips it, even when the old service has never done a job. That keeps the first dictation out of an
+untested update. A failed change leaves a `failed` mark. Older programs could leave both
+marks when one model worked and another failed. So `connect` prefers the newest working version, then untried ones,
+then those with `failed`, even if they also have `works`. The service tries a failed change again after a week.
+The computer might have slept during the change. One failure should never stop a security fix forever.
 
-**What stays on the disk.** Nothing is deleted before a day after the first good job of the version that runs. Then the
-last two versions that worked stay, 70 MB each.
+**What stays on the disk.** Cleanup waits a day after the first good job of the current version. It keeps this
+version and the newest older one that worked, 70 MB each. If no older version has done a job, it keeps the first
+installation. It may have only held a model. Pending or failed versions and folders without the program cannot
+take that place.
 
-**Costs:** about 25 lines in each app to get the program once ([client.mjs](../examples/client.mjs)). While the new
+**Costs:** about 25 lines in the installing app to get the program once ([client.mjs](../examples/client.mjs)). While the new
 version loads, a job takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So
-the change begins after a minute without a job.
+the change normally begins after a minute without a job. A job can arrive during the download. The service checks
+again which models are loaded and when the last job ended. After a day with the new version in place it tries the
+change even without a quiet minute.
 
 **Not solved:** Windows Smart App Control [can block unsigned programs that Microsoft does not
 know](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003), and the
@@ -623,14 +629,26 @@ over them (ECDSA P-256). The program has the public key in it. The service takes
 and the version is above its own. Windows checks the signature and downloads the files (`curl.exe`, `tar.exe`), so the
 program needs no new library.
 
+**The user chooses when.** An agent runs the installed program with `update`. The Windows Start shortcut
+**Update modelkettle** opens the same program without arguments. Only **Yes** starts the same one-time update.
+The user can also double-click the program. No tray or background check is needed. Old settings do nothing.
+An app can install once and repair its version. A normal connection never brings in another version.
+If the latest program file is missing, setup can still find a working fallback. A requested update can then
+restore the missing version from the signed ZIP if it worked here before. The replacement must pass its tests again.
+Only an older service can run the tests. With no fallback, use the app's checked setup ZIP instead.
+
+The command runs separately from the service. It holds a lock in that home during the download. The files appear
+as a version only after the checks and extraction succeed. Removal can stop the download. Only the local handover
+in decision 10 can continue later. A failed download needs a new request.
+
 **The case:** somebody gets into the account that has the releases. With HTTPS and a hash alone they can run a program on
-the computer of each user within a day. With the signature they also need the private key, and that one is never in the
+the computer of each user who updates. With the signature they also need the private key, and that one is never in the
 account.
 
 | Way | Problem |
 |---|---|
 | HTTPS and a hash next to the ZIP | Who can change the ZIP can change the hash |
-| A certificate that Windows knows (Authenticode) | Costs money each year. It would also help against Smart App Control ([decision 10](#10-one-program-for-all-apps-and-it-changes-to-a-newer-version-by-itself)) |
+| A certificate that Windows knows (Authenticode) | Costs money each year. It would also help against Smart App Control ([decision 10](#10-one-program-for-all-apps-and-a-safe-switch-after-an-update)) |
 | No updates by the program itself, only by the apps | A security fix waits until the user opens an app that knows the new version |
 
 **What it does not do.** Who controls the network or the account cannot install anything of their own, but can hide a
@@ -638,6 +656,29 @@ new version. Who has the account can also offer an older release of ours, when i
 program of the same user can put any file into `.modelkettle`, but it can also change the user's other programs. Who has
 the private key and the account can run a program on each computer.
 
-**Without a key** the program never asks for updates. That is the state today. A test shows it.
+**Without a public key** even a requested update fails before the first network request.
+The public key alone cannot enable signing. The signer also checks the recovery record.
+
+**Making a release.** Pin the verified public coordinates in [the program](../service/release.cpp) and
+[the package check](../scripts/package.mjs). Both must agree. The publisher runs one command. It checks the
+official Git origin for fetch and push, local tags and a clean commit. It compares all files from the ZIP with
+the tested install tree and reads `release-info` from that copy. Neither the source text nor the folder name
+proves what is in the program.
+
+Only the publisher sets up a private tool at `%LOCALAPPDATA%/ModelKettleSigner/sign.ps1`. Use a trusted PowerShell 7
+on PATH. It runs without a profile or prompts. Standard input is one UTF-8 JSON object with the following fields.
+
+| Fields | Meaning |
+|---|---|
+| `repository`, `feed`, `version`, `tag`, `asset` | Owner and repo, exact release address, version, tag and ZIP name |
+| `compiledVersion`, `compiledKey` | Version and public key from the packaged program |
+| `zipPath`, `approvedLength`, `approvedHash` | Full ZIP path, byte count and lowercase SHA-256 captured before the install check |
+| `testedFiles` | Map of relative file names with forward slashes to lowercase SHA-256 |
+
+The signer checks the target, ZIP and file list again. It requires the verified recovery record and the matching
+Windows user key. It returns only the signed line on standard output and exits with zero. Any error must stop the
+release. The line holds version, digest, decimal byte count and a P-256 signature, separated by single spaces,
+then one LF. Sign the first three fields with SHA-256. Encode the 64 signature bytes (P1363) as lowercase hex.
+The script checks the exact line and signature, commit and bytes again. Private material never enters the build.
 
 **What would change it:** a certificate that we need anyway for Smart App Control.

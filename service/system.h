@@ -41,10 +41,14 @@ void end_process(unsigned long number, const std::filesystem::path& folder);
 
 // Puts `program` into the list of installed apps of this user, or takes it out. The system runs `<program> remove` to remove it.
 void list_app(const std::string& name, const std::string& version, const std::filesystem::path& program);
-void unlist_app(const std::string& name);
+void unlist_app(const std::string& name, const std::filesystem::path& program);
+bool confirm_update();
+void show_update_result(const std::string& message, bool failed);
 
-// Makes the other programs of this user wait here while it is held. After 20 seconds it goes on in any case.
+// Makes the other programs of this user wait here while it is held. Null on failure or after 20 seconds.
 std::shared_ptr<void> take_turn();
+// One update per home. Windows removes the file when the command ends.
+std::shared_ptr<void> begin_update(const std::filesystem::path& file);
 // Nobody can change, replace or delete the file while it is held. Null when it is not there or somebody writes it.
 std::shared_ptr<void> hold_file(const std::filesystem::path& file);
 // The SHA-256 of a held file, as lower case hex.

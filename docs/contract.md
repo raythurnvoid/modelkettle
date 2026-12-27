@@ -4,7 +4,7 @@
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
-address. The first app that needs it puts it on the computer, and all others use the same one.
+address. One app puts it on the computer, and all others use the same one.
 
 **Words.** *Service*: the program that holds the models. *Job*: one piece of sound to turn into text.
 
@@ -13,20 +13,23 @@ address. The first app that needs it puts it on the computer, and all others use
 **The program is always at this path: `.modelkettle/modelkettle.exe` in the user's home folder.** This never changes. Your
 app does not ship it.
 
-**When it is not there, your app gets it,** in its setup or when the user turns on the feature. Your code names the
+**One app gets it** in its setup or when the user turns on the feature. An app that only uses an existing service
+skips the download and uses its own engine when the service is missing. The installing app names the
 address and the SHA-256 of the ZIP of one release (23 MB). (There is no public release yet.) Download it, check the
 SHA-256, unpack it into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
-copies all that is in this folder to its place. Another app can do the same at the same moment.
+copies all that is in this folder to its place. Two calls at the same moment are safe. Then always use the fixed
+path, including when a held connection ends. Running the unpacked copy again can install it again after removal.
 
 - **Never do this with administrator rights.** Every program of the user can change the temporary folder, and would get these
   rights. When your setup has them, your app does it later, at its first start without them.
-- Do this again when `connect` gives an error, or when `version` is lower than your app needs. But only once a day.
-- When it was there before and is gone, the user removed it. Ask before you bring it back, also with a copy of your own.
+- An explicit setup or repair can reuse a working installation. If the program is missing or cannot start, the
+  installing app can use its checked ZIP again. It cannot replace a different installed version.
+- Never fetch a newer version on startup, after a failed connection or because the version is too old.
+  Offer the user the update in part 7. Use your own engine or tell the user until a suitable version runs.
+- When it was there before and is gone, the user removed it. Wait for the user to ask for it again.
 - Without it, for example without internet, your app uses its own way or tells the user.
-- **An app with administrator rights must not run the program at this path,** for the same reason. Such an app ships its
-  own copy in a folder that only administrators can change, and runs `connect` there. It can use a service that runs,
-  but not start one.
-- Any other app can ship its own copy too. It takes 70 MB more on the disk.
+- **An app with administrator rights must not run the program at this path,** for the same reason. Wait for a start
+  with normal rights.
 
 Then:
 
@@ -55,15 +58,16 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 
 **What `connect` does, so that no app has to:**
 
-- From another folder it first copies its version to `.modelkettle/versions/<x.y.z>/`, when it is not there. It starts
-  the newest version that has done a job on this computer, or without one the newest version. When that one does not
+- From another folder it copies its version to `.modelkettle/versions/<x.y.z>/` only for a first install. It can repair
+  that same version. It never adds another version to an existing install. It starts
+  the newest version that has done a job on this computer, or without one the newest version ready to start.
+  A downloaded update must first pass the test in part 7, even after a restart. When a version does not
   start, it takes the next one. When the copy of its own version does not start and has a damaged or missing file, it
   makes a new copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder
-  in place of `.modelkettle`, with its full path, for an app that wants its own service. Then this app gets the program
-  for this folder too. Take an empty folder that only this user can change: `remove` deletes `hub`, `versions` and
-  `cuda` in it.)
-- When an older service runs, your app gets that one at first. `version` says which one it is. The newer version takes over
-  by itself after a minute without a job, or after a day (part 7).
+  for a separate service, for example in tests. Use the full path of an empty folder that only this user can change.
+  `remove` deletes `hub`, `versions` and `cuda` in it.)
+- When an older service runs, your app gets that one at first. `version` says which one it is. A version the user
+  already installed can take over after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
   app. A model leaves the memory 15 minutes after its last job, or after the last app that held it (part 3). The service
@@ -245,28 +249,46 @@ Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}
 
 ## 7. A newer version, and how to remove it
 
-**It gets newer versions by itself.** Once a day, after a minute without a job, the service asks the page of our releases for
-the newest one. It takes only a version above its own that has our signature. This is the only time that it uses the
-internet. `modelkettle.exe updates off` stops it for this user, `updates on` starts it again. (There is no key for the
-signature yet. A program without a key never asks and never updates itself.)
+**Only update when the user asks.** An agent runs the installed `.modelkettle/modelkettle.exe update` as the user.
+It prints the result without a prompt. In Windows, choose **Start > Update modelkettle** or double-click the installed
+program and confirm. Declining makes no request. Both use the same command. No service needs to be running.
 
-**A change to a newer version does not make a job wait.** When a newer version is there, the service starts it next to
-itself. The new one loads the same models and does a silent test job. Then it gets the address. The old one does the
+The command checks the latest release once. It checks the signature, version, ZIP size and SHA-256 before it installs
+a newer version. Exit 0 means no newer release or a version installed for a safe switch. The message names the version.
+Exit 2 means failure. The previous version stays. A failed test of a new version also leaves the old one running.
+A second request checks the release again. It reuses a waiting version or installs a newer one. The service tests
+the newest one first. If it fails, an earlier requested version can still take over after its own tests.
+If the latest version worked before but lost its program file, a requested update can download it again.
+The fallback keeps working until the repaired version passes the same tests. Without an older service to
+run the tests, the command asks the user to run setup again, even if a newer release is available.
+
+Normal use never checks the internet for releases. Old settings and check times have no effect. `updates` and
+`updates off` report that automatic updates are off. They change nothing. `updates on` returns an error.
+
+For release checks, `modelkettle.exe release-info` prints one JSON object. Its fields are `version` (the built
+version), `feed` (the release address) and `key` (the public P-256 coordinates in hex, empty in a build without a key).
+This command does not start the service, contact the internet or need a model.
+
+**The old service keeps taking jobs during a change.** If the service was off, the old version starts first.
+Once a model is loaded, the service can start the new version next to itself. The new one must pass a silent test
+job with each loaded model. Then it gets the address. The old one does the
 jobs that it has, closes all connections that hold a model, and ends. Your app needs no code for this: it runs `connect`
 as always when the service is gone, and finds the loaded model.
 
 - While the new one loads, for some seconds, a job can take up to about a second longer. So this begins after a minute
-  without a job. Without such a minute it begins after a day.
+  without a job. A job during the requested download counts too. The wait for a quiet minute lasts at most a day from
+  installation, even if the service restarts.
 - When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is tried again
   a week later: the reason can be gone.
 - When the new one would be slower here, the old one goes on too: the card has no room for two copies, or the new one needs
-  CUDA files that no app has shared yet. It is tried again a day later, and the next start of the service takes it.
+  CUDA files that no app has shared yet. It tries again a day after the speed check. A restart can use it sooner.
 
 The user removes "modelkettle" in the Windows list of installed apps. The service ends after the jobs that it has, or after
 5 seconds, and the folder `.modelkettle` is deleted. The model files in the Hugging Face folder stay. Your app does not
 remove it when it is removed itself: other apps can use it. It only deletes its own names in `.modelkettle/hub` (part 3).
 
-The service deletes old versions of itself. The last two that worked stay. It also deletes CUDA files of other builds when
+The service keeps the current version and the best previous one for a restart. A download still waiting for its
+tests cannot replace that backup. The service also deletes CUDA files of other builds when
 no app has them any more.
 
 ## 8. Versions

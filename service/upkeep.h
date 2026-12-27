@@ -2,6 +2,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 
 // The tests have shorter ones.
@@ -23,11 +24,11 @@ Release release(const std::filesystem::path& home);
 
 // Puts this program at the path that the contract promises to all apps, and into the Windows list of installed apps.
 void offer(const std::filesystem::path& program);
-// The commands `remove` and `updates`.
+// The commands `remove` and `update`.
 int uninstall();
-int updates(const std::string& wish);
+std::string update(const std::filesystem::path& program);
 
-// Keeps the home folder in order while the service runs: removes old versions, gets newer ones and changes to them.
+// Removes old versions and switches to one the user has installed.
 struct Upkeep {
   const std::filesystem::path program;
   const std::string line;  // the address of this service
@@ -37,9 +38,8 @@ struct Upkeep {
   // end: a newer version has the address, or the user removes modelkettle.
   bool look(bool quiet, const std::string& models);
   bool change(const std::filesystem::path& folder, const std::string& models);
-  void update();
   void clean_up();
 
-  std::chrono::steady_clock::time_point next_day = std::chrono::steady_clock::now(), seen = std::chrono::steady_clock::time_point::max();
-  std::filesystem::path tried;  // today
+  std::chrono::steady_clock::time_point next_day = std::chrono::steady_clock::now();
+  std::map<std::filesystem::path, std::chrono::steady_clock::time_point> retry_change;
 };

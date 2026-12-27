@@ -20,13 +20,15 @@ bool is_new(const std::filesystem::path& file, std::chrono::seconds time) {
   return !missing && age >= 0s && age < time;
 }
 
-bool updates_are_on(const std::filesystem::path& home) { return !release(home).key.empty() && !std::filesystem::exists(home / "updates off"); }
+// Removal cancels the command, including a download that has stopped responding.
+const std::filesystem::path checking = "versions/checking";
 
 // The user removes modelkettle at this moment. A `remove` that was stopped can leave this file, so only a new one counts.
 bool is_removed() { return is_new("versions/remove", 2s); }
 
 // Runs a program that comes with Windows, in the home folder.
 bool run(const std::string& name, const std::string& words) {
+  if (is_removed()) return false;
   const auto program = start_program(environment("SystemRoot") / "System32" / name, words, std::filesystem::current_path());
   for (; program && !exit_code(program); std::this_thread::sleep_for(20ms))
     if (is_removed()) end_service(program);
@@ -60,7 +62,7 @@ int uninstall() {
     const auto now = Clock::now();
     if (now > begun + 15s) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
     // The service ends by itself after its jobs (see look): the driver of a card can fail when a program ends in the middle of one.
-    if (now < begun + 5s && std::filesystem::exists(home / "service.txt", error)) {
+    if (now < begun + 5s && (std::filesystem::exists(home / "service.txt", error) || std::filesystem::exists(home / checking, error))) {
       std::ofstream{home / "versions/remove"};
       seen = now;
       continue;
@@ -73,16 +75,8 @@ int uninstall() {
       if (std::filesystem::exists(home / name, error)) seen = now;
     }
   }
-  if (const auto entry = release(home).entry; !entry.empty()) unlist_app(entry);
+  if (const auto entry = release(home).entry; !entry.empty()) unlist_app(entry, home / "modelkettle.exe");
   std::cout << "Removed. Only this program is left in " << home << std::endl;
-  return 0;
-}
-
-int updates(const std::string& wish) {
-  const auto home = home_folder(), off = home / "updates off";
-  if (wish == "off") std::ofstream{off};
-  if (wish == "on") std::filesystem::remove(off);
-  std::cout << (updates_are_on(home) ? "Updates are on." : release(home).key.empty() ? "Updates are off: this program has no key to check them." : "Updates are off.") << std::endl;
   return 0;
 }
 
@@ -91,18 +85,20 @@ bool Upkeep::look(bool quiet, const std::string& models) try {
   const auto now = Clock::now();
   if (now >= next_day) {
     next_day = now + a_day;
-    tried.clear();
+    std::erase_if(retry_change, [&](const auto& entry) { return entry.second <= now; });
     clean_up();
   }
-  if (quiet) update();
   auto newest = program.parent_path();
   // The reason for `failed` can be gone, for example a computer that slept. So it gets one more try in a week.
   for (const auto& folder : installed(newest.parent_path()))
-    if (version_of(folder) > version_of(newest) && !is_new(folder / "failed", 7 * a_day)) newest = folder;
-  seen = newest == program.parent_path() ? Clock::time_point::max() : std::min(seen, now);
+    if (version_of(folder) > version_of(newest) && !is_new(folder / "failed", 7 * a_day) &&
+        std::filesystem::is_regular_file(folder / program.filename())) newest = folder;
   // While the new one loads, a job can take a second longer. So nobody should work now, but a day is long enough to wait.
-  if (now < seen || newest == tried || models.empty() || !(quiet || now >= seen + a_day)) return false;
-  tried = newest;
+  if (newest == program.parent_path() || models.empty() || (!quiet && is_new(newest, a_day))) return false;
+  // A later version can fail while a slower one waits.
+  auto& again = retry_change[newest];
+  if (now < again) return false;
+  again = next_day;
   return change(newest, models);
 } catch (const std::exception& error) {
   // The service goes on without it.
@@ -127,44 +123,88 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
   if (next) end_service(next);
   // It can have ended in the middle of the change.
   write_address(line);
-  if (code != slower_now) std::ofstream{folder / "failed"};
+  if (code == slower_now) retry_change[folder] = Clock::now() + a_day;
+  else std::ofstream{folder / "failed"};
   report(std::string("{\"event\":\"") + (code == slower_now ? "slower" : "failed") + "\",\"while\":\"change\",\"version\":" + version + "}");
   return false;
 }
 
-// Looks for a newer release, once a day. It takes only a version above this one with our signature.
-void Upkeep::update() {
+// Only the explicit command runs this. A service may be busy or not running at all.
+std::string update(const std::filesystem::path& program) {
+  if (has_high_rights()) throw std::runtime_error("Run as a normal user.");
+  const auto home = home_folder();
   std::error_code error;
-  // The time of this file tells when the last look was, also one that failed.
-  if (!updates_are_on(std::filesystem::current_path()) || is_new("update.txt", a_day)) return;
-  std::ofstream{"update.txt"};
-  const auto [entry, address, key] = release(std::filesystem::current_path());
-  if (!download(address + "/latest/download/update.txt", "update.txt", "300")) return;
+  if (!std::filesystem::equivalent(program.parent_path(), home, error) || !std::filesystem::is_directory(home / "versions"))
+    throw std::runtime_error("Run the installed copy of modelkettle.");
+  const auto [entry, address, key] = release(home);
+  if (key.empty()) throw std::runtime_error("This build has no release key.");
+  const auto turn = begin_update(home / checking);
+  if (!turn) throw std::runtime_error("Another update may be running.");
+  std::filesystem::current_path(home);
+  if (is_removed()) throw std::runtime_error("Removal is in progress.");
+  const auto copy = "versions/new-" + random_hex(8), zip = copy + "/zip", files = copy + "/files";
+  if (!std::filesystem::create_directory(copy)) throw std::runtime_error("Could not start the download.");
+  const std::shared_ptr<void> cleanup(nullptr, [&](void*) { std::filesystem::remove_all(copy, error); });
+  if (!download(address + "/latest/download/update.txt", copy + "/update.txt", "300"))
+    throw std::runtime_error("Could not get the release details.");
   // <version> <SHA-256 of the ZIP> <its size> <signature of the text before>
-  static const std::regex form("(([0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}) ([0-9a-f]{64}) ([0-9]{1,9})) ([0-9a-f]{128})\n");
+  static const std::regex form("(([0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}) ([0-9a-f]{64}) ([1-9][0-9]{0,8})) ([0-9a-f]{128})\n");
   std::string text;
-  std::getline(std::ifstream("update.txt"), text, '\0');
+  std::getline(std::ifstream(copy + "/update.txt"), text, '\0');
   std::smatch part;
-  if (!std::regex_match(text, part, form) || !is_signed(part[1], part[5], key)) return report("{\"event\":\"failed\",\"while\":\"update\",\"reason\":\"The signature is wrong.\"}");
-  // The signed file of an older version is good too, and somebody can send it again.
-  const std::string version = part[2], copy = "versions/new-" + random_hex(8), zip = copy + "/zip", files = copy + "/files";
-  if (version_of(version) <= version_of(program.parent_path()) || std::filesystem::exists("versions/" + version)) return;
-  std::filesystem::create_directories(files);
-  bool done = download(address + "/download/v" + version + "/modelkettle-" + version + ".zip", zip, part[4]);
-  done = done && sha256_of(hold_file(zip).get()) == part[3] && run("tar.exe", "-xf " + zip + " -C " + files);
-  done = done && !move_folder(files, "versions/" + version);
-  std::filesystem::remove_all(copy, error);
-  report(std::string("{\"event\":\"") + (done ? "update" : "failed\",\"while\":\"update") + "\",\"version\":" + quote(version) + "}");
+  if (text.size() != std::filesystem::file_size(copy + "/update.txt") ||
+      !std::regex_match(text, part, form) || !is_signed(part[1], part[5], key))
+    throw std::runtime_error("The release signature is wrong.");
+  const std::string version = part[2], place = "versions/" + version;
+  if (std::filesystem::exists(place + "/failed")) throw std::runtime_error("This version failed its test here.");
+  auto newest = std::filesystem::path("versions") / MODELKETTLE_VERSION;
+  bool fallback = false;
+  for (const auto& folder : installed("versions")) {
+    if (std::filesystem::exists(folder / "failed")) continue;
+    if (version_of(folder) > version_of(newest)) newest = folder;
+    if (version_of(folder) < version_of(version) && !std::filesystem::exists(folder / "pending") &&
+        std::filesystem::is_regular_file(folder / "modelkettle.exe")) fallback = true;
+  }
+  // A fallback can be running because a previously working version lost its program.
+  const bool repair = newest.filename() == version && std::filesystem::exists(newest / "works") &&
+                      !std::filesystem::exists(newest / "pending") && !std::filesystem::exists(newest / "modelkettle.exe");
+  if (!repair && version_of(version) <= version_of(newest)) {
+    const auto name = newest.filename().string();
+    const auto exe = newest / "modelkettle.exe";
+    if (!std::filesystem::is_regular_file(exe)) throw std::runtime_error("Version " + name + " is incomplete.");
+    // The installed path can change while this command waits for the release details.
+    if (std::filesystem::equivalent(program, exe)) return "No newer release. Installed version " + name + ".";
+    return "Version " + name + " is already installed. It can take over when safe.";
+  }
+  if (!fallback) throw std::runtime_error("The installation is incomplete. Run setup again to repair it.");
+  std::filesystem::create_directory(files);
+  if (!download(address + "/download/v" + version + "/modelkettle-" + version + ".zip", zip, part[4]))
+    throw std::runtime_error("Could not download the update.");
+  const auto file = hold_file(zip);
+  if (!file || std::filesystem::file_size(zip) != std::stoull(part[4]) || sha256_of(file.get()) != part[3])
+    throw std::runtime_error("The download does not match the signed release.");
+  if (!run("tar.exe", "-xf " + zip + " -C " + files) || !std::filesystem::is_regular_file(files + "/modelkettle.exe"))
+    throw std::runtime_error("Could not unpack the update.");
+  // Mark it after extraction so the wait starts now, even for an old ZIP.
+  if (!std::ofstream(files + "/pending")) throw std::runtime_error("Could not prepare the update.");
+  if (repair && (is_removed() || move_folder(place, copy + "/broken"))) throw std::runtime_error("Could not move the damaged version.");
+  if (is_removed() || move_folder(files, place)) throw std::runtime_error("Could not install the update.");
+  return "Installed version " + version + ". It can take over when safe.";
 }
 
 void Upkeep::clean_up() {
   std::error_code error;
   // Before that somebody can need the older versions.
   if (const auto works = program.parent_path() / "works"; !std::filesystem::exists(works) || is_new(works, a_day)) return;
-  // This version and the last one before it that works stay.
+  // Keep the best previous service, even if it only held a model. A skipped download cannot replace it.
   bool kept = false;
   for (const auto& folder : installed("versions")) {
-    if (version_of(folder) >= version_of(program.parent_path()) || (!kept && (kept = std::filesystem::exists(folder / "works")))) continue;
+    if (version_of(folder) >= version_of(program.parent_path())) continue;
+    if (!kept && !std::filesystem::exists(folder / "pending") && !std::filesystem::exists(folder / "failed") &&
+        std::filesystem::is_regular_file(folder / program.filename())) {
+      kept = true;
+      continue;
+    }
     // The mark goes first: Windows can refuse a file, and nobody must start what is left.
     std::filesystem::remove(folder / "works", error);
     std::filesystem::remove_all(folder, error);
