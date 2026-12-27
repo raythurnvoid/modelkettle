@@ -1,5 +1,6 @@
 // The production program only reports its identity. All installs use a fake worker in a new home.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -18,9 +19,22 @@ const source = (change = {}) => check_source((...args) => ({
   'status --porcelain': '', 'tag --list v*': 'v0.9.9', 'rev-parse HEAD': 'commit', ...change
 })[args.join(' ')], version)
 
+// The view of a ZIP in Windows Explorer has its own reader.
+function explorer_check(zip, install, seen) {
+  const files = (from) => fs.readdirSync(from, { recursive: true }).sort().filter((name) => fs.statSync(path.join(from, name)).isFile())
+  const expected = files(install)
+  fs.mkdirSync(seen)
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', `$shell = New-Object -ComObject Shell.Application
+    $shell.NameSpace('${seen}').CopyHere($shell.NameSpace('${zip}').Items(), 1556)
+    for ($i = 0; $i -lt 100 -and @(Get-ChildItem '${seen}' -Recurse -File).Count -lt ${expected.length}; $i++) { Start-Sleep -Milliseconds 100 }`])
+  assert.deepEqual(files(seen), expected, 'Explorer unpacks every file')
+  check('Explorer unpacks every file', expected.every((name) => fs.readFileSync(path.join(seen, name)).equals(fs.readFileSync(path.join(install, name)))))
+}
+
 async function attempt(name, expected, options = {}) {
   const out = fs.mkdtempSync(path.join(folder, 'build-')), install = path.join(out, 'build/install')
-  fs.mkdirSync(install, { recursive: true })
+  fs.mkdirSync(install + '/licenses', { recursive: true })
+  fs.writeFileSync(install + '/licenses/one.txt', 'x')
   fs.copyFileSync(fake, path.join(install, 'modelkettle.exe'))
   fs.writeFileSync(path.join(install, 'release.txt'), '\n' + (options.address ?? feed) + '\n' + (options.key ?? key) + '\n')
   const zip = path.join(out, 'build', asset), target = path.join(out, asset), update = path.join(out, 'update.txt')
@@ -41,6 +55,9 @@ async function attempt(name, expected, options = {}) {
   } else {
     const result = await done
     check(name, called && fs.readFileSync(target).equals(fs.readFileSync(zip)) && fs.readFileSync(update, 'utf8').includes(result.hash))
+    const names = execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-tf', zip], { encoding: 'utf8' }).split(/\r?\n/)
+    check('the ZIP has plain names and the program at its top', names.includes('modelkettle.exe') && !names.some((name) => name.startsWith('.')))
+    explorer_check(zip, install, path.join(out, 'explorer'))
   }
 }
 

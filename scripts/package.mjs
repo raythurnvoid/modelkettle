@@ -59,7 +59,8 @@ export async function make_release(out, version, key, check_commit, sign) {
   const install = path.join(out, 'build/install'), tested = inventory(install)
   const asset = 'modelkettle-' + version + '.zip', zip = path.join(out, 'build', asset)
   const tar = path.join(process.env.SystemRoot, 'System32/tar.exe')
-  execFileSync(tar, ['-a', '-cf', zip, '-C', install, '.'])
+  // With '.' all names start with './', and Windows Explorer shows an empty ZIP.
+  execFileSync(tar, ['-a', '-cf', zip, '-C', install, ...fs.readdirSync(install)])
   const bytes = fs.readFileSync(zip), hash = sha256(bytes)
   const unpacked = path.join(out, 'unpacked'), home = path.join(out, 'home')
   fs.mkdirSync(unpacked)

@@ -159,7 +159,7 @@ const zip_of = (version, licenses = 1, behaves = '') => {
   for (let i = 0; i < licenses; i++) fs.writeFileSync(from + `/licenses/${i}.txt`, 'x')
   // The ZIP can be much older than the download.
   fs.utimesSync(from, 1, 1)
-  execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-a', '-cf', zip, '-C', from, '.'])
+  execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-a', '-cf', zip, '-C', from, ...fs.readdirSync(from)])
   return fs.readFileSync(zip)
 }
 
