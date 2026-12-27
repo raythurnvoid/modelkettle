@@ -17,7 +17,7 @@ index 8ff928b..35dd94d 100644
      }
  
 diff --git a/src/cohere_v2.cpp b/src/cohere_v2.cpp
-index 2cc296d..c5630f0 100644
+index 2cc296d..1e2afa6 100644
 --- a/src/cohere_v2.cpp
 +++ b/src/cohere_v2.cpp
 @@ -10,4 +10,5 @@
@@ -26,6 +26,12 @@ index 2cc296d..c5630f0 100644
 +#include "hooks.h"
  #include "cohere_v2_hotwords.h"
  #include "cohere_v2_spotter.h" // KIITA_CTC_SPOTTER_PATCH_V2
+@@ -48,4 +49,4 @@
+ #include <unordered_map>
+ #include <vector>
+-
++#define ggml_abort(file, ...) ggml_abort("src/cohere_v2.cpp", __VA_ARGS__)
+ namespace {
 @@ -799,4 +800,5 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
                  c->sched, n, wide && ggml_backend_supports_op(c->backend_blas, n) ? c->backend_blas : c->backend_cpu);
          }
@@ -152,6 +158,23 @@ index 2cc296d..c5630f0 100644
 +            hooks::no_end |= (int)st.ids.size() >= std::min(hp.max_length, (int)c->kv_k->ne[1] - (int)prompt.size());
              const auto t_ts = clk::now();
              const std::string t = !st.verified_text_override.empty() ? st.verified_text_override : detok(c->m, st.ids);
+@@ -4365,2 +4400,3 @@
+     return t;
+ }
++#undef ggml_abort
+diff --git a/src/core/attention.h b/src/core/attention.h
+index 4da1c6f..b7aa314 100644
+--- a/src/core/attention.h
++++ b/src/core/attention.h
+@@ -40,4 +40,4 @@
+ #include <cstring>
+ #include <vector>
+-
++#define ggml_abort(file, ...) ggml_abort("src/core/attention.h", __VA_ARGS__)
+ // Declared in ggml-backend-impl.h, which is not on the public include path,
+@@ -1111 +1111,2 @@
+ } // namespace core_attn
++#undef ggml_abort
 diff --git a/src/core/ggml_cpu_backend.h b/src/core/ggml_cpu_backend.h
 index 5b10235..7ac8b71 100644
 --- a/src/core/ggml_cpu_backend.h
@@ -165,16 +188,22 @@ index 5b10235..7ac8b71 100644
      }();
      (void)loaded;
 diff --git a/src/core/gguf_loader.cpp b/src/core/gguf_loader.cpp
-index 07f631d..3e5a46d 100644
+index 07f631d..2ec4e0f 100644
 --- a/src/core/gguf_loader.cpp
 +++ b/src/core/gguf_loader.cpp
-@@ -44,4 +44,6 @@
- 
+@@ -42,6 +42,8 @@
+ #include <unistd.h>
+ #endif
+-
++#define ggml_abort(file, ...) ggml_abort("src/core/gguf_loader.cpp", __VA_ARGS__)
  namespace core_gguf {
 +// Only the GGML of the fork reads these hints.
 +constexpr int GGML_TENSOR_FLAG_WEIGHT_MATMUL_ONLY = 1 << 24, GGML_TENSOR_FLAG_WEIGHT_GENERAL = 1 << 25;
  
  void apply_weight_usage(ggml_tensor* tensor, WeightUsagePolicy policy) {
+@@ -1632 +1634,2 @@
+ } // namespace core_gguf
++#undef ggml_abort
 diff --git a/src/core/sched_prof.h b/src/core/sched_prof.h
 index b56e3e5..39b4dea 100644
 --- a/src/core/sched_prof.h
