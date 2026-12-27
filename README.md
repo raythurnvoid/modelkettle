@@ -71,7 +71,8 @@ A *job* is one piece of sound to turn into text.
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
 | An NVIDIA card uses CUDA when an app on the computer has the CUDA files and shares them, else Vulkan | **works** (one card tested, RTX 2060) |
-| Linux and macOS, ready programs to download | **not built yet** |
+| A ready program to download: [release 0.3.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.0) | **works** (Windows) |
+| Linux and macOS | **not built yet** |
 
 ## See it
 
@@ -115,9 +116,10 @@ import { readFile } from 'node:fs/promises'
 import { Client, install, shareModel } from './client.mjs'
 
 // Only the installing app calls this, when the user asks for setup or repair.
-// Until the first public release, make a ZIP of build/install or run `build/install/modelkettle.exe connect` once.
+// The address and the SHA-256 of the ZIP of release 0.3.0.
 async function installOnRequest() {
-  await install('https://…/modelkettle-0.3.0.zip', '<SHA-256>')
+  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.3.0/modelkettle-0.3.0.zip',
+    '430f6014b97d08b55ba7c9bebee50af4f0c1f3cd7e6bf846b2e2726e11019a42')
 }
 
 // On normal startup, connect only. After removal, wait for the user to request setup again.
