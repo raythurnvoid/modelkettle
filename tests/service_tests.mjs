@@ -838,6 +838,8 @@ const tests = {
     fs.mkdirSync(mark, { recursive: true })
     fs.writeFileSync(path.join(mark, 'x'), '')
     fs.utimesSync(mark, then, then)
+    // The service skips a version without its program.
+    fs.writeFileSync(path.join(versions, '0.3.0/modelkettle.exe'), '')
     await until('the error is in the log', () => events('error').length)
     assert.equal((await new Client(program).transcribe(wav, fields)).text, 'verbatim')
     assert.equal(running().pid, pid, 'the service goes on')
