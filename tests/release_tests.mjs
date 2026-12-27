@@ -1,7 +1,7 @@
 // The production program only reports its identity. All installs use a fake worker in a new home.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,6 +11,7 @@ import { public_key, update_file } from '../scripts/update.mjs'
 const [, , fake, program, builtVersion] = process.argv
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'release test-'))
 const version = '0.10.0', asset = 'modelkettle-' + version + '.zip'
+const tar = path.join(process.env.SystemRoot, 'System32/tar.exe'), sha256 = (data) => createHash('sha256').update(data).digest('hex')
 const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' }), key = public_key(privateKey)
 const check = (name, ok) => { assert(ok, name); console.log('PASS', name) }
 const source = (change = {}) => check_source((...args) => ({
@@ -37,15 +38,24 @@ async function attempt(name, expected, options = {}) {
   fs.writeFileSync(install + '/licenses/one.txt', 'x')
   fs.copyFileSync(fake, path.join(install, 'modelkettle.exe'))
   fs.writeFileSync(path.join(install, 'release.txt'), '\n' + (options.address ?? feed) + '\n' + (options.key ?? key) + '\n')
-  const zip = path.join(out, 'build', asset), target = path.join(out, asset), update = path.join(out, 'update.txt')
-  let called = false
+  const zip = path.join(out, 'build', asset)
+  let to = out, given, called = false
+  if (options.tested) {
+    // The first run stops before the signer. A later run signs its ZIP.
+    const made = await make_release(out, version, key, () => {})
+    assert(made.target === zip && fs.readdirSync(out).join() === 'build', 'the first run makes only the ZIP')
+    given = { zip: options.tested(zip, install) ?? zip, hash: options.hash ? sha256(fs.readFileSync(zip)) : made.hash }
+    to = path.join(out, 'signed')
+    fs.mkdirSync(to)
+  }
+  const target = path.join(to, asset), update = path.join(to, 'update.txt'), before = given && fs.readFileSync(zip)
   const sign = (request) => {
     called = true
     assert(request.asset === asset && request.tag === 'v' + version && request.compiledKey === key)
     const result = update_file(version, fs.readFileSync(request.zipPath), privateKey)
     return options.reply ? options.reply(result, zip) : result
   }
-  const done = make_release(out, options.version ?? version, options.pin ?? key, () => options.before?.(zip, install, update), sign)
+  const done = make_release(to, options.version ?? version, options.pin ?? key, () => options.before?.(zip, install, update), sign, given)
   if (expected) {
     const error = await done.then(() => null, (reason) => reason)
     assert(called === !!options.reply, name + ' reached the wrong step')
@@ -54,10 +64,10 @@ async function attempt(name, expected, options = {}) {
     check(name, !fs.existsSync(target) && (!fs.existsSync(update) || fs.readFileSync(update, 'utf8') === 'keep'))
   } else {
     const result = await done
-    check(name, called && fs.readFileSync(target).equals(fs.readFileSync(zip)) && fs.readFileSync(update, 'utf8').includes(result.hash))
-    const names = execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-tf', zip], { encoding: 'utf8' }).split(/\r?\n/)
+    check(name, called && fs.readFileSync(target).equals(before ?? fs.readFileSync(zip)) && fs.readFileSync(update, 'utf8').includes(result.hash))
+    const names = execFileSync(tar, ['-tf', zip], { encoding: 'utf8' }).split(/\r?\n/)
     check('the ZIP has plain names and the program at its top', names.includes('modelkettle.exe') && !names.some((name) => name.startsWith('.')))
-    explorer_check(zip, install, path.join(out, 'explorer'))
+    explorer_check(zip, install, path.join(to, 'explorer'))
   }
 }
 
@@ -91,6 +101,13 @@ try {
   await attempt('extra output', /Invalid signature/, { reply: (line) => line + 'x' })
   await attempt('changed ZIP after signing', /tested files changed/, { reply: (line, zip) => { fs.appendFileSync(zip, 'x'); return line } })
   await attempt('only the checked ZIP and valid signature pass')
+  await attempt('a tested ZIP is signed as it is', undefined, { tested: () => {} })
+  await attempt('a ZIP with another hash', /not the tested ZIP/, { tested: (zip) => fs.appendFileSync(zip, 'x') })
+  await attempt('a tested ZIP with another name', /Wrong name/, { tested: (zip) => { fs.copyFileSync(zip, zip + '.zip'); return zip + '.zip' } })
+  await attempt('a tested ZIP with other files next to it', /Wrong files/, { tested: (_, dir) => fs.writeFileSync(path.join(dir, 'release.txt'), 'x') })
+  await attempt('a tested ZIP that Explorer cannot show', /Explorer/, { hash: true, tested: (zip, dir) => { execFileSync(tar, ['-a', '-cf', zip, '-C', dir, '.']) } })
+  await attempt('a tested ZIP that changes before signing', /tested files changed/, { tested: () => {}, before: (zip) => fs.appendFileSync(zip, 'x') })
+  await attempt('a bad signature for a tested ZIP', /Invalid signature/, { tested: () => {}, reply: (line) => line.slice(0, -129) + '0'.repeat(128) + '\n' })
 } finally {
   fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10 })
 }

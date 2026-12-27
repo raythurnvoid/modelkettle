@@ -244,6 +244,10 @@ On the publisher's computer, start with a clean commit and current tags from the
 tries installing and removing it in a separate folder, and calls the local signer. It verifies
 the signature before writing the final ZIP and `update.txt`. It never uploads them.
 
+To test the ZIP before it is signed, add `--unsigned`. The command then stops before the signer and prints the second
+command. That one signs the tested ZIP without a new build: `--zip <file> --sha256 <hash> --commit <commit>`. It runs all
+checks again. It refuses another ZIP, other files in the folder `install` next to it, and another commit.
+
 Before publishing, check the text and word times with the real model. Get the owner's approval for those exact
 files and commit. Check the remote tag is free and the files still match. Check the tag and both downloads
 from the draft before publishing. See the [signer interface](docs/decisions.md#14-updates-need-our-signature).

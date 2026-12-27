@@ -663,7 +663,8 @@ The public key alone cannot enable signing. The signer also checks the recovery 
 [the package check](../scripts/package.mjs). Both must agree. The publisher runs one command. It checks the
 official Git origin for fetch and push, local tags and a clean commit. It compares all files from the ZIP with
 the tested install tree and reads `release-info` from that copy. Neither the source text nor the folder name
-proves what is in the program.
+proves what is in the program. A ZIP that was tested before can be signed later with `--zip`. Its SHA-256 and its
+commit must be the tested ones, so nobody signs a new build by mistake.
 
 Only the publisher sets up a private tool at `%LOCALAPPDATA%/ModelKettleSigner/sign.ps1`. Use a trusted PowerShell 7
 on PATH. It runs without a profile or prompts. Standard input is one UTF-8 JSON object with the following fields.

@@ -53,15 +53,21 @@ function check_signature(line, key, text) {
     throw Error('Invalid signature from the local signer.')
 }
 
-export async function make_release(out, version, key, check_commit, sign) {
+// `tested_zip` names a ZIP that an earlier run made, and its SHA-256. The folder `install` with the tested files is next to it.
+// Without `sign` it stops after the checks.
+export async function make_release(out, version, key, check_commit, sign, tested_zip) {
   if (!/^[0-9a-f]{128}$/.test(key)) throw Error('No verified release key.')
   if (!versionForm.test(version)) throw Error('Invalid release version.')
-  const install = path.join(out, 'build/install'), tested = inventory(install)
-  const asset = 'modelkettle-' + version + '.zip', zip = path.join(out, 'build', asset)
+  const asset = 'modelkettle-' + version + '.zip', zip = tested_zip?.zip ?? path.join(out, 'build', asset)
+  if (path.basename(zip) !== asset) throw Error('Wrong name of the ZIP.')
+  const install = path.join(path.dirname(zip), 'install'), tested = inventory(install)
   const tar = path.join(process.env.SystemRoot, 'System32/tar.exe')
   // With '.' all names start with './', and Windows Explorer shows an empty ZIP.
-  execFileSync(tar, ['-a', '-cf', zip, '-C', install, ...fs.readdirSync(install)])
+  if (!tested_zip) execFileSync(tar, ['-a', '-cf', zip, '-C', install, ...fs.readdirSync(install)])
   const bytes = fs.readFileSync(zip), hash = sha256(bytes)
+  if (tested_zip && hash !== tested_zip.hash) throw Error('This is not the tested ZIP.')
+  const names = execFileSync(tar, ['-tf', zip], { encoding: 'utf8' }).split(/\r?\n/)
+  if (names.some((name) => name.startsWith('.'))) throw Error('Windows Explorer cannot show this ZIP.')
   const unpacked = path.join(out, 'unpacked'), home = path.join(out, 'home')
   fs.mkdirSync(unpacked)
   execFileSync(tar, ['-xf', zip, '-C', unpacked])
@@ -91,6 +97,7 @@ export async function make_release(out, version, key, check_commit, sign) {
     if (fs.existsSync(target) || fs.existsSync(update)) throw Error('Release files already exist.')
   }
   unchanged()
+  if (!sign) return { target: zip, hash, length: bytes.length }
   const signed = await sign({ repository, feed, version, tag: 'v' + version, asset, compiledVersion: info.version,
     compiledKey: info.key, approvedHash: hash, approvedLength: bytes.length, testedFiles: tested, zipPath: zip })
   check_signature(signed, key, version + ' ' + hash + ' ' + bytes.length)
