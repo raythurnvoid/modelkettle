@@ -157,12 +157,11 @@ downloads them, because they take 1.39 GB.
 - The service looks for the files each time it loads the model. It uses them only when all four are there. It removes a
   file with a wrong size, and one with a wrong SHA-256 after CUDA did not start.
 - The files fit only this build of the service. A later version can name other ones.
-- **For now, share them only on your own computers.** Three of the files belong to NVIDIA. Part 1.1.2 of its
-  [terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5) says: "The distributable portions of the SDK shall
-  only be accessed by your application." Read word for word, this speaks against two programs that use one set of files.
-  We are not lawyers, and nobody asked NVIDIA yet ([decision
-  8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). Until this is answered, an app for other people does not
-  share its files, and the service uses Vulkan.
+- **Each app decides for itself if it shares its files, also an app for other people.** Three of the files belong to
+  NVIDIA. Part 1.1.2 of its [terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5) says: "The distributable
+  portions of the SDK shall only be accessed by your application." Read word for word, this speaks against two programs
+  that use one set of files. We are not lawyers, and nobody asked NVIDIA yet ([decision
+  8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). When no app shares the files, the service uses Vulkan.
 
 ## 4. Speech to text
 

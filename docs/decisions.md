@@ -407,11 +407,13 @@ second name, and no app writes into these files.
 **Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory, and then the processor
 does the work.
 
-**Open: may two programs use one set of NVIDIA's files?** Part 1.1.2 of its
+**Sharing the files is chosen now.** An app can share its CUDA files, also an app for other people. Each app decides this
+for itself.
+
+**Still open: may two programs use one set of NVIDIA's files?** Part 1.1.2 of its
 [terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5, read on 25 December 2026) says: "The distributable
-portions of the SDK shall only be accessed by your application." Read word for word, this speaks against sharing when an
-app is given to other people. We are not lawyers, and nobody asked NVIDIA yet. Until then the files are shared only on our
-own computers. There are three ways out:
+portions of the SDK shall only be accessed by your application." Read word for word, this speaks against two programs that
+use one set of files. We are not lawyers, and nobody asked NVIDIA yet. There are three ways out:
 
 1. Ask NVIDIA. The address is in part 2.5 of the terms.
 2. The service gets its own set of the files. This costs 1.39 GB more on the disk, and a download of 769 MB.

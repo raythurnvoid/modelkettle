@@ -276,5 +276,6 @@ because it has no certificate that Microsoft knows ([decision
 its own license.
 
 We ship no file of NVIDIA. An app that shares CUDA files brings them itself, under the [terms of
-NVIDIA](https://docs.nvidia.com/cuda/eula/index.html). For now that is only for your own computers ([decision
-8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
+NVIDIA](https://docs.nvidia.com/cuda/eula/index.html). Each app decides for itself if it shares them. Read word for
+word, these terms speak against two programs that use one set of files. We are not lawyers, and nobody asked NVIDIA yet
+([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). Without these files the service uses Vulkan.
