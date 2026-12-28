@@ -76,13 +76,18 @@ A *job* is one piece of sound to turn into text.
 
 ## See it
 
-Build it (below) and get the [model
+Get the ZIP of the [latest release](https://github.com/raythurnvoid/modelkettle/releases/latest) and unpack it into a new
+folder. Or build the program (below), then it is in `build/install`. For the example you also need this repo, Node 22 or
+newer and the [model
 file](https://huggingface.co/cattworks/kiita-nano-gguf/resolve/3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf)
 (367 MB). Take any WAV file with 16 kHz, one channel, 16 bit and at most 30 seconds. Then run this in two terminals:
 
 ```
-node examples/app.mjs build/install/modelkettle.exe <model.gguf> <sound.wav>
+node examples/app.mjs <folder>/modelkettle.exe <model.gguf> <sound.wav>
 ```
+
+The example runs `modelkettle.exe connect`. That installs the program: it copies it to `.modelkettle` in your home folder
+and starts it. A double-click in the unpacked folder does not install it. It only looks for an update, and that fails there.
 
 Each line ends with the start of the text of your sound. The first line takes about 3 seconds, because the model loads.
 The very first time on a computer the card can need some minutes, and the lines say `cpu` until then. Some later lines
@@ -256,7 +261,8 @@ from the draft before publishing. See the [signer interface](docs/decisions.md#1
 
 Ask your agent to **update modelkettle**. Or open **Start**, search for **Update modelkettle** and choose **Yes**.
 If the shortcut is missing, double-click `.modelkettle/modelkettle.exe` in your home folder. **No** closes the window
-without a network request.
+without a network request. When you downloaded the ZIP with a browser, Windows can ask once at the first update ("Windows
+protected your PC"): choose **Run anyway**.
 
 An agent runs `& "$HOME\.modelkettle\modelkettle.exe" update` once in PowerShell, without administrator rights.
 There is no prompt. Both ways check the same signed release. The result says if there is no newer version,

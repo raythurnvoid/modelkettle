@@ -56,7 +56,7 @@ files.
 
 ## Rules for the repo
 
-- This repo can become public. No names of people, private apps, paths of a real computer, recordings, spoken text or
+- This repo is public. No names of people, private apps, paths of a real computer, recordings, spoken text or
   keys in files, tests, commits or screenshots. Test sound comes from public data sets, and only its address is here.
 - No model files and no card libraries in Git.
 - Keep the license texts of all parts. `NOTICE` lists them. Check the license before you copy code.
