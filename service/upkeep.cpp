@@ -57,12 +57,13 @@ int uninstall() {
   const auto home = home_folder();
   const auto begun = Clock::now();
   // An app can start the service again at once. So it is done when nothing was there for a whole second.
-  for (auto seen = begun; Clock::now() < seen + 1s; std::this_thread::sleep_for(20ms)) {
+  for (auto seen = begun;; std::this_thread::sleep_for(20ms)) {
     std::error_code error;
     const auto now = Clock::now();
-    if (now > begun + 15s) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
     // The service ends by itself after its jobs (see look): the driver of a card can fail when a program ends in the middle of one.
     if (now < begun + 5s && (std::filesystem::exists(home / "service.txt", error) || std::filesystem::exists(home / checking, error))) {
+      // A service that starts late can come after `versions` is gone.
+      std::filesystem::create_directory(home / "versions", error);
       std::ofstream{home / "versions/remove"};
       seen = now;
       continue;
@@ -70,10 +71,11 @@ int uninstall() {
     const auto line = read_address(home);
     if (const auto at = line.find("\"pid\":"); at != std::string::npos) end_process(std::stoul(line.substr(at + 6)), home / "versions");
     // Only our own names: a user can choose any folder with MODELKETTLE_HOME.
-    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off"}) {
-      std::filesystem::remove_all(home / name, error);
-      if (std::filesystem::exists(home / name, error)) seen = now;
-    }
+    for (const auto name : {"versions", "cuda", "hub", "log.txt", "service.txt", "update.txt", "updates off"})
+      if (std::filesystem::remove_all(home / name, error) != 0) seen = Clock::now();
+    // On a busy computer one look can take longer than a second. So only a look that found nothing ends this.
+    if (now >= seen + 1s) break;
+    if (now > begun + 15s) throw std::runtime_error("Some files are still in use. Close the apps that use modelkettle, wait some minutes and try again.");
   }
   if (const auto entry = release(home).entry; !entry.empty()) unlist_app(entry, home / "modelkettle.exe");
   std::cout << "Removed. Only this program is left in " << home << std::endl;

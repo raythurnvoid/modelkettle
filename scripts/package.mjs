@@ -86,8 +86,9 @@ export async function make_release(out, version, key, check_commit, sign, tested
   const line = run(program, 'connect'), installed = path.join(home, 'modelkettle.exe')
   if (JSON.parse(line).version !== version || run(installed, 'connect') !== line) throw Error('The program in the ZIP does not install.')
   run(installed, 'remove')
-  if (fs.readdirSync(home).join() !== 'modelkettle.exe') throw Error('Something is left after remove.')
-  fs.rmSync(home, { recursive: true })
+  const left = fs.readdirSync(home).join()
+  if (left !== 'modelkettle.exe') throw Error('Something is left after remove: ' + left)
+  fs.rmSync(home, { recursive: true, maxRetries: 10 })
   fs.rmSync(unpacked, { recursive: true })
 
   const target = path.join(out, asset), update = path.join(out, 'update.txt')

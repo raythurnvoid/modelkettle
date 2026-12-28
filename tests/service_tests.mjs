@@ -97,9 +97,9 @@ const entry = 'modelkettle-test-' + process.pid
 const line_of_list = () => /UninstallString\s+REG_SZ\s+(.+?)\r?\n/.exec(registry('query', list + '\\' + entry))[1]
 const remove = (line = line_of_list(), env = process.env) => new Promise((resolve) => execFile('cmd.exe', [line.slice('cmd.exe '.length)], { windowsVerbatimArguments: true, env }, (_, out, errors) => resolve(out + errors)))
 // One job without the client, which would send it again. Gives its status.
-const raw_job = async (language) => {
+const raw_job = async (language, priority = 'interactive') => {
   const { url, key } = running(), form = new FormData()
-  for (const [name, value] of Object.entries({ ...fields, language })) form.set(name, value)
+  for (const [name, value] of Object.entries({ ...fields, language, priority })) form.set(name, value)
   form.set('file', new Blob([wav]), 'sound.wav')
   return (await fetch(url + '/v1/audio/transcriptions', { method: 'POST', body: form, headers: { authorization: 'Bearer ' + key } })).status
 }
@@ -1452,6 +1452,37 @@ const tests = {
       runs?.kill()
       registry('delete', list + '\\' + entry, '/f')
     }
+  },
+  async 'a service that starts after the end of remove writes nothing'() {
+    const place = path.join(folder, 'late/modelkettle.exe'), before = fs.readdirSync(home)
+    fs.mkdirSync(path.dirname(place))
+    // Windows deletes this name although the program runs, because the file has a second name. In versions it is the same.
+    fs.linkSync(program, place)
+    const late = spawn(place, ['serve'], { cwd: home, stdio: 'ignore' })
+    fs.rmSync(place)
+    const [code] = await once(late, 'exit')
+    assert.deepEqual(fs.readdirSync(home), before)
+    assert.equal(code, 2)
+  },
+  async 'remove goes on after the computer was busy, and when versions is gone'() {
+    await new Client(program).transcribe(wav, fields)
+    // The first job keeps the service until `remove` waits for it. The second one then stops `remove` for 7 seconds.
+    raw_job('slow', 'background').catch(() => {})
+    await sleep(300)
+    const removing = spawn(promised, ['remove'], { stdio: 'ignore' }), from = performance.now()
+    raw_job('sleep-' + removing.pid, 'background').catch(() => {})
+    assert.equal((await once(removing, 'exit'))[0], 0)
+    assert(performance.now() - from > 7000, '`remove` had to stop')
+    assert.deepEqual(fs.readdirSync(home), ['modelkettle.exe'])
+    // An app holds the model. Else the service ends by itself.
+    shareModel(path.join(folder, 'model.gguf'), model.name)
+    const { url, key } = JSON.parse(await connect())
+    fetch(url + '/v1/hold?model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key } }).then((answer) => answer.text()).catch(() => {})
+    await sleep(300)
+    // Windows deletes a program that runs when it has a second name.
+    fs.rmSync(versions, { recursive: true })
+    await promisify(execFile)(promised, ['remove'])
+    assert.deepEqual(fs.readdirSync(home), ['modelkettle.exe'])
   },
   async 'remove also wins against apps that connect at that moment'() {
     fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')

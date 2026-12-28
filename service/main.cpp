@@ -243,6 +243,8 @@ int serve(const std::vector<std::string>& args) {
   // In a change the older service has the address, and it still writes into the log.
   if (args.size() == 2) {
     if (!take_address(std::filesystem::current_path())) return another_service;
+    // `remove` can finish while this program still starts. It must not write new files then.
+    if (!std::filesystem::exists(std::u8string(args[0].begin(), args[0].end()))) return 2;
     std::ofstream("log.txt");
   }
   std::ofstream log("log.txt", std::ios::app);
