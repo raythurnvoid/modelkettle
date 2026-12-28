@@ -33,35 +33,30 @@ struct Answer {
   std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
   std::string param;           // the field that is wrong, when the status is 400 or 409
+  std::string code;            // why the card did not load the model: no_card, card_full or card_failed
 };
 
-// Runs one job at a time in a worker process that holds the loaded model. The first worker of the list that starts does
-// the work, the last one is the processor. A card worker that ends, stands still or answers too late is ended, and
-// the processor does the same job. It also works while a card needs long to start. While only the
-// processor works, the cards are tried again from time to time, also when no job comes: an app can hold
-// the model for days. The pause gets longer with each failure without a good job in between. A card that
-// started well and then fails once in a long time gets no pause. A card without free memory did not fail.
+// Runs one job at a time in a worker process that holds the loaded model. The app chose where it runs. When the model does not
+// load, all jobs that wait get the reason. When the worker ends, stands still or answers too late in a job, this job gets an
+// error. The next job, or the next app that holds the model, loads it again on the same device.
 class Engine {
  public:
-  // The command line of each worker, best first. `report` gets one line of JSON for each start and failure. `broken` is called when
-  // the first card does not start, but not when it is only full.
-  Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken = {},
-         std::chrono::milliseconds again = std::chrono::seconds(30), std::chrono::milliseconds start = std::chrono::minutes(10),
-         std::chrono::milliseconds calm = std::chrono::minutes(10));
+  // `worker` gives its command line for each start. `report` gets one line of JSON for each start and failure. `broken` is
+  // called when a card with room does not start.
+  Engine(std::function<std::vector<std::string>()> worker, bool processor, std::function<void(const std::string&)> report,
+         std::function<void()> broken = {}, std::chrono::milliseconds start = std::chrono::minutes(10));
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
-  // What the next job runs on. Empty while the model starts.
+  // Loads the model if it is not loaded.
+  void load();
+  // What the next job runs on. Empty while the model starts, and after a failure.
   std::string device();
-  // True when a card needs longer than usual to start. The processor does the jobs until then.
-  bool card_starts();
-  // True when the last failure was a card without room.
-  bool full() { const std::lock_guard lock(mutex_); return told_full_; }
+  // The last failure, until the model loads again. Without one its text is empty.
+  Answer failure();
 
   // How long a worker can take to answer a job with this many seconds of audio.
   static std::chrono::milliseconds limit(double seconds, bool slow);
-  // After this time a job does not wait longer for a card that starts.
-  static constexpr std::chrono::seconds patience{5};
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -71,51 +66,42 @@ class Engine {
     std::uint64_t id = 0;
     int stops = 0;
     bool gone = false, done = false;
-    bool broke_card = false;  // a card worker ended or stood still with it
     Answer answer;
   };
-  // A process and its answers that nobody read yet. `ready` is what it told about its device.
+  // A process and its answers that nobody read yet. `name` is its device, empty until it is ready.
   struct Worker {
     ~Worker();
     std::unique_ptr<Process> process;
     std::thread reader;
     std::deque<std::string> lines;
-    std::string ready, name, error = "The worker ended.";
+    std::string name, error = "The worker ended.", code;
     Clock::time_point begun;
-    bool full = false, ended = false;
+    bool ended = false;
   };
-  using Place = std::unique_ptr<Worker>;
   void loop();
-  void start(Lock& lock, Place& place, const std::vector<std::string>& command);
-  void end(Lock& lock, Place& place);
-  void failed(Lock& lock, Place& place, const char* when, const std::string& reason);
-  bool ready(Lock& lock, Place& place);
-  void work(Lock& lock, Place& place, const std::shared_ptr<Job>& job);
-  void refuse_all(const char* reason);
+  void start(Lock& lock);
+  void end(Lock& lock);
+  void failed(Lock& lock, const std::string& when, const std::string& reason);
+  bool ready(Lock& lock);
+  void work(Lock& lock, const std::shared_ptr<Job>& job);
+  void refuse_all(const Answer& answer);
   Clock::time_point now();
 
-  std::vector<std::vector<std::string>> workers_;
-  std::function<void(const std::string&)> report_;
-  std::function<void()> broken_;
-  // `start_`: how long a card can take to start. At the very first start its driver builds its programs, which can take minutes.
-  // The processor works in that time, and gets a tenth of it for its own start.
-  // `calm_`: a card that did not fail for this time starts again at once.
-  const std::chrono::milliseconds again_, start_, calm_;
+  const std::function<std::vector<std::string>()> command_;
+  const bool processor_;
+  const std::function<void(const std::string&)> report_;
+  const std::function<void()> broken_;
+  // How long a card can take to start. At the very first start its driver builds its programs, which can take minutes. The
+  // processor has a tenth of it.
+  const std::chrono::milliseconds start_;
   std::mutex mutex_;
   std::condition_variable wake_, answered_;
   std::list<std::shared_ptr<Job>> waiting_;
   std::uint64_t ids_ = 0;
-  bool closing_ = false;
-  // The card in use, or the next one to try, is workers_[index_]. At the end of the list only the processor is left.
-  std::size_t index_ = 0;
-  Place card_, processor_;
-  // When the processor starts to help a card that is not ready.
-  Clock::time_point help_at_;
-  // When each card is tried again, when it failed the last time, and how often.
-  std::vector<Clock::time_point> again_at_, failed_at_;
-  std::vector<int> failures_;
+  bool closing_ = false, wanted_ = true;
+  std::unique_ptr<Worker> worker_;
+  Answer failure_;
   // The time for the limits of the workers. See now().
   Clock::time_point now_, looked_ = Clock::now();
-  bool told_full_ = false;
   std::thread loop_;
 };

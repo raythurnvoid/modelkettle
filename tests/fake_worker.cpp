@@ -51,18 +51,19 @@ Release release(const std::filesystem::path& home) {
 
 void load_engine() {}
 
-// It takes the place of the worker with the model. `card` is its kind, and a card of a kind "full..." has room when the
-// file `room` is there. The language of a job tells the fake worker what to do: "slow" takes 2 s, "slower" 10 s,
-// "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang" gives no answer, also not to a stop, "settings" tells some of
-// its environment and its first argument, "hotwords" gives the word list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that takes 4 s, "laterepair" tells a repair after the stop and then hangs, "sleep-<process number>" freezes that process for 7 s, and "freeze-<process number>" for good.
-// With CUDA it needs 8 s to start for the model file "late...", ends at the start for "crash..." and when "ggml-cuda.dll" is not the
-// right file, and has no room for "full...".
+// It takes the place of the worker with the model. `card` is its kind. The language of a job tells the fake worker what to do:
+// "slow" takes 2 s, "slower" 10 s, "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang"
+// gives no answer, also not to a stop, "settings" tells some of its environment and its first argument, "hotwords" gives the word
+// list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that
+// takes 4 s, "laterepair" tells a repair after the stop and then hangs, "sleep-<process number>" freezes that process for 7 s,
+// and "freeze-<process number>" for good.
+// On a card the model file "none..." finds no card, "full..." has room only when the file `room` is in the home folder, and
+// "broken..." does not load. With CUDA "crash..." ends at the start, and so does each model when "ggml-cuda.dll" is not the right file.
 // A file `behaves` in the folder of the program makes a version that is no good: "no job" gives an error for each job, "full" has no
-// room on a card, "broken" starts no card, "no cuda" does not start CUDA, "hang" never starts, "late" needs 3 s, and a card of
-// "very late" needs 6 s.
+// room on a card, "broken" starts no card, "hang" never starts, and "late" needs 3 s.
 // No worker starts for the model file "dead...".
 int run_worker(const std::string& room, const std::string& card, const std::string& program, int) {
-  const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "processor" : name == "b13146" ? "cuda" : name;
+  const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "cpu" : name == "b13146" ? "cuda" : name;
   const auto model = std::filesystem::path(room).filename().string();
   binary_pipes();
   std::string behaves;
@@ -70,35 +71,23 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
   if (behaves == "no job for " + model) behaves = "no job";
   if (behaves == "hang") std::this_thread::sleep_for(60s);
   if (behaves == "late") std::this_thread::sleep_for(3s);
-  if (behaves == "very late" && kind != "processor") std::this_thread::sleep_for(6s);
   if (model.starts_with("dead")) return 1;
-  if (behaves == "full" && kind != "processor") std::cout << "full\n" << std::flush;
-  if ((behaves == "full" || behaves == "broken") && kind != "processor") return 1;
-  if (behaves == "no cuda" && kind == "cuda") return 1;
-  if (kind.starts_with("broken")) {
-    if (kind == "broken late") std::this_thread::sleep_for(3s);
+  const auto is = [&](const char* what) { return kind != "cpu" && (behaves == what || kind.starts_with(what) || model.starts_with(what)); };
+  if (kind == "broken late") std::this_thread::sleep_for(3s);
+  if (kind == "late") std::this_thread::sleep_for(7s);
+  if (is("none")) std::cout << "no_card\n" << std::flush;
+  const bool full = is("full") && !std::filesystem::exists("room");
+  if (full) std::cout << "card_full\n" << std::flush;
+  if (is("none") || is("broken") || full) {
     std::cout << "error It is broken.\n" << std::flush;
     return 1;
   }
-  if (kind.starts_with("full") && !std::filesystem::exists(room)) {
-    std::cout << "full\n" << std::flush;
-    return 1;
-  }
-  if (kind == "full late") std::this_thread::sleep_for(10s);
-  if (kind == "looks full") {
-    std::cout << "looks full\n" << std::flush;
-    std::this_thread::sleep_for(3s);
-  }
-  if (kind == "late") std::this_thread::sleep_for(7s);
-  if (kind == "cuda" && model.starts_with("late")) std::this_thread::sleep_for(8s);
   if (kind == "cuda") {
     std::string library;
     std::getline(std::ifstream(std::filesystem::path(card) / "ggml-cuda.dll"), library);
-    if (model.starts_with("full")) std::cout << "full\n" << std::flush;
-    if (model.starts_with("full") || model.starts_with("crash") || library != "one") return 1;
+    if (model.starts_with("crash") || library != "one") return 1;
   }
   std::cout << "A line of the driver.\nready {\"device\":" << quote(kind) << "}\n" << std::flush;
-  if (kind == "ends") return 1;
   std::atomic<bool> stop = false;
   std::thread running;
   for (std::string line; std::getline(std::cin, line);) {
@@ -114,13 +103,12 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
     std::string hotwords(bytes, '\0'), pcm(samples * 2, '\0');
     std::cin.read(hotwords.data(), static_cast<std::streamsize>(bytes)).read(pcm.data(), static_cast<std::streamsize>(pcm.size()));
     if (words == "checked") hotwords = "checked " + hotwords;
-    if (language == "crash" && kind != "processor") std::_Exit(1);
-    if (language == "always-crash") std::_Exit(1);
-    if (language == "hang" && kind != "processor") continue;
+    if (language == "crash") std::_Exit(1);
+    if (language == "hang") continue;
     if (running.joinable()) running.join();
     stop = false;
-    running = std::thread([&stop, behaves, id, language, repair, mode, hotwords, room, kind] {
-      if (language == "laterepair" && kind != "processor") {
+    running = std::thread([&stop, behaves, id, language, repair, mode, hotwords, room] {
+      if (language == "laterepair") {
         while (!stop) std::this_thread::sleep_for(10ms);
         std::cout << "repair " + id + '\n' << std::flush;
         return;

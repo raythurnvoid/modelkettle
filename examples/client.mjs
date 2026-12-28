@@ -108,8 +108,8 @@ export async function shareCuda(folder, files = cudaFiles) {
   }
 }
 
-// Gives the service the model file of your app. Call it when a job gives 409, then send the job again. It makes a second
-// name for the same file, in the folder of the service. `name` is the full name of part 3 of the contract.
+// Gives the service the model file of your app. Call it when a job gives 409 with the param `model`, then send the job again.
+// It makes a second name for the same file, in the folder of the service. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {
   const [, owner, repo, commit, base] = /^(.+)\/(.+)@(.+)\/(.+)#/.exec(name)
   const place = path.join(home(), 'hub', `models--${owner}--${repo}`, 'snapshots', commit, base)
@@ -146,7 +146,10 @@ export class Client {
   // Finds or starts the service. Call it once when your app starts: an error here means that the service did not start,
   // and the reason is in the error or in log.txt. transcribe() tries again and does not say why.
   async connect() {
-    this.service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
+    const service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
+    // An older service changes the device by itself.
+    if (service.contract.localeCompare('0.4', 'en', { numeric: true }) < 0) throw Object.assign(Error('This app needs a newer modelkettle.'), { status: 426 })
+    this.service = service
     // Reconnect only through the installed program. A retry must never install it again.
     this.#program = programPath()
   }
@@ -167,10 +170,10 @@ export class Client {
   }
 
   // Keeps the model loaded until `signal` ends it, also when no job comes. When the service is gone, it starts it and holds
-  // the model again. `onDevice` gets what the next job runs on: a name, or null while the model starts. Its
-  // second value is true when a card needs longer than usual to start.
+  // the model again. `device` is gpu or cpu. `onDevice` gets what the next job runs on: a name, or null while the model starts.
+  // After a failure it gets null, the reason as text, and a `code` when the card did not load the model. The next job loads it again.
   // An error with a status means: correct it and call this again. For 409 call shareModel() first.
-  async hold(model, { signal, onDevice } = {}) {
+  async hold(model, { device = 'gpu', signal, onDevice } = {}) {
     for (let last = 0; ;) {
       // At once, but only one try in 10 seconds.
       await sleep(Math.max(0, last + 10_000 - Date.now()), undefined, { signal })
@@ -179,16 +182,16 @@ export class Client {
       try {
         ({ service, agent } = await this.#find())
         const answer = await new Promise((resolve, reject) => {
-          http.get(service.url + '/v1/hold?model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
+          http.get(service.url + '/v1/hold?device=' + device + '&model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
         })
         let text = ''
         for await (const data of answer) {
           const lines = (text += data).split('\n')
           text = lines.pop()
           for (const line of lines) {
-            const { device, card_starts = false } = JSON.parse(line)
+            const { device, error, code } = JSON.parse(line)
             // A later service can send lines that this app does not know.
-            if (onDevice && device !== undefined) process.nextTick(onDevice, device, card_starts)
+            if (onDevice && device !== undefined) process.nextTick(onDevice, device, error, code)
           }
         }
         if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })
@@ -225,7 +228,12 @@ export class Client {
           tries = -1
           continue
         }
-        if (answer.status !== 401 && answer.status !== 503) throw Object.assign(Error(answer.body.error.message), { status: answer.status, param: answer.body.error.param })
+        // The model ended in this job. The same sound once more loads it again.
+        if (answer.status === 500 && !lost++) continue
+        if (answer.status !== 401 && answer.status !== 503) {
+          const { message, param, code } = answer.body.error
+          throw Object.assign(Error(message), { status: answer.status, param, code })
+        }
       } catch (error) {
         // The same sound can be the reason why the service ends. So it is not sent a third time.
         if (error.status || signal?.aborted || (sent && ++lost === 2)) throw error

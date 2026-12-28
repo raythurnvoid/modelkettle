@@ -10,8 +10,7 @@ is in the contract only when one of these is true:
 Everything else is here, one line each. A line comes back when a real case shows that it is needed.
 
 **Came back in 0.2**, because a dictation app and a meeting recorder start to use the service: load a model early and keep
-it (now `/v1/hold`), try a broken card again after longer and longer pauses, normal priority for the service, a second way
-for word lists, and a new copy in place of a damaged one.
+it (now `/v1/hold`), normal priority for the service, a second way for word lists, and a new copy in place of a damaged one.
 
 | Left out | What happens without it |
 |---|---|
@@ -20,7 +19,7 @@ for word lists, and a new copy in place of a damaged one.
 | Notice a version that worked and then fails in each job, for example after a new driver | The apps get errors until a new version comes |
 | In a change, take the lock from the old service at once | The old one keeps it until its last job is done. When the new one crashes in this time, the apps wait for the end of these jobs |
 | Refuse many open connections of one program | A program with 600 of them can make `connect` end a good service. The next one starts at once |
-| Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, all jobs run on the processor |
+| Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, each job on the card gets `no_card` |
 | Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: 15 minutes after the last job, or days when an app holds a model |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
@@ -46,7 +45,6 @@ for word lists, and a new copy in place of a damaged one.
 | Stop background work while a dictation key is down | A dictation stops background work within 100 ms in 98 of 100 cases |
 | `GET /v1/service` with the key: loaded models and limits | The app learns the version from `connect`, and the card from each answer or from the connection that holds the model |
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
-| Own error codes next to the HTTP status | The status and the message say enough |
 | Take sound as 32-bit numbers too | An app with such sound has to round it to 16 bit. That changed a word or a comma in 18 of 530 pieces of very quiet sound, and in 1 of 383 normal ones. It was as often better as worse: in the quiet ones 178 wrong words with 16 bit and 179 without, of 11,241 |
 | Ask a worker without a job to free its model and to end by itself | The service ends it from outside. Windows and the driver clean up: 0 of about 120 such ends had an error of the driver |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
@@ -63,9 +61,7 @@ for word lists, and a new copy in place of a damaged one.
 | **Jobs** | |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
 | A place where the driver keeps the programs of CUDA | The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver first builds them: 165 s on an RTX 2060, and an app measured up to 5 minutes. Our limit is 10 minutes. The driver keeps these programs, but only up to a size that the user can change |
-| Try CUDA again while Vulkan works | When CUDA did not start, had no room or failed two times in 10 minutes, the model stays on Vulkan until it leaves the memory or Vulkan fails. With an app that holds it, this can be days. The texts are the same, but can come later |
-| Two workers for the card at the same time, so that Vulkan works while CUDA starts for the first time | The processor does the jobs in these minutes |
-| A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the processor takes it |
-| A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then the processor takes it |
+| A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the app gets the error |
+| A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then until the model is loaded again |
 | A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer. When a draft of 25 s was only 50 ms old, the last job came 59 ms later, and 21 ms later with the own program of a dictation app (middle of 40, RTX 2060) |
 | A higher Windows priority for a job that must stop | On a full processor the stop can take longer. We tried it, and the test was too short to show a gain |

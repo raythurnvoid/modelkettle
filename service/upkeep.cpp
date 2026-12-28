@@ -96,8 +96,8 @@ bool Upkeep::look(bool quiet, const std::string& models) try {
     if (version_of(folder) > version_of(newest) && !is_new(folder / "failed", 7 * a_day) &&
         std::filesystem::is_regular_file(folder / program.filename())) newest = folder;
   // While the new one loads, a job can take a second longer. So nobody should work now, but a day is long enough to wait.
-  if (newest == program.parent_path() || models.empty() || (!quiet && is_new(newest, a_day))) return false;
-  // A later version can fail while a slower one waits.
+  if (newest == program.parent_path() || (!quiet && is_new(newest, a_day))) return false;
+  // A later version can fail while another one waits.
   auto& again = retry_change[newest];
   if (now < again) return false;
   again = next_day;
@@ -125,9 +125,9 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
   if (next) end_service(next);
   // It can have ended in the middle of the change.
   write_address(line);
-  if (code == slower_now) retry_change[folder] = Clock::now() + a_day;
+  if (code == try_later) retry_change[folder] = Clock::now() + a_day;
   else std::ofstream{folder / "failed"};
-  report(std::string("{\"event\":\"") + (code == slower_now ? "slower" : "failed") + "\",\"while\":\"change\",\"version\":" + version + "}");
+  report(std::string("{\"event\":\"") + (code == try_later ? "later" : "failed") + "\",\"while\":\"change\",\"version\":" + version + "}");
   return false;
 }
 

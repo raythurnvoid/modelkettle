@@ -7,18 +7,19 @@
 
 Models::Models(std::string program, std::function<void(const std::string&)> report) : program_(std::move(program)), report_(std::move(report)) {}
 
-std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& answer) {
-  const auto refuse = [&](int status, const char* text) {
-    answer = {.status = status, .text = text, .param = "model"};
+std::shared_ptr<Models::Model> Models::open(const std::string& name, const std::string& device, Answer& answer) {
+  const auto refuse = [&](int status, const char* text, const char* param = "model") {
+    answer = {.status = status, .text = text, .param = param};
     return nullptr;
   };
+  if (device != "gpu" && device != "cpu") return refuse(400, "It must be gpu or cpu.", "device");
   // No part can leave the Hugging Face folder: it has no slash and no colon.
   static const std::regex form("([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)@([0-9a-f]{40})/([A-Za-z0-9._-]+)#sha256:([0-9a-f]{64})");
   std::smatch part;
   if (!std::regex_match(name, part, form)) return refuse(400, "The model must be owner/repo@commit/file#sha256:hash.");
-  const std::string sha256 = part[5];
+  const std::string sha256 = part[5], key = sha256 + device;
   std::unique_lock lock(mutex_);
-  const auto known = models_.find(sha256);
+  const auto known = models_.find(key);
   auto model = known == models_.end() ? nullptr : known->second;
   if (!model) {
     std::shared_ptr<void> file;
@@ -38,21 +39,21 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, Answer& ans
       return std::string(name.begin(), name.end());
     };
     const auto folder = std::filesystem::path(std::u8string(program_.begin(), program_.end())).parent_path();
-    const auto worker = [&](const std::string& card) { return std::vector<std::string>{program_, "worker", text(path), card, text(folder), "4"}; };
-    std::vector<std::vector<std::string>> workers{worker(text(folder / "vulkan")), worker("")};
+    const bool processor = device == "cpu";
+    const auto worker = [=, this, model = text(path)] {
+      const auto card = processor ? "" : text(cuda_is_right(false) ? std::filesystem::absolute(cuda_folder) : folder / "vulkan");
+      return std::vector<std::string>{program_, "worker", model, card, text(folder), "4"};
+    };
     std::function<void()> broken;
-    if (cuda_is_right(false)) {
-      workers.insert(workers.begin(), worker(text(std::filesystem::absolute(cuda_folder))));
-      // Once in each run: it reads 1.4 GB.
-      broken = [this] { std::call_once(checked_, [this] { check_ = std::async(std::launch::async, [this] { cuda_is_right(true); }); }); };
-    }
-    model.reset(new Model{name, std::move(file), std::move(right), {std::move(workers), report_, std::move(broken)}, Clock::now()});
-    models_[sha256] = model;
+    // Once in each run: it reads 1.4 GB.
+    if (!processor) broken = [this] { std::call_once(checked_, [this] { check_ = std::async(std::launch::async, [this] { cuda_is_right(true); }); }); };
+    model.reset(new Model{name, std::move(file), std::move(right), {worker, processor, report_, std::move(broken)}, Clock::now()});
+    models_[key] = model;
   }
   lock.unlock();
   if (model->right.get()) return model;
   lock.lock();
-  if (const auto at = models_.find(sha256); at != models_.end() && at->second == model) models_.erase(at);
+  if (const auto at = models_.find(key); at != models_.end() && at->second == model) models_.erase(at);
   // The last job ends the worker here. Other models do not wait for that.
   lock.unlock();
   return refuse(409, "The model file is another file: its SHA-256 is not the one in the name.");
@@ -80,25 +81,26 @@ void Models::used(Model& model) {
   model.used = Clock::now();
 }
 
-Answer Models::run(const std::string& name, Request request, const std::function<bool()>& gone) {
+Answer Models::run(const std::string& name, const std::string& device, Request request, const std::function<bool()>& gone) {
   Answer answer;
-  if (const auto model = open(name, answer)) {
+  if (const auto model = open(name, device, answer)) {
     answer = model->engine.run(std::move(request), gone);
     used(*model);
   }
   return answer;
 }
 
-std::shared_ptr<Engine> Models::hold(const std::string& name, Answer& answer) {
-  const auto model = open(name, answer);
+std::shared_ptr<Engine> Models::hold(const std::string& name, const std::string& device, Answer& answer) {
+  const auto model = open(name, device, answer);
   if (!model) return nullptr;
+  model->engine.load();
   return {&model->engine, [this, model](Engine*) { used(*model); }};
 }
 
 std::string Models::loaded() {
   const std::lock_guard lock(mutex_);
   std::string all;
-  for (const auto& [sha256, model] : models_)
+  for (const auto& [key, model] : models_)
     if (const auto device = model->engine.device(); !device.empty()) all += ' ' + model->name + ' ' + device;
   return all;
 }

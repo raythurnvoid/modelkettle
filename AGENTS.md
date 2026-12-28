@@ -13,7 +13,7 @@ read it before you add one).
 
 | Folder | What is in it |
 |---|---|
-| `service/` | `connect`, and the front: web address, model files, order of jobs, the way from card to processor. It runs no model and touches no card. `system_windows.cpp` holds what the front needs from Windows. `common/child.cpp` and the workers have Windows code of their own. |
+| `service/` | `connect`, and the front: web address, model files, order of jobs. It runs no model and touches no card. `system_windows.cpp` holds what the front needs from Windows. `common/child.cpp` and the workers have Windows code of their own. |
 | `engines/<name>/` | One folder per engine: the worker that holds the model, its patch, its licenses. |
 | `common/` | Small code that the front and the workers share. |
 | `cmake/` | `downloads.cmake`: every download with version and SHA-256. `ggml.cmake`: the card and processor libraries. |

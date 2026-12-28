@@ -73,7 +73,7 @@ void set_priority(bool now) {
 #endif
 }
 
-// The free memory of an NVIDIA card, from its driver. Without a name: of the only card.
+// The free memory of an NVIDIA card, from its driver.
 std::optional<std::uint64_t> nvidia_free(const char* pci) {
 #ifdef _WIN32
   const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -87,15 +87,10 @@ std::optional<std::uint64_t> nvidia_free(const char* pci) {
     unsigned long long total, free, used;
   } memory{};
   const auto start = reinterpret_cast<int (*)()>(find("nvmlInit_v2"));
-  const auto count = reinterpret_cast<int (*)(unsigned*)>(find("nvmlDeviceGetCount_v2"));
-  const auto first = reinterpret_cast<int (*)(unsigned, void**)>(find("nvmlDeviceGetHandleByIndex_v2"));
   const auto open = reinterpret_cast<int (*)(const char*, void**)>(find("nvmlDeviceGetHandleByPciBusId_v2"));
   const auto read = reinterpret_cast<int (*)(void*, Memory*)>(find("nvmlDeviceGetMemoryInfo"));
   void* device = nullptr;
-  unsigned cards = 0;
-  if (!start || !count || !first || !open || !read || start() != 0 || count(&cards) != 0) return std::nullopt;
-  if (pci ? open(pci, &device) != 0 : cards != 1 || first(0, &device) != 0) return std::nullopt;
-  if (read(device, &memory) != 0) return std::nullopt;
+  if (!start || !open || !read || start() != 0 || open(pci, &device) != 0 || read(device, &memory) != 0) return std::nullopt;
   return memory.free;
 }
 
@@ -114,10 +109,8 @@ ggml_backend_dev_t find_card() {
     if (free >= (cuda ? cuda_memory : card_memory)) return device;
     full = "The card has only " + std::to_string(free >> 20) + " MiB of free memory.";
   }
-  if (full.empty()) throw std::runtime_error("No graphics card found.");
-  // The engine tries the cards again later.
-  std::cout << "full\n" << std::flush;
-  throw std::runtime_error(full);
+  std::cout << (full.empty() ? "no_card\n" : "card_full\n") << std::flush;
+  throw std::runtime_error(full.empty() ? "No graphics card found." : full);
 }
 
 struct Job {
@@ -206,9 +199,6 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
   ggml_log_set([](ggml_log_level level, const char* text, void*) { if (level == GGML_LOG_LEVEL_ERROR) std::cerr << text << std::flush; }, nullptr);
   prepare_process(card);
   if (!card.empty()) {
-    // On a busy computer the card library needs 2 s to start. After this quick look the processor starts in that time.
-    // Another card can have room, so the check after it counts.
-    if (const auto free = nvidia_free(nullptr); free && *free < card_memory) std::cout << "looks full\n" << std::flush;
     ggml_backend_load_all_from_path(card.c_str());
     hooks::card = find_card();
   }

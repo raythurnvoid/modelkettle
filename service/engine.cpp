@@ -5,8 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
-Engine::Engine(std::vector<std::vector<std::string>> workers, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds again, std::chrono::milliseconds start, std::chrono::milliseconds calm)
-    : workers_(std::move(workers)), report_(std::move(report)), broken_(std::move(broken)), again_(again), start_(start), calm_(calm), again_at_(workers_.size() - 1), failed_at_(workers_.size() - 1, Clock::time_point::min()), failures_(workers_.size() - 1), loop_([this] { loop(); }) {}
+Engine::Engine(std::function<std::vector<std::string>()> worker, bool processor, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds start)
+    : command_(std::move(worker)), processor_(processor), report_(std::move(report)), broken_(std::move(broken)), start_(start), loop_([this] { loop(); }) {}
 
 Engine::~Engine() {
   {
@@ -55,63 +55,46 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
   return job->answer;
 }
 
-std::string Engine::device() {
+void Engine::load() {
   const Lock lock(mutex_);
-  for (const auto* place : {&card_, &processor_})
-    if (*place && !(*place)->ended && !(*place)->ready.empty()) return (*place)->name;
-  return {};
+  if (worker_) return;
+  wanted_ = true;
+  // Else the app that asks gets the old reason first.
+  failure_ = {};
+  wake_.notify_all();
 }
 
-bool Engine::card_starts() {
+std::string Engine::device() {
   const Lock lock(mutex_);
-  return card_ && !card_->ended && card_->ready.empty() && now() >= card_->begun + patience;
+  return worker_ && !worker_->ended ? worker_->name : "";
+}
+
+Answer Engine::failure() {
+  const Lock lock(mutex_);
+  return failure_;
 }
 
 void Engine::loop() {
   Lock lock(mutex_);
-  const auto last = workers_.size() - 1;
-  // Only once: a job does not wait again for the next card of the list, or for a card that starts again.
-  if (last) help_at_ = Clock::now() + patience;
   while (!closing_) {
     std::erase_if(waiting_, [&](const auto& job) {
       if (job->gone) job->done = true;
       return job->gone;
     });
     answered_.notify_all();
-    if (!card_) {
-      // A job that broke a card could break the next one too. The processor does it before a card starts again.
-      const bool wait = std::any_of(waiting_.begin(), waiting_.end(), [](const auto& job) { return job->broke_card; });
-      const auto next = std::find_if(again_at_.begin(), again_at_.end(), [&](const auto& time) { return !wait && Clock::now() >= time; });
-      index_ = static_cast<std::size_t>(next - again_at_.begin());
-      if (index_ < last) start(lock, card_, workers_[index_]);
-    }
-    const bool on_card = ready(lock, card_);
-    if (index_ < last && !card_) continue;
-    if (on_card) end(lock, processor_);
-    else if (!processor_ && (index_ == last || (!waiting_.empty() && Clock::now() >= help_at_))) start(lock, processor_, workers_[last]);
-    const bool started = processor_ && !processor_->ready.empty();
-    const bool on_processor = !on_card && ready(lock, processor_);
-    // It ended without a job, so it can start again.
-    if (index_ == last && !processor_ && started) continue;
-    // A worker that ends without a job is seen at once, so the next job does not have to wait for a new one. The processor
-    // only when it did not just end, else a broken one would start again and again.
-    const auto wake = [&] { return closing_ || !waiting_.empty() || (card_ && card_->ended) || (processor_ && processor_->ended && Clock::now() >= help_at_); };
-    const auto next_try = last ? *std::min_element(again_at_.begin(), again_at_.end()) : Clock::time_point::max();
-    if (index_ == last && !processor_) {
-      // No worker is left. The next job tries the processor again.
-      refuse_all("The model did not start.");
-      wake_.wait_until(lock, next_try, wake);
+    if (!worker_) {
+      // The first time it loads at once. After a failure an app has to ask for it.
+      if (wanted_ || !waiting_.empty()) start(lock);
+      else wake_.wait(lock, [&] { return closing_ || wanted_ || !waiting_.empty(); });
       continue;
     }
-    if (!on_card && !on_processor) {
-      // Something starts, so there is more to see than the next job.
-      wake_.wait_for(lock, std::chrono::milliseconds(20));
+    if (!ready(lock)) {
+      // While it starts there is more to see than the next job.
+      if (worker_) wake_.wait_for(lock, std::chrono::milliseconds(20));
       continue;
     }
     if (waiting_.empty()) {
-      if (on_card) wake_.wait(lock, wake);
-      else if (card_) wake_.wait_for(lock, std::chrono::milliseconds(20), wake);
-      else wake_.wait_until(lock, next_try, wake);
+      wake_.wait(lock, [&] { return closing_ || !waiting_.empty() || worker_->ended; });
       continue;
     }
     const auto next = std::max_element(waiting_.begin(), waiting_.end(),
@@ -119,28 +102,29 @@ void Engine::loop() {
     const auto job = *next;
     waiting_.erase(next);
     if (job->gone) waiting_.push_front(job);
-    else work(lock, on_card ? card_ : processor_, job);
+    else work(lock, job);
   }
-  refuse_all("The program ends.");
-  end(lock, card_);
-  end(lock, processor_);
+  refuse_all({503, "The program ends."});
+  end(lock);
 }
 
-void Engine::refuse_all(const char* reason) {
+void Engine::refuse_all(const Answer& answer) {
   for (const auto& job : waiting_) {
-    job->answer = {503, reason};
+    job->answer = answer;
     job->done = true;
   }
   waiting_.clear();
   answered_.notify_all();
 }
 
-void Engine::start(Lock& lock, Place& place, const std::vector<std::string>& command) {
+void Engine::start(Lock& lock) {
   auto worker = std::make_unique<Worker>();
   worker->begun = now();
+  if (!processor_) worker->code = "card_failed";
+  failure_ = {};
   lock.unlock();
   try {
-    worker->process = std::make_unique<Process>(command);
+    worker->process = std::make_unique<Process>(command_());
     worker->reader = std::thread([this, worker = worker.get()] {
       std::string text;
       char buffer[1 << 14];
@@ -161,71 +145,59 @@ void Engine::start(Lock& lock, Place& place, const std::vector<std::string>& com
     worker->ended = true;
   }
   lock.lock();
-  place = std::move(worker);
+  worker_ = std::move(worker);
+  wanted_ = false;
 }
 
 // The reader of a worker needs the lock to end.
-void Engine::end(Lock& lock, Place& place) {
-  if (!place) return;
-  auto worker = std::exchange(place, nullptr);
+void Engine::end(Lock& lock) {
+  auto worker = std::exchange(worker_, nullptr);
   lock.unlock();
   worker.reset();
   lock.lock();
 }
 
-void Engine::failed(Lock& lock, Place& place, const char* when, const std::string& reason) {
-  const bool full = place->full;
-  // A card can stay full for hours. That is told once.
-  if (!full || !told_full_)
-    report_(std::string("{\"event\":\"failed\",\"while\":\"") + when + "\",\"device\":" + quote(place->name) + ",\"reason\":" + quote(reason) + "}");
-  told_full_ = full;
-  if (&place == &processor_) {
-    // Not at once: the same job could end it again.
-    help_at_ = Clock::now() + patience;
-  } else {
-    // At once after a good start, when it is the first failure since a good job and in a long time. Else 30 s, 1, 2, 4 ... 64
-    // minutes. A full card can have room at any time.
-    const bool at_once = !full && !failures_[index_] && when != std::string("start") && Clock::now() >= failed_at_[index_] + calm_;
-    again_at_[index_] = Clock::now() + again_ * (at_once ? 0 : full ? 1 : 1 << std::min(failures_[index_]++, 7));
-    if (!full) failed_at_[index_] = Clock::now();
-    if (broken_ && index_ == 0 && !full && when == std::string("start")) broken_();
-  }
-  end(lock, place);
+void Engine::failed(Lock& lock, const std::string& when, const std::string& reason) {
+  const bool start = when == "start";
+  failure_ = {.status = start ? 409 : 500, .text = reason, .param = start ? "device" : "", .code = start ? worker_->code : ""};
+  report_("{\"event\":\"failed\",\"while\":" + quote(when) + ",\"device\":" + quote(worker_->name) + ",\"reason\":" + quote(reason) + "}");
+  // They all waited for this start. A job that waits for the end of another one gets a new start.
+  if (start) refuse_all(failure_);
+  if (broken_ && failure_.code == "card_failed") broken_();
+  end(lock);
 }
 
 // True when the worker can take a job. A worker that did not start, or is gone, is ended.
-bool Engine::ready(Lock& lock, Place& place) {
-  if (!place) return false;
-  auto& worker = *place;
-  if (!worker.ready.empty() && !worker.ended) return true;
+bool Engine::ready(Lock& lock) {
+  auto& worker = *worker_;
+  if (!worker.name.empty() && !worker.ended) return true;
   // A driver can write its own lines first.
   while (!worker.lines.empty() && !worker.lines.front().starts_with("ready ")) {
-    if (worker.lines.front() == "full") worker.full = true;
-    if (worker.lines.front().starts_with("error ")) worker.error = worker.lines.front().substr(6);
-    if (worker.lines.front() == "looks full") help_at_ = std::min(help_at_, Clock::now());
+    const auto& line = worker.lines.front();
+    if (line == "no_card" || line == "card_full") worker.code = line;
+    if (line.starts_with("error ")) worker.error = line.substr(6);
     worker.lines.pop_front();
   }
   if (!worker.lines.empty()) {
-    worker.ready = worker.lines.front().substr(6);
+    const auto ready = worker.lines.front().substr(6);
     // {"device":"<name>",...
-    worker.name = worker.ready.substr(11, worker.ready.find('"', 11) - 11);
+    worker.name = ready.substr(11, ready.find('"', 11) - 11);
     worker.lines.pop_front();
-    report_("{\"event\":\"ready\",\"device\":" + worker.ready + "}");
+    report_("{\"event\":\"ready\",\"device\":" + ready + "}");
     return true;
   }
-  if (worker.ended) failed(lock, place, worker.ready.empty() ? "start" : "idle", worker.error);
-  else if (now() >= worker.begun + (&place == &processor_ ? start_ / 10 : start_)) failed(lock, place, "start", "The worker did not start in time.");
+  if (worker.ended) failed(lock, worker.name.empty() ? "start" : "idle", worker.error);
+  else if (now() >= worker.begun + (processor_ ? start_ / 10 : start_)) failed(lock, "start", "The worker did not start in time.");
   return false;
 }
 
-void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
-  auto& worker = *place;
+void Engine::work(Lock& lock, const std::shared_ptr<Job>& job) {
+  auto& worker = *worker_;
   const auto& request = job->request;
   const auto id = std::to_string(job->id);
   const auto samples = request.pcm.size() / 2;
-  const bool processor = &place == &processor_;
   // Nobody waits for background work, and the card is fast.
-  const bool background = request.priority == Priority::background, repair = request.repair || (background && !processor);
+  const bool background = request.priority == Priority::background, repair = request.repair || (background && !processor_);
   const auto header = "job " + id + (background ? " later " : " now ") + (repair ? "repair " : "once ") + request.mode + ' ' + request.words + ' ' +
       request.language + ' ' + std::to_string(samples) + ' ' + std::to_string(request.hotwords.size()) + '\n' + request.hotwords;
   const auto begun = Clock::now();
@@ -233,7 +205,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
   lock.lock();
   const auto seconds = static_cast<double>(samples) / 16'000;
-  auto deadline = now() + limit(seconds, processor || background);
+  auto deadline = now() + limit(seconds, processor_ || background);
   for (bool stopping = false; sent;) {
     const auto stop = [&] {
       return !stopping && (job->gone || std::any_of(waiting_.begin(), waiting_.end(), [&](const auto& other) {
@@ -269,7 +241,6 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
         job->answer.suspect = kind == "good" ? "" : kind;
         std::getline(line, job->answer.text, '\t');
         std::getline(line, job->answer.words);
-        if (!processor) failures_[index_] = 0;
       } else {
         line >> job->answer.status;
         // The worker knows what the model can do. The front has checked the other fields.
@@ -285,7 +256,7 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
     }
     if (worker.ended) break;
     stopping = true;
-    deadline = std::min(deadline, now() + limit(0, processor));
+    deadline = std::min(deadline, now() + limit(0, processor_));
     const auto text = "stop " + id + '\n';
     lock.unlock();
     worker.process->write(text.data(), text.size());
@@ -295,17 +266,10 @@ void Engine::work(Lock& lock, Place& place, const std::shared_ptr<Job>& job) {
     waiting_.push_front(job);
     return;
   }
+  // Not again: this job could end the next worker too. The app decides.
   const char* reason = !sent || worker.ended ? "The worker ended." : "The worker did not answer in time.";
-  failed(lock, place, "work", reason);
-  if (processor && index_ + 1 == workers_.size()) {
-    // Not again: this job could end the next worker too.
-    job->answer = {500, reason};
-    job->done = true;
-    answered_.notify_all();
-    return;
-  }
-  job->broke_card = !processor;
-  // No card starts before this job is done, so captions must not hold it up.
-  if (!processor) job->request.priority = std::max(request.priority, Priority::interactive);
-  waiting_.push_front(job);
+  job->answer = {500, reason};
+  failed(lock, "work", reason);
+  job->done = true;
+  answered_.notify_all();
 }

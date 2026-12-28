@@ -24,7 +24,7 @@ build it as an open project for many apps: ten apps on one service took 630 MiB,
 | 6 | [A model is a file with a SHA-256](#6-a-model-is-a-file-with-a-sha-256) |
 | 7 | [Three priorities, and a stop inside a piece](#7-three-priorities-and-a-stop-inside-a-piece) |
 | 8 | [Vulkan for every card, CUDA as the exception](#8-vulkan-for-every-card-cuda-as-the-exception) |
-| 9 | [The processor as the backup, inside the service](#9-the-processor-as-the-backup-inside-the-service) |
+| 9 | [The app chooses the device](#9-the-app-chooses-the-device) |
 | 10 | [One program for all apps and a safe switch after an update](#10-one-program-for-all-apps-and-a-safe-switch-after-an-update) |
 | 11 | [Apache-2.0](#11-apache-20) |
 | 12 | [Word lists: the simple way](#12-word-lists-the-simple-way) |
@@ -394,13 +394,13 @@ did the first job (in two of them all four jobs).
 
 **What we do not do:** look for slow starts and start again. With the switch there was no slow start left, so only a
 made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s for 30 s of sound. **Or** a higher limit
-for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But the processor then works
-more often.
+for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But then the card
+refuses the model more often.
 
 **The rules for the CUDA files.** An app gives the service a second name for each of its files, so they take no more space.
 The service uses them when all four are there with the right size. It does not read 1.39 GB for a SHA-256 at each start
-(1.6 to 2.3 s). Only when CUDA does not start, it does that, once in each run, and removes a wrong file. In both cases
-Vulkan does the work. Wrong bytes that still start are possible, but the app checked the SHA-256 before it made the
+(1.6 to 2.3 s). Only when CUDA does not start, it does that, once in each run, and removes a wrong file. Then
+the next job uses Vulkan. Wrong bytes that still start are possible, but the app checked the SHA-256 before it made the
 second name, and no app writes into these files.
 
 **Costs:**
@@ -409,14 +409,13 @@ second name, and no app writes into these files.
   12](#12-word-lists-the-simple-way) 322 of 326 texts were the same with both. The others differed only in capital letters
   or a comma.
 - The first start takes longer. The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver
-  builds them first: 165 s with CUDA, 33 s with Vulkan (one start each, RTX 2060). The processor does the jobs in this time.
+  builds them first: 165 s with CUDA, 33 s with Vulkan (one start each, RTX 2060). No text comes in this time.
   When another app had used the same files on this computer before, it was 5 s.
 - The files fit only one version of GGML. After a change of that version NVIDIA cards use Vulkan until the apps bring new
   files.
 - A computer without such an app has the slow answers of Vulkan.
 
-**Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory, and then the processor
-does the work.
+**Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory.
 
 **Sharing the files is chosen now.** An app can share its CUDA files, also an app for other people. Each app decides this
 for itself.
@@ -433,19 +432,32 @@ use one set of files. We are not lawyers, and nobody asked NVIDIA yet. There are
 **What would change it:** slow starts with the switch. A CUDA library that is small enough to ship and has ready programs
 for the usual cards. Or a card where CUDA gives wrong text or is slower than Vulkan.
 
-## 9. The processor as the backup, inside the service
+## 9. The app chooses the device
 
-**Chosen:** when the card is full, missing, broken or over its time limit, the same model runs the same job on the
-processor. The service goes back to the card by itself.
+**Chosen:** a job says `gpu` or `cpu`. The service loads the model there and nowhere else. When that fails, the app gets an
+error with a fixed reason and decides. The service changes no device and tries nothing again.
 
-**Else:** the app gets an error and has its own backup. Then each app ships a second engine, which is what we want to
-end. Or the service waits for the card: a game can hold it for hours.
+**Until 0.3 the service did this by itself.** When the card was full, missing, broken or too slow, the same model did the job on
+the processor, and the card started again after pauses. Why this is gone:
+
+- The service has one task: apps share one loaded model. Where a model runs is a choice of the app, and so of its user.
+- A model for the processor is often another one, with other text. An app can use its own there.
+- It needed rules for pauses, failures and late cards that nobody could see from outside.
+
+**Else:** the service changes the device and tells it in the answer, as before. An app that does not want this had no way
+to say so.
+
+**What an app must know, so it is in the contract:** a full card is not a missing card. Many apps want the processor only when
+there is no card. So there are three reasons: `no_card`, `card_full` and `card_failed`. The third one is for a broken driver.
+
+**Two devices are two copies,** and the two do not wait for each other. It costs about 520 MiB of RAM next to the card
+memory.
 
 **Proof (measured):**
 
 | | Card (Vulkan) | Processor, 4 threads |
 |---|---|---|
-| Ready after | 1.3 to 3 s, on a nearly full card up to 13 s, after a change of the program 2 to 8 s, very first start 20 to 25 s | 0.4 to 0.7 s |
+| Ready after | 1.3 to 3 s, on a nearly full card up to 13 s, after a change of the program 2 to 8 s, very first start 20 to 33 s | 0.4 to 0.7 s |
 | 4 s of sound | 76 ms | 566 to 579 ms |
 | 10 s of sound | 138 ms | 857 to 1,000 ms |
 | 27 s of sound | 303 ms | 2,298 to 2,531 ms |
@@ -453,23 +465,12 @@ end. Or the service waits for the card: a game can hold it for hours.
 The card times come from 45 pieces each, the processor times from 2. In another test (4 pieces each) the processor took
 0.2 to 1.2 s, 0.6 to 2.4 s and 1.3 to 4.2 s. The high numbers are from a full computer.
 
-- The processor also helps while a card starts. At the very first start the driver builds its programs. That took up to
-  25 s. After a driver update it does this again (not tested), so we allow 10 minutes.
+- At the very first start the driver of the card builds its programs. After a driver update it does this again (not tested),
+  so we allow 10 minutes.
 - A job of 10 s has 7 seconds for its first text. Only when a repair begins, it gets the long time (100 s). The first
   draft gave that long time to each job that allowed a repair. Then a card that hangs cost a dictation 62 s, not 6.6 s.
-- In a test recording with public clips and a stricter limit (4,000 MiB had to be free), the program started on the
-  processor and moved to the card 94 seconds later. All 15 sentences were complete.
-- One failure in a job, or without one, can be chance. The processor does this job, before captions and background work,
-  and then the card starts again at once. A job that comes while it starts does not wait for it: the processor does it.
-  When the card fails again within 10 minutes, or does not start, it gets a pause of 30 seconds, then 1, 2, 4 … minutes,
-  up to about an hour. A good job on the card sets the pause back, but not the 10 minutes. Else a card that fails in
-  each second job would start again at once each time. The first draft gave up after two failures until the model left
-  the memory. But an app can now hold a model for days, and one bad driver update in the morning would keep its texts
-  slow until the evening.
-- After a reset of the driver, the next call of the card library gives an error and the worker ends. With made-up errors in a
-  job of 12 s (second laptop, CUDA and Vulkan), the job took 1.4 to 1.9 s on the processor, with the same text, and the
-  card worked again after 4 to 7 s. A card that hangs cost 9.3 s, and worked again after 12 to 14 s. We never caused a
-  real reset.
+- After a reset of the driver, the next call of the card library gives an error and the worker ends. The job gets 500, and
+  the next one loads the model again.
 - A program that ends in the middle of a job on the card can make the driver fail. On the second laptop (RTX 2060, driver
   555.97) the driver wrote an error 11 ms after we had ended a service in a job. On 25 December 2026 this was 1 of 10
   such ends, and 0 of about 120 ends without a job. So the service ends a worker only after its job, also when it changes
@@ -481,26 +482,26 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   program took 500 to 681 MiB with Vulkan. On the second one it took 895 to 967 MiB with CUDA, in three runs of the
   names test with lists of 1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card
   libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).
-- With the CUDA files of an app there are three ways: CUDA, then Vulkan, then the processor. When one does not start, the
-  next one does the work. While Vulkan works, the service does not try CUDA again ([later](later.md)).
 
 **Graphics units inside a processor** are left out today. The one in this laptop gives the same text. On a busy computer
 it is 1.8 to 2.9 times faster than the processor, on a free one it is slower for short sound. We must first test that it
 does not slow down the screen.
 
-**Costs:** the words come about 2 to 8 times later on the processor. `device` in the answer says so.
+**Costs:** each app needs a few lines for the three reasons. After a failure a text comes later: the app sends the sound
+again, and the model loads first.
 
-**What would change it:** a computer where the processor needs longer than the sound is long. Then captions must wait
-for the card.
+**What would change it:** apps that all write the same lines for this.
 
 ## 10. One program for all apps and a safe switch after an update
 
 **Chosen:** modelkettle has its own releases. One app gets the ZIP of one release and runs `connect` from it. This puts
 the program into `.modelkettle` in the user's home folder at a fixed path. Other apps can use it there and run their
-own engine when it is missing. No app ships the service. The service belongs to no app.
+own engine when it is missing. The installing app downloads the ZIP or has it in its own installer. Then it works without
+internet, and the app needs no code for a download. Only the program at the fixed path runs, and it belongs to no app.
 
 **Until 0.2 each app brought a copy** of 70 MB. A security fix then reached the user only with a new version of one of the
-apps, and an app that held a model kept the old service for days.
+apps, and an app that held a model kept the old service for days. A ZIP inside an installer does not bring this back: it is
+only for the first install and for a repair of the same version, and the user updates the program itself.
 
 **After a requested update.** The old service starts the new one next to itself and goes on. The new one loads the same
 models and does a silent job. Then it writes its address over the old one. We looked at four ways:
@@ -517,13 +518,16 @@ moment without a lock, in which a `connect` could start a third service. When th
 done its silent job, the new one ends too, and the next `connect` starts a service. When the new one crashes, the old
 one writes its address again.
 
-**Which version starts.** A version gets the mark `works` after its first good job. During a change it must first
-pass a silent job with every loaded model. A downloaded version has a `pending` mark until then. A normal
-`connect` skips it, even when the old service has never done a job. That keeps the first dictation out of an
-untested update. A failed change leaves a `failed` mark. Older programs could leave both
-marks when one model worked and another failed. So `connect` prefers the newest working version, then untried ones,
-then those with `failed`, even if they also have `works`. The service tries a failed change again after a week.
-The computer might have slept during the change. One failure should never stop a security fix forever.
+**Which version starts.** A version gets the mark `works` after its first good job. During a change it must first pass a
+silent job with every loaded model. A downloaded version has a `pending` mark until then. A normal `connect` skips it,
+even when the old service has never done a job. That keeps the first dictation out of an untested update. When the card
+has no room for a second copy, the silent job runs on the processor, and the change waits. It is no sound of an app, so
+this does not break the rule in part 9 about the device. When no model is loaded, the new version takes over without a
+test. Else an update never arrives when all apps refuse the old version. It keeps the `pending` mark until its first
+good job, so a bad one does not start first again. A failed change leaves a `failed` mark. Older programs could leave
+both marks when one model worked and another failed. So `connect` prefers the newest working version, then untried ones,
+then those with `failed`, even if they also have `works`. The service tries a failed change again after a week. The
+computer might have slept during the change. One failure should never stop a security fix forever.
 
 **What stays on the disk.** Cleanup waits a day after the first good job of the current version. It keeps this
 version and the newest older one that worked, 70 MB each. If no older version has done a job, it keeps the first

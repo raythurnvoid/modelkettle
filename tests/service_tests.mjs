@@ -249,7 +249,7 @@ const tests = {
     await share()
     put('cublas64_12.dll', 'xxx')
     assert.equal(await device('an app shared them again'), 'cuda')
-    await new Client(program).transcribe(wav, { ...fields, language: 'crash' })
+    await assert.rejects(new Client(program).transcribe(wav, { ...fields, language: 'crash' }), { status: 500 })
     await sleep(500)
     assert.equal(events('removed').length, 0, 'a crash in a job is no reason to read the files')
   },
@@ -271,23 +271,24 @@ const tests = {
     }
     assert(!fs.existsSync(cuda_file('cudart64_12.dll')), 'no wrong file and no copy')
   },
-  async 'after a bad start of CUDA the files are checked, once in each run, and Vulkan does the work'() {
+  async 'after a bad start of CUDA the files are checked, once in each run, and the next job uses Vulkan'() {
     await share()
-    const client = new Client(program), device = async (name) => (await client.transcribe(wav, { ...fields, model: add_model(name, name).name })).service.device
+    const client = new Client(program), [full, bad, bad_too] = ['full.gguf', 'crash.gguf', 'crash2.gguf'].map((name) => add_model(name, name).name)
+    const job = (model) => client.transcribe(wav, { ...fields, model })
     // The size is right, the bytes are not.
     put('cublas64_12.dll', 'xxx')
-    assert.equal(await device('full.gguf'), 'vulkan')
+    await assert.rejects(job(full), { status: 409, code: 'card_full' })
     await sleep(500)
     assert.equal(events('removed').length, 0, 'a full card is no reason')
-    assert.equal(await device('crash.gguf'), 'vulkan')
+    await assert.rejects(job(bad), { status: 409, code: 'card_failed' })
     await until('the wrong file is gone', () => !fs.existsSync(cuda_file('cublas64_12.dll')))
     assert(cuda.every(([name]) => name === 'cublas64_12.dll' || fs.existsSync(cuda_file(name))), 'the right files stay')
+    assert.equal((await job(bad)).service.device, 'vulkan')
     await share()
     put('cublas64_12.dll', 'xxx')
-    assert.equal(await device('crash2.gguf'), 'vulkan')
+    await assert.rejects(job(bad_too), { status: 409, code: 'card_failed' })
     await sleep(500)
     assert.equal(events('removed').length, 1, 'once in each run')
-    assert(events('ready').every((line) => line.device.device === 'vulkan'), 'the processor never starts')
   },
   async 'a wrong CUDA file that a program has loaded gets another name'() {
     await share()
@@ -302,20 +303,64 @@ const tests = {
     loads.kill()
     await once(loads, 'exit')
   },
-  async 'after a long start the card takes over by itself, and each answer tells what ran it'() {
-    await share()
-    const client = new Client(program), late = add_model('late.gguf', 'two').name, stop = new AbortController(), lines = []
+  async 'the app chooses the device, and two devices are two copies'() {
+    const client = new Client(program), one = new Client(program), devices = [], end = new AbortController()
+    client.hold(model.name, { device: 'cpu', signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
+    await until('the held model is on the processor', () => devices.at(-1) === 'cpu')
+    assert.equal(events('ready').length, 1, 'a hold loads only the device that it names')
+    assert.equal((await client.transcribe(wav, fields)).service.device, 'vulkan', 'the card is the default')
+    // The two copies do not wait for each other.
+    let done
+    const slow = one.transcribe(wav, { ...fields, device: 'gpu', language: 'slow', priority: 'live' }).then(() => { done = true })
+    await sleep(300)
+    assert.equal((await client.transcribe(wav, { ...fields, device: 'cpu', priority: 'background' })).service.device, 'cpu')
+    assert(!done, 'the processor did not wait for the card')
+    await slow
+    assert.deepEqual(events('ready').map(({ device }) => device.device), ['cpu', 'vulkan'])
+    const { url, key } = client.service
+    assert.equal((await fetch(url + '/v1/hold?device=npu&model=' + encodeURIComponent(model.name), { headers: { authorization: 'Bearer ' + key } })).status, 400)
+    end.abort()
+  },
+  async 'a model that does not load gives a fixed reason, and nothing else runs'() {
+    const client = new Client(program)
+    for (const [name, code] of [['none.gguf', 'no_card'], ['full.gguf', 'card_full'], ['broken.gguf', 'card_failed']]) {
+      const wanted = { ...fields, model: add_model(name, name).name }, lines = [], end = new AbortController()
+      client.hold(wanted.model, { signal: end.signal, onDevice: (...line) => lines.push(line) }).catch(() => {})
+      await until('the hold tells the reason', () => lines.at(-1)?.[2] === code)
+      assert.deepEqual(lines.at(-1), [null, 'It is broken.', code])
+      const failures = events('failed').length
+      await sleep(1500)
+      assert.equal(events('failed').length, failures, 'nothing tries it again by itself')
+      await assert.rejects(client.transcribe(wav, wanted), { status: 409, param: 'device', code, message: 'It is broken.' })
+      assert.equal(events('failed').length, failures + 1, 'a job tries it once')
+      const again = []
+      client.hold(wanted.model, { signal: end.signal, onDevice: (...line) => again.push(line) }).catch(() => {})
+      await until('a new hold tries it too', () => again.length === 2)
+      assert.deepEqual(again, [[null, undefined, undefined], [null, 'It is broken.', code]], 'it does not get the old reason first')
+      assert.equal(events('failed').length, failures + 2)
+      assert.equal(events('ready').length, 0, 'the processor does not help')
+      if (code === 'card_full') {
+        fs.writeFileSync(path.join(home, 'room'), '')
+        assert.equal((await client.transcribe(wav, wanted)).service.device, 'vulkan', 'the next job uses the room')
+        await until('the hold tells the device', () => lines.at(-1)[0] === 'vulkan')
+        assert.equal(lines.at(-1)[1], undefined, 'the old reason is gone')
+      }
+      assert.equal((await client.transcribe(wav, { ...wanted, device: 'cpu' })).service.device, 'cpu', 'the app can choose the processor')
+      await crash()
+      end.abort()
+    }
+  },
+  async 'a job whose model ends gets an error, and the client sends it once more'() {
+    const client = new Client(program)
     await client.connect()
-    client.connect = () => assert.fail('a second connect')
-    client.hold(late, { signal: stop.signal, onDevice: (...line) => lines.push([...line, Date.now()]) }).catch(() => {})
-    const device = async () => (await client.transcribe(wav, { ...fields, model: late })).service.device
-    assert.equal(await device(), 'processor')
-    await until('the hold tells that the card starts', () => lines.some(([name, starts]) => name === 'processor' && starts))
-    await until('the card takes over', () => lines.at(-1)[0] === 'cuda')
-    assert(lines.find(([, starts]) => starts)[2] > lines[0][2] + 3000, 'only a long start is told')
-    assert.deepEqual(lines.at(-1).slice(0, 2), ['cuda', false])
-    assert.equal(await device(), 'cuda')
-    stop.abort()
+    assert.equal(await raw_job('crash'), 500)
+    assert.equal(events('ready').length, 1, 'the service does not try it again')
+    assert.equal(await raw_job('en'), 200)
+    assert.equal(events('ready').length, 2, 'the next job loads the model again')
+    const { pid } = client.service
+    await assert.rejects(client.transcribe(wav, { ...fields, language: 'crash' }), { status: 500, message: 'The worker ended.' })
+    assert.equal(events('failed').length, 3, 'the client sends the sound two times')
+    assert.equal(running().pid, pid, 'the service goes on')
   },
   async 'ten programs that start at once get the same service'() {
     const lines = await Promise.all(Array.from({ length: 10 }, () => connect()))
@@ -687,8 +732,7 @@ const tests = {
     const app = await holder(), end = new AbortController(), dead = add_model('dead.gguf', 'two')
     new Client(program).hold(dead.name, { signal: end.signal }).catch(() => {})
     await sleep(1000)
-    // A job waits 5 seconds for the card, then the processor does it.
-    add_version('0.2.0', 'very late')
+    add_version('0.2.0', 'late')
     await until('the newer version has the address', () => version_now() === '0.2.0')
     await until('the held model is on the card', () => app.devices.filter((device) => device === 'vulkan').length === 2)
     end.abort()
@@ -702,13 +746,7 @@ const tests = {
       await until(version + ' has the address', () => version_now() === version)
       return Date.now() - begun
     }
-    // Without a loaded model it cannot try a job.
-    await connect()
-    add_version('0.2.0')
-    await sleep(3000)
-    assert.equal(events('change').length, 0, 'it waits for a model')
     await client.transcribe(wav, fields)
-    await until('0.2.0 has the address', () => version_now() === '0.2.0')
     let working = true
     const jobs = (async () => { while (working) await client.transcribe(wav, fields), await sleep(100) })()
     await sleep(1000)
@@ -736,7 +774,7 @@ const tests = {
     const client = new Client(program), other = new Client(program)
     await client.transcribe(wav, fields)
     other.service = client.service
-    const { pid, url } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower' })
+    const { pid, url } = client.service, job = client.transcribe(wav, { ...fields, language: 'slower', priority: 'background' })
     let done = false
     job.then(() => { done = true })
     add_version('0.2.0')
@@ -855,35 +893,34 @@ const tests = {
     await until('1.0.0 has the address', () => version_now() === '1.0.0')
     assert.equal(JSON.parse(await connect()).version, '1.0.0')
   },
-  async 'a failed newer update does not shorten the wait for a slower version'() {
+  async 'a failed newer update does not shorten the wait for a version without room'() {
     const app = await holder()
     try {
       add_version('0.2.0', 'full')
-      await until('the new version is slower', () => events('slower').length)
+      await until('the new version has no room', () => events('later').length)
       const tested = Date.now()
       add_version('0.3.0', 'no job')
       await until('the next update fails', () => has('0.3.0', 'failed'))
-      await until('the slower version gets another try', () => events('change').length === 3)
+      await until('the version without room gets another try', () => events('change').length === 3)
       assert.deepEqual(events('change').map(({ version }) => version), ['0.2.0', '0.3.0', '0.2.0'])
-      assert(Date.now() - tested >= 4500, 'a failed newer update must not reset the slower version timer')
+      assert(Date.now() - tested >= 4500, 'a failed newer update must not reset the timer of the other one')
     } finally { await app.end() }
   },
-  async 'a newer version that is slower here waits for the next start'() {
+  async 'a newer version without room or without CUDA files waits for the next start'() {
     await share()
     const app = await holder(), client = new Client(program)
     const device = async () => (await client.transcribe(wav, fields)).service.device
-    // On a busy computer the processor does the first jobs.
-    const comes = async (name) => { for (const end = Date.now() + 15_000; await device() !== name; await sleep(100)) assert(Date.now() < end, name) }
-    await comes('cuda')
+    assert.equal(await device(), 'cuda')
     // Let part of the service's first day pass before the new version arrives.
     await sleep(2200)
-    for (const [version, behaves] of [['0.2.0', 'no cuda'], ['0.3.0', 'full']]) {
+    for (const [version, behaves] of [['0.2.0', ''], ['0.3.0', 'full']]) {
       const { pid } = running(), before = events('change').length
+      if (!behaves) fs.rmSync(cuda_file('cudart64_12.dll'))
       add_version(version, behaves)
       await until(version + ' did a job', () => has(version, 'works'))
       const tested = Date.now()
       await until('it is tried again a day later', () => events('change').length === before + 2)
-      assert(Date.now() - tested >= 4500, 'a slower version waits a full day from the speed check')
+      assert(Date.now() - tested >= 4500, 'it waits a full day from the test')
       // A day has 5 seconds here.
       await sleep(3000)
       assert.equal(events('change').length, before + 2, 'only once a day')
@@ -892,7 +929,8 @@ const tests = {
       assert(!has(version, 'failed'))
       await crash()
       assert.equal(JSON.parse(await connect()).version, version, 'nobody else has the card now')
-      if (behaves === 'no cuda') await comes('vulkan')
+      fs.rmSync(path.join(versions, version, 'behaves'))
+      assert.equal(await device(), 'vulkan')
     }
     await app.end()
   },
@@ -1026,13 +1064,16 @@ const tests = {
       const latest = files[info_url]
       files[info_url] = (response) => { paused = response }
       const check = update()
+      // Else its end hides the error of another step.
+      check.catch(() => {})
       await until('the release check starts', () => paused)
-      app = await holder(promised)
       await until('the newest version takes over', () => version_now() === '0.10.0')
+      app = await holder(promised)
       paused.end(latest)
       assert.match(await check, /No newer release.*0.10.0/, 'a completed switch is current')
       assert.deepEqual(asked, [info_url, zip_url('0.2.0'), info_url, zip_url('0.10.0'), info_url])
-      // The first version loaded the model but never had a job.
+      // It can be there without a test, and the cleanup waits for a good job.
+      assert.equal(await raw_job('en'), 200)
       await until('cleanup removes the skipped update', () => !has('0.2.0', 'modelkettle.exe'))
       assert(has('0.1.0', 'modelkettle.exe'), 'cleanup keeps the previous service')
       await app.end()
@@ -1079,6 +1120,57 @@ const tests = {
       assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
       assert.deepEqual(asked, [info_url, zip_url('0.10.0')])
     } finally { end() }
+  },
+  async 'an update takes over without a loaded model, and starts first only after a good job'() {
+    const { files, end } = await release_server()
+    try {
+      for (const [behaves, old_worked] of [['', false], ['', true], ['no job', false], ['no job', true]]) {
+        const zip = zip_of('0.10.0', 1, behaves)
+        files[info_url] = update_file('0.10.0', zip, privateKey)
+        files[zip_url('0.10.0')] = zip
+        await connect()
+        if (old_worked) {
+          assert.equal(await raw_job('en'), 200)
+          await crash()
+          await connect(promised)
+        }
+        assert.equal(has('0.1.0', 'works'), old_worked)
+        await update()
+        await until('the new version has the address', () => version_now() === '0.10.0')
+        assert.equal(events('ready').length, 0, 'no app loaded a model')
+        assert.equal(await raw_job('en'), behaves ? 500 : 200)
+        await crash()
+        assert.equal(JSON.parse(await connect(promised)).version, behaves ? '0.1.0' : '0.10.0')
+        await promisify(execFile)(promised, ['remove'])
+        fs.rmSync(promised)
+        shareModel(path.join(folder, 'model.gguf'), model.name)
+      }
+    } finally { end() }
+  },
+  async 'a good job stays good when Windows does not delete the mark of the update'() {
+    await connect()
+    // Windows does not delete a folder with a file in it, as it does not delete a file in use.
+    const mark = path.join(versions, '0.1.0/pending')
+    fs.mkdirSync(mark), fs.writeFileSync(path.join(mark, 'x'), '')
+    assert.equal(await raw_job('en'), 200)
+    assert(!has('0.1.0', 'works'), 'a version never has both marks')
+    fs.rmSync(path.join(mark, 'x'))
+    assert.equal(await raw_job('en'), 200)
+    assert(has('0.1.0', 'works') && !has('0.1.0', 'pending'), 'the next job does it')
+  },
+  async 'the example client uses no older service'() {
+    // Node runs the file with the name `connect` in the folder where it works.
+    process.chdir(folder)
+    fs.writeFileSync('connect', "console.log(JSON.stringify({ contract: require('fs').readFileSync('contract', 'utf8') }))")
+    try {
+      for (const contract of ['0.3', '0.4', '0.10', '1.0']) {
+        fs.writeFileSync('contract', contract)
+        const client = new Client(process.execPath), old = { status: 426 }
+        if (contract !== '0.3') await client.connect()
+        else for (const job of [() => client.connect(), () => client.transcribe(wav, fields), () => client.hold(model.name)]) await assert.rejects(job, old)
+        assert.equal(client.service?.contract, contract === '0.3' ? undefined : contract)
+      }
+    } finally { process.chdir(os.tmpdir()) }
   },
   async 'an incomplete update is not reported as installed'() {
     const { files, asked, end } = await release_server(), zip = zip_of('0.10.0')
@@ -1221,11 +1313,13 @@ const tests = {
     const time = Date.now() - begun
     assert(time > 5000 && time < 12_000, `it ended after ${time} ms`)
   },
-  async 'a held model comes back after a crash, without a job'() {
+  async 'a held model comes back with the next job, or in a new service without a job'() {
     const app = await holder()
     // Its worker ends after the answer.
     await new Client(program).transcribe(wav, { ...fields, language: 'last' })
-    await until('the card is used again', () => events('ready').filter(({ device }) => device.device === 'vulkan').length === 2)
+    await until('the app sees that no model is loaded', () => app.devices.at(-1) === 'null')
+    await new Client(program).transcribe(wav, fields)
+    await until('the app sees the card again', () => app.devices.at(-1) === 'vulkan')
     app.devices.push('the service ends')
     const { pid } = running()
     await crash()

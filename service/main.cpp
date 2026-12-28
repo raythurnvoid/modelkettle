@@ -42,10 +42,10 @@ std::string read_wav(const std::string& file) {
   throw std::invalid_argument("Send 16 kHz mono PCM16 WAV.");
 }
 
-// `param` is the form field that is wrong.
-void fail(httplib::Response& response, int status, const std::string& message, const std::string& param = {}) {
+// `param` is the form field that is wrong. `code` is the reason for a program, see Answer.
+void fail(httplib::Response& response, int status, const std::string& message, const std::string& param = {}, const std::string& code = {}) {
   response.status = status;
-  response.set_content("{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + "}}", "application/json");
+  response.set_content("{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + (code.empty() ? "" : ",\"code\":" + quote(code)) + "}}", "application/json");
 }
 
 // The name of a device for an app.
@@ -103,9 +103,14 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   std::atomic<std::chrono::steady_clock::time_point> last_job = std::chrono::steady_clock::now();
   // A newer version has the address, and this service ends after its last job.
   std::atomic<bool> replaced = false;
-  // `connect` prefers a version with this mark unless it failed a later check.
+  // `connect` prefers a version with the mark `works` unless it failed a later check, and leaves out a `pending` one.
   const auto note_good_job = [&] {
-    if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) std::ofstream{works};
+    if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) {
+      // This mark goes first, so a version never has both. When Windows refuses it now, the next job does it.
+      std::error_code error;
+      std::filesystem::remove(self.parent_path() / "pending", error);
+      if (!error) std::ofstream{works};
+    }
   };
 
   const auto key = random_hex(32), proof_key = random_hex(32), bearer = "Bearer " + key;
@@ -129,12 +134,14 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     auto place = std::shared_ptr<void>(nullptr, [&](void*) { --holds; });
     if (++holds > 32) return fail(response, 429, "Too many apps hold a model.");
     Answer answer;
-    auto model = models.hold(request.get_param_value("model"), answer);
+    auto model = models.hold(request.get_param_value("model"), request.has_param("device") ? request.get_param_value("device") : "gpu", answer);
     if (!model) return fail(response, answer.status, answer.text, answer.param);
     // Before each call the library looks if the app is still there and if the service ends.
     response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
+      const auto failure = model->failure();
       const auto device = device_name(model->device());
-      const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (model->card_starts() ? ",\"card_starts\":true" : "") + "}\n";
+      const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (failure.text.empty() ? "" : ",\"error\":" + quote(failure.text)) +
+          (failure.code.empty() ? "" : ",\"code\":" + quote(failure.code)) + "}\n";
       if (line != last) return sink.write((last = line).data(), line.size());
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       return true;
@@ -142,7 +149,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     // A setting is never ignored in silence.
-    static const std::set<std::string> known{"model", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords", "hotwords_mode", "repair"};
+    static const std::set<std::string> known{"model", "device", "language", "response_format", "timestamp_granularities[]", "priority", "transcript_mode", "hotwords", "hotwords_mode", "repair"};
     for (const auto& [name, value] : request.form.fields)
       if (!known.contains(name) || request.form.get_field_count(name) > 1) return fail(response, 400, "This version does not know this field, or it comes two times.", name);
     if (request.form.files.size() != 1) return fail(response, 400, "The form must have one file.", "file");
@@ -187,8 +194,8 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     });
     if (++jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
     const auto language = job.language;
-    const auto answer = models.run(field("model", ""), std::move(job), request.is_connection_closed);
-    if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param);
+    const auto answer = models.run(field("model", ""), field("device", "gpu"), std::move(job), request.is_connection_closed);
+    if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param, answer.code);
     note_good_job();
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
@@ -198,31 +205,32 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
-  bool slower = false;
+  bool later = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
-    const auto speed = [](const std::string& device) { return device == "cuda" ? 2 : device == "vulkan" || device == "metal" ? 1 : 0; };
+    const auto there = device_name(args[i + 1]), device = std::string(there == "cpu" ? "cpu" : "gpu");
     Answer answer;
-    const auto model = models.hold(args[i], answer);
-    while (model && model->device().empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto model = models.hold(args[i], device, answer);
+    while (model && model->device().empty() && model->failure().text.empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     // Else nobody could end this one while it waits, and it has the lock.
     if (exit_code(older)) throw std::runtime_error("The older service is gone.");
     Request silence;
     silence.pcm.resize(32'000);
-    if (model) answer = models.run(args[i], std::move(silence), [] { return false; });
+    if (model && (answer = model->failure()).text.empty()) answer = models.run(args[i], device, silence, [] { return false; });
+    // The card has no room next to the older one. So the processor shows that this version works.
+    if (answer.code == "card_full") {
+      later = true;
+      answer = models.run(args[i], "cpu", silence, [] { return false; });
+    }
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
-    const int here = speed(device_name(answer.device)), there = speed(device_name(args[i + 1]));
-    if (!here && there && !model->full()) throw std::runtime_error("The card does not work with this version.");
-    if (here < there) slower = true;
+    if (there == "cuda" && device_name(answer.device) == "vulkan") later = true;
   }
-  if (older) {
-    note_good_job();
-    std::filesystem::remove(self.parent_path() / "pending");
-  }
+  // Without a model of the older one there was no test. Then the first good job of an app counts.
+  if (args.size() > 4) note_good_job();
   // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
-  if (slower) return slower_now;
+  if (later) return try_later;
 
   offer(self);
-  const auto line = "{\"contract\":\"0.3\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
+  const auto line = "{\"contract\":\"0.4\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n";
   write_address(line);
   std::thread end([&] {

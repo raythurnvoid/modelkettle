@@ -1,6 +1,6 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.3. Speech to text, on Windows. Not ready for real
+**One loaded AI model for all apps on a computer.** Draft 0.4. Speech to text, on Windows. Not ready for real
 use: no real app uses it yet, only our own small test apps.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
@@ -59,11 +59,11 @@ A *job* is one piece of sound to turn into text.
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
-| When the card is full, missing or broken, the same job runs on the processor (CPU). Later jobs use the card again | **works**. After one failure the card starts again at once, later after 30 seconds, 1, 2, 4 … minutes |
+| The app chooses the graphics card or the processor (CPU) for each model. The service never changes it. When the card is missing, full or broken, the app gets a fixed reason and decides | **works** |
 | An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | One program for all apps at a fixed path. One app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
-| A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that is no good is never used | **works** (Windows) |
+| A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that fails this test is not used | **works** (Windows) |
 | A damaged copy or a service that hangs is replaced | **works** (Windows) |
 | **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | **works** (Windows). Tested with the real update from 0.3.0 to 0.3.1, with the command |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
@@ -90,8 +90,7 @@ The example runs `modelkettle.exe connect`. That installs the program: it copies
 and starts it. A double-click in the unpacked folder does not install it. It only looks for an update, and that fails there.
 
 Each line ends with the start of the text of your sound. The first line takes about 3 seconds, because the model loads.
-The very first time on a computer the card can need some minutes, and the lines say `cpu` until then. Some later lines
-of a real run:
+The very first time on a computer the card can need some minutes. Some later lines of a real run:
 
 ```
 terminal 2 | http://127.0.0.1:51768  425 ms on vulkan  |  card: 635 MiB in 1 loaded model(s)  |  …
@@ -149,7 +148,7 @@ An app that must answer fast after hours without a job, such as a dictation app,
 until the app ends or stops it:
 
 ```js
-client.hold(model, { onDevice: (device) => console.log(device ?? 'the model starts') }).catch(showError)
+client.hold(model, { onDevice: (device, error, code) => console.log(device ?? error ?? 'the model loads') }).catch(showError)
 ```
 
 What the client does for you:
@@ -157,8 +156,10 @@ What the client does for you:
 1. It runs `modelkettle connect`. That prints the address and two keys.
 2. Before each job it checks that the program at this address is still the service, and it sends the job over the same
    connection. Without this, another program could get the sound.
-3. When the service is gone, it connects again and sends the sound again. After two lost connections with the same sound
-   it gives an error.
+3. When the service is gone, it connects again and sends the sound again. When the model ends in a job, it sends the sound
+   once more. After two such failures with the same sound it gives an error.
+4. When the card does not load the model, it gives an error with `code`: `no_card`, `card_full` or `card_failed`. Your app
+   decides. It can send the job again with `device: 'cpu'`.
 
 What your app still does: it keeps the sound until it has the text. It tells the user when `transcribe` gives an error,
 and when a `live` text is not there after 10 seconds.
@@ -171,8 +172,8 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
 ## How it works
 
 - **Two processes.** The *front* answers at the web address and decides which job runs next. It touches no graphics
-  card. The *worker* holds the loaded model. When the card or its driver breaks, only the worker ends, and the same job
-  runs again on the processor.
+  card. The *worker* holds the loaded model. When the card or its driver breaks, only the worker ends. The app gets an
+  error, and the next job loads the model again.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits.
 - **Vulkan for all cards, CUDA for some.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. It comes with the
@@ -214,8 +215,6 @@ December 2026:
 | Card memory with one, two and ten apps | See [What it saves](#what-it-saves) |
 | Two apps start at the same moment, then the first one is closed | One loaded model, and the other app got all its texts, in 25 of 25 rounds |
 | A dictation while another app works | See [Limits](#limits) |
-| The worker ends in the middle of a job, at 10 different moments | 10 of 10 jobs got the same text from the processor |
-| The card is full before the model loads | The processor gave the text of 10 s of sound after 2 to 3 s (2 runs). The card was used again about 31 s after it had room |
 | The card gets full after the model is loaded | 20 of 20 jobs right, in the middle 136 ms, before 130 ms. The programs that filled the card did no other work |
 | Two apps with two different model files at the same time | 20 of 20 texts right, two loaded models. The second file was the same model with one changed letter in its description |
 | Eight hours of sound for one service, 1,088 pieces one after the other in 6 minutes | All texts right, and the card memory stayed at 630 MiB. **Our limit for the memory that Windows has promised (not RAM) failed:** 67 MiB more at the end, 50 were allowed. In a second run with a look every 5 seconds, the worker did not grow after the first 35 pieces |
@@ -223,7 +222,7 @@ December 2026:
 | Text and word times of 34 pieces of public sound (379 s), compared with our older program without sharing | The same on the card, and the same on the processor. Also after a stopped job and after a job with a word list |
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
-**Tested only with a small made-up model:** an update from a server, a service that hangs.
+**Tested only with a small made-up model:** a service that hangs.
 **Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
 
 ## Build

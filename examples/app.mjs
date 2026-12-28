@@ -28,7 +28,7 @@ for (;;) {
   const send = () => client.transcribe(wav, { model: name, priority: 'live' })
   const { text, service } = await send().catch((error) => {
     // The service does not have the model file yet.
-    if (error.status !== 409) throw error
+    if (error.status !== 409 || error.param !== 'model') throw error
     shareModel(model, name)
     return send()
   })
