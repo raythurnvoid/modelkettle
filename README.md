@@ -112,7 +112,8 @@ folder `.modelkettle` in your home folder. The example also leaves folders `mode
 
 Copy [examples/client.mjs](examples/client.mjs) into a Node app, or write the same in your language. The
 [contract](docs/contract.md) has all rules. The program is at `.modelkettle/modelkettle.exe` in the user's home folder, the same
-one for all apps. One app gets it once. Other apps can use it when present. No app ships a copy.
+one for all apps. One app gets it once: it downloads the ZIP of a release or brings it in its installer. Other apps use it
+when it is there.
 
 ```js
 import { readFile } from 'node:fs/promises'
