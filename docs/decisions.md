@@ -602,7 +602,7 @@ sounds like it. So an app sends the names that can come, not a dictionary.
 **Added in 0.2:** the checked spotter as a second way (`hotwords_mode=checked`). A dictation app already works with it.
 It uses the word times, so our correction of them next to a long pause ([decision
 1](#1-build-our-own-small-service-for-speech-only)) can change a text here. In the names test it changed none (28 December
-2026, Vulkan, 87 clips, the engine before and after the correction). The simple way stays the default.
+2026, Vulkan, 87 clips of read text, the engine before and after the correction). The simple way stays the default.
 
 **The names test again, on the second laptop** (25 December, RTX 2060, the final program of this version,
 one run with CUDA and one with Vulkan). Both gave the same counts:
