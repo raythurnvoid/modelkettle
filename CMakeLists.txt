@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(modelkettle VERSION 0.3.1 LANGUAGES C CXX)
+project(modelkettle VERSION 0.4.0 LANGUAGES C CXX)
 # scripts/build.mjs runs all steps. By hand: cmake -B <build> -G Ninja -DCMAKE_BUILD_TYPE=Release
 # -DCMAKE_INSTALL_PREFIX=<folder>, then --build, ctest and --install.
 
