@@ -63,6 +63,17 @@ our patch gets small. We have not asked the owner of CrispASR anything.
 Today we build an older copy of CrispASR with extra parts for Kiita. Our word list does not need them ([decision
 12](#12-word-lists-the-simple-way)). So later we may be able to follow the main version.
 
+**Our patch also corrects word times next to a long pause.** The model gives each word a score for every 80 ms. In a long
+pause, silent or with noise, the scores can be 10 times as far apart as in speech and mean nothing. So a word could get a
+time up to 21 s wrong. The original model code has the same error. With our patch, such a part of the pause gets a word
+only when the words do not fit without it. The text stays the same, except with `hotwords_mode=checked` ([decision
+12](#12-word-lists-the-simple-way)): that way uses the word times to check a name.
+
+The limit is a standard deviation of 60, measured with Kiita Nano only. Inside normal words we saw at most 41 (28 December
+2026: about 33,000 parts of 80 ms, 14 languages, also clipped and noisy speech), in pauses up to 709. Only words with very
+quiet parts (-70 dBFS or less) went over it. The model does not write most of them, and the others got no worse times than
+before.
+
 **Or no service at all:** each app unloads its own copy after some minutes without work. That frees the card for the
 rest of the day, as the service does too. It saves nothing while both apps work, and the first dictation after a break
 waits 1.3 to 3 s for the model, or uses the processor. **For two apps this is the cheapest way.**
@@ -588,8 +599,10 @@ sounds like it. So an app sends the names that can come, not a dictionary.
 
 **What would change it:** a test with real names of users where the spotter finds clearly more.
 
-**Added in 0.2:** the checked spotter as a second way (`hotwords_mode=checked`). A dictation app already works with it,
-and its texts must not change when it moves to the service. The simple way stays the default.
+**Added in 0.2:** the checked spotter as a second way (`hotwords_mode=checked`). A dictation app already works with it.
+It uses the word times, so our correction of them next to a long pause ([decision
+1](#1-build-our-own-small-service-for-speech-only)) can change a text here. In the names test it changed none (28 December
+2026, Vulkan, 87 clips, the engine before and after the correction). The simple way stays the default.
 
 **The names test again, on the second laptop** (25 December, RTX 2060, the final program of this version,
 one run with CUDA and one with Vulkan). Both gave the same counts:

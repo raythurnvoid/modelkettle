@@ -44,6 +44,13 @@ if(BUILD_TESTING)
   add_test(NAME engine COMMAND engine-tests)
   set_tests_properties(engine PROPERTIES TIMEOUT 60)
 
+  add_executable(align-tests tests/align_tests.cpp)
+  target_link_libraries(align-tests PRIVATE crispasr-model)
+  if(MSVC)
+    target_compile_options(align-tests PRIVATE /EHsc /utf-8 /W4)
+  endif()
+  add_test(NAME align COMMAND align-tests)
+
   # The real front with the fake worker, in two versions. It ends after 6 seconds without a job.
   add_front(modelkettle-fake 0.1.0 modelkettle-test-repair tests/fake_worker.cpp)
   add_front(modelkettle-fake-next 0.10.0 modelkettle-test-repair tests/fake_worker.cpp)

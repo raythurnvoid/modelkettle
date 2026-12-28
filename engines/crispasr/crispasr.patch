@@ -1,8 +1,8 @@
 diff --git a/src/align.cpp b/src/align.cpp
-index 8ff928b..35dd94d 100644
+index 8ff928b..3d268a7 100644
 --- a/src/align.cpp
 +++ b/src/align.cpp
-@@ -710,11 +710,7 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T,
+@@ -710,11 +710,15 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T,
      for (int t = 0; t < T; t++) {
          const float* src = logits + (size_t)t * V;
 -        const float mx = *std::max_element(src, src + V);
@@ -11,9 +11,17 @@ index 8ff928b..35dd94d 100644
 -            s += std::exp((double)src[i] - mx);
 -        const double ls = mx + std::log(s);
 +        // No softmax: its sum is the same for all labels of a frame, so the best path does not change.
++        // The scores of a frame have a standard deviation of about 25 in words, at most about 40. In a long pause it can be
++        // over 200, and the scores mean nothing. Such a frame gets a label only when the labels do not fit without it.
++        double sum = 0, squares = 0;
++        for (int v = 0; v < V; v++) {
++            sum += src[v];
++            squares += (double)src[v] * src[v];
++        }
++        const bool pause = squares / V - sum / V * (sum / V) > 60.0 * 60.0;
          for (int k = 0; k < C; k++)
 -            lp[(size_t)t * C + k] = (double)src[cols[k]] - ls;
-+            lp[(size_t)t * C + k] = (double)src[cols[k]];
++            lp[(size_t)t * C + k] = src[cols[k]] - (pause && cols[k] != blank_id ? 1e6 : 0);
      }
  
 diff --git a/src/cohere_v2.cpp b/src/cohere_v2.cpp
