@@ -632,6 +632,19 @@ const tests = {
     add_version('0.11.0')
     assert.equal(JSON.parse(await connect()).version, '0.10.0')
   },
+  async 'a newer version does not cut a load of the older one'() {
+    const { pid } = JSON.parse(await connect())
+    fs.writeFileSync(path.join(versions, '0.1.0/behaves'), 'late')
+    const end = new AbortController()
+    new Client(program).hold(model.name, { signal: end.signal }).catch(() => {})
+    // It loads nothing before it takes over, so it is faster than this load.
+    add_version('0.2.0')
+    await until('the newer version has the address', () => version_now() === '0.2.0')
+    assert.equal(events('ready').length, 0, 'the older version still loads')
+    await service_ends(pid)
+    assert.equal(events('ready').length, 1, 'the older version ends after its load')
+    end.abort()
+  },
   async 'a newer version takes over also when its card starts late or another model cannot start'() {
     const app = await holder(), end = new AbortController(), dead = add_model('dead.gguf', 'two')
     new Client(program).hold(dead.name, { signal: end.signal }).catch(() => {})

@@ -81,6 +81,13 @@ std::string Models::loaded() {
   return all;
 }
 
+bool Models::loads() {
+  const std::lock_guard lock(mutex_);
+  for (const auto& [key, model] : models_)
+    if (model->engine.device().empty() && model->engine.failure().text.empty()) return true;
+  return false;
+}
+
 void Models::wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough) {
   for (; !enough(); std::this_thread::sleep_for(std::chrono::seconds(1))) {
     // The workers end after the lock is free again.

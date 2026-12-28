@@ -454,8 +454,9 @@ The card times come from 45 pieces each, the processor times from 2. In another 
 - A program that ends in the middle of a job on the card can make the driver fail. On the second laptop (RTX 2060, driver
   555.97) the driver wrote an error 11 ms after we had ended a service in a job. On 25 December 2026 this was 1 of 10
   such ends, and 0 of about 120 ends without a job. So the service ends a worker only after its job, also when it changes
-  its version or when the user removes it. A worker that does not answer in time is still ended in the middle, and so is
-  a service that is not done 5 seconds after the user removes it.
+  its version or when the user removes it. A change of the version also waits until a model that loads is ready. A removal
+  does not wait for a load. A worker that does not answer in time is still ended in the middle, and so is a service that is
+  not done 5 seconds after the user removes it.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
 - A card needs 1,024 MiB of free memory for a start. On the first laptop the program took 500 to 681 MiB. We ask the

@@ -236,7 +236,8 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     Upkeep upkeep{self, line, report};
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
       replaced = replaced || upkeep.look(jobs == 0 && std::chrono::steady_clock::now() >= last_job.load() + a_minute, models.loaded());
-      return replaced && jobs == 0;
+      // The driver of a card can fail when a program ends in the middle of its work, also of a load.
+      return replaced && jobs == 0 && !models.loads();
     });
     server.stop();
   });
