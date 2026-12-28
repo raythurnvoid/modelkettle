@@ -1,7 +1,5 @@
 #pragma once
-#include <cstdint>
 #include <string>
-#include <vector>
 
 // The program that holds the model. It reads jobs from its input and writes one line per job.
 //
@@ -21,13 +19,3 @@
 int run_worker(const std::string& model, const std::string& card, const std::string& processor, int threads);
 // Loads the libraries of the engine. The service calls it once: without one of them it ends at its start, and not in each job.
 void load_engine();
-
-// The card library for CUDA that fits this worker, and its folder in .modelkettle. We do not ship it: an app that has these files
-// shares them (docs/contract.md, part 3).
-struct CardFile {
-  std::string name;
-  std::uintmax_t size;
-  std::string sha256;
-};
-extern const std::string cuda_folder;
-extern const std::vector<CardFile> cuda_files;

@@ -23,19 +23,10 @@
 #include <dlfcn.h>
 #endif
 
-// From llama-b13146-bin-win-cuda-12.4-x64.zip and cudart-llama-bin-win-cuda-12.4-x64.zip, next to the file in cmake/downloads.cmake.
-const std::string cuda_folder = "cuda/b13146";
-const std::vector<CardFile> cuda_files{
-    {"ggml-cuda.dll", 815'307'776, "a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99"},
-    {"cublas64_12.dll", 100'033'536, "e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c"},
-    {"cublasLt64_12.dll", 473'551'360, "2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f"},
-    {"cudart64_12.dll", 553'984, "d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc"}};
-
 namespace {
 // The program starts with 500 MiB and grows to 680 MiB in the first minute of work. The rest is for the other programs:
 // with a full card the system moves card memory away, and everything gets slow.
-// CUDA grows to 970 MiB with long word lists.
-constexpr std::uint64_t card_memory = 1024ull << 20, cuda_memory = 1536ull << 20;
+constexpr std::uint64_t card_memory = 1024ull << 20;
 constexpr int rate = 16'000;
 
 #ifdef _WIN32
@@ -105,8 +96,7 @@ ggml_backend_dev_t find_card() {
     // On Windows the card libraries tell what this program may use, not what is free.
     const auto nvidia = props.device_id ? nvidia_free(props.device_id) : std::nullopt;
     const auto free = nvidia ? *nvidia : props.memory_free;
-    const bool cuda = std::string(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) == "CUDA";
-    if (free >= (cuda ? cuda_memory : card_memory)) return device;
+    if (free >= card_memory) return device;
     full = "The card has only " + std::to_string(free >> 20) + " MiB of free memory.";
   }
   std::cout << (full.empty() ? "no_card\n" : "card_full\n") << std::flush;

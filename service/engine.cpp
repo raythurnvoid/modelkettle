@@ -5,8 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
-Engine::Engine(std::function<std::vector<std::string>()> worker, bool processor, std::function<void(const std::string&)> report, std::function<void()> broken, std::chrono::milliseconds start)
-    : command_(std::move(worker)), processor_(processor), report_(std::move(report)), broken_(std::move(broken)), start_(start), loop_([this] { loop(); }) {}
+Engine::Engine(std::vector<std::string> worker, bool processor, std::function<void(const std::string&)> report, std::chrono::milliseconds start)
+    : command_(std::move(worker)), processor_(processor), report_(std::move(report)), start_(start), loop_([this] { loop(); }) {}
 
 Engine::~Engine() {
   {
@@ -124,7 +124,7 @@ void Engine::start(Lock& lock) {
   failure_ = {};
   lock.unlock();
   try {
-    worker->process = std::make_unique<Process>(command_());
+    worker->process = std::make_unique<Process>(command_);
     worker->reader = std::thread([this, worker = worker.get()] {
       std::string text;
       char buffer[1 << 14];
@@ -163,7 +163,6 @@ void Engine::failed(Lock& lock, const std::string& when, const std::string& reas
   report_("{\"event\":\"failed\",\"while\":" + quote(when) + ",\"device\":" + quote(worker_->name) + ",\"reason\":" + quote(reason) + "}");
   // They all waited for this start. A job that waits for the end of another one gets a new start.
   if (start) refuse_all(failure_);
-  if (broken_ && failure_.code == "card_failed") broken_();
   end(lock);
 }
 

@@ -25,8 +25,6 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
 | Use all processors | An app that Windows allows only some processors starts a service with the same limit |
-| After a change, wait up to 30 days for the CUDA files of the new version | The old version goes on as long as it runs. After the next start the new one uses Vulkan until an app shares the new files |
-| Delete a CUDA file of this version that no app has any more | It takes up to 1.4 GB, and the service uses it for the other apps. It goes with the next version that needs other files, or with modelkettle |
 | Keep an app with its own copy from connecting while the user removes modelkettle | When such an app connects again and again, `remove` can say after 15 seconds that some files are still in use. The user closes the app and tries again |
 | **Updates** | |
 | Notice that somebody hides a new release, or offers an old one (a date in the signed file) | A person who controls the network can keep a user on the old version. Who has the account with the releases can offer an old one that we signed, above the version of the user |
@@ -47,8 +45,9 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Take sound as 32-bit numbers too | An app with such sound has to round it to 16 bit. That changed a word or a comma in 18 of 530 pieces of very quiet sound, and in 1 of 383 normal ones. It was as often better as worse: in the quiet ones 178 wrong words with 16 bit and 179 without, of 11,241 |
 | Ask a worker without a job to free its model and to end by itself | The service ends it from outside. Windows and the driver clean up: 0 of about 120 such ends had an error of the driver |
+| CUDA for NVIDIA cards | On one of two laptops a dictation of 12 seconds takes 211 ms, and 136 ms with CUDA ([decision 8](decisions.md#8-vulkan-for-every-card)) |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
-| Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The Windows counter "GPU Process Memory, Shared Usage" shows it, `QueryVideoMemoryInfo` does not |
+| Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card)). The Windows counter "GPU Process Memory, Shared Usage" shows it, `QueryVideoMemoryInfo` does not |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |
 | Describe `service.txt`, its lock and the exit codes in the contract | Only our program can be the service. For the apps nothing changes |
 | **Models** | |
@@ -60,7 +59,6 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Jobs** | |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
-| A place where the driver keeps the programs of CUDA | The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver first builds them: 165 s on an RTX 2060, and an app measured up to 5 minutes. Our limit is 10 minutes. The driver keeps these programs, but only up to a size that the user can change |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the app gets the error |
 | A shorter time limit when an app closes its job | When a draft hangs in the card, the next job waits up to 5 seconds, and then until the model is loaded again |
 | A stop inside the longest step of the card, or background pieces of 15 seconds | A dictation can wait 0.1 s next to a piece of 30 s, and longer on a busy computer. When a draft of 25 s was only 50 ms old, the last job came 59 ms later, and 21 ms later with the own program of a dictation app (middle of 40, RTX 2060) |

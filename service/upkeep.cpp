@@ -211,13 +211,6 @@ void Upkeep::clean_up() {
     std::filesystem::remove(folder / "works", error);
     std::filesystem::remove_all(folder, error);
   }
-  // A CUDA file of another build without a second name takes real space: the app that shared it is gone or has newer files.
-  for (const auto& build : std::filesystem::directory_iterator("cuda", error)) {
-    // Behind a link are the files of somebody else.
-    if (build.path() == cuda_folder || build.symlink_status().type() != std::filesystem::file_type::directory) continue;
-    for (const auto& file : std::filesystem::directory_iterator(build, error))
-      if (file.hard_link_count(error) == 1) std::filesystem::remove(file, error);
-    // Only when it is empty.
-    std::filesystem::remove(build, error);
-  }
+  // Apps shared their CUDA files here with versions before 0.4.
+  std::filesystem::remove_all("cuda", error);
 }

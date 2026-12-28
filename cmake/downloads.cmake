@@ -16,8 +16,7 @@ FetchContent_Declare(httplib
   URL_HASH SHA256=46b65a60191ad2ece1b3e15288ee95c10929d22b965a08f8e61dc44a45e2b9b9
   DOWNLOAD_DIR ${DOWNLOADS} DOWNLOAD_NAME httplib.h DOWNLOAD_NO_EXTRACT TRUE)
 
-# GGML: the headers from the source, the libraries from the release of the same version. The CUDA files in
-# engines/crispasr/worker.cpp must be from this version too.
+# GGML: the headers from the source, the libraries from the release of the same version.
 FetchContent_Declare(llama
   URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/ade310008647ae40fd48287d0eab6563c061fc31
   URL_HASH SHA256=5f30a3bacc89e9d87e75a1167edda9a3b9c952b148ef3e37aea95bcdb8c88753

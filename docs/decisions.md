@@ -4,7 +4,7 @@ Each part says what we chose, what else was possible, the proof, what it costs, 
 links were read on 23 December 2026. "Measured" means on one laptop: Windows 11, Intel i9-14900HX, NVIDIA RTX 4060
 Laptop (8 GB), driver 621.24. Other computers can be different. "Estimate" means nobody measured it.
 
-**Words.** *Card*: graphics card. *CUDA* and *Vulkan*: two ways to use it, CUDA only for NVIDIA. *Piece*: up to 30
+**Words.** *Card*: graphics card. *Vulkan* and *CUDA*: two ways to use it, CUDA only for NVIDIA. *Piece*: up to 30
 seconds of sound, one job. *Front* and *worker*: see part 3. *Render*: a program that draws 3D pictures and fills the
 card.
 
@@ -23,7 +23,7 @@ build it as an open project for many apps: ten apps on one service took 630 MiB,
 | 5 | [One command finds it, a proof makes it safe](#5-one-command-finds-it-a-proof-makes-it-safe) |
 | 6 | [A model is a file with a SHA-256](#6-a-model-is-a-file-with-a-sha-256) |
 | 7 | [Three priorities, and a stop inside a piece](#7-three-priorities-and-a-stop-inside-a-piece) |
-| 8 | [Vulkan for every card, CUDA as the exception](#8-vulkan-for-every-card-cuda-as-the-exception) |
+| 8 | [Vulkan for every card](#8-vulkan-for-every-card) |
 | 9 | [The app chooses the device](#9-the-app-chooses-the-device) |
 | 10 | [One program for all apps and a safe switch after an update](#10-one-program-for-all-apps-and-a-safe-switch-after-an-update) |
 | 11 | [Apache-2.0](#11-apache-20) |
@@ -322,18 +322,25 @@ times. So after two stops only `live` can stop a job.
 **What would change it:** a computer where the shared model is clearly later than an own copy. A dictation app should
 keep its own copy there.
 
-## 8. Vulkan for every card, CUDA as the exception
+## 8. Vulkan for every card
 
-**Chosen:** Vulkan comes with the program and runs on every card. An NVIDIA card uses CUDA, but only when an app on this
-computer already has the CUDA files and [shares them](contract.md#share-your-cuda-files). The service never downloads
-them.
+**Chosen:** only Vulkan. It comes with the program and runs on NVIDIA, AMD and Intel cards. There is one way, less code, and
+nothing to switch.
+
+**Until 0.3 an NVIDIA card used CUDA** when an app on this computer shared its CUDA files with the service. This is gone:
+
+- The same card worked in two ways on two computers. In the names test of [decision 12](#12-word-lists-the-simple-way) 322
+  of 326 texts were the same with both. The others differed only in capital letters or a comma.
+- The service had to find, check and remove 1.39 GB of files, and each app had to share them.
+- The files fit only one version of GGML. With a new one, each app has to bring new files.
+- The first start takes longer when the driver builds its programs: 165 s with CUDA, 33 s with Vulkan (one start each, RTX
+  2060).
 
 **Else:**
 
-- Only Vulkan. It is the simplest way, and it was our first choice. But a dictation app that uses CUDA today would get
-  slower on some cards (first table).
-- CUDA on every NVIDIA card. It needs 1.39 GB of files on the disk (a download of 769 MB) with NVIDIA's own license
-  terms. It does nothing for AMD and Intel cards, so we need Vulkan in any case.
+- CUDA when an app shares the files, as before. It is faster on some cards (first table).
+- CUDA on every NVIDIA card. It needs 1.39 GB of files on the disk (a download of 769 MB). It does nothing for AMD and Intel
+  cards, so we need Vulkan in any case.
 
 **Proof (measured).** A second laptop: Windows 11, AMD Ryzen 9 4900H, NVIDIA RTX 2060 (6 GB), driver 555.97, 25 December
 2026. 48 public clips, 215 jobs for each program, in turns. The computer was quiet (processor under 31% in all samples,
@@ -397,40 +404,13 @@ made-up one could test it. If one comes, the jobs still get done: 0.9 to 2.4 s f
 for a start on the card (2,000 MiB in place of 1,024). No start with that much was slow. But then the card
 refuses the model more often.
 
-**The rules for the CUDA files.** An app gives the service a second name for each of its files, so they take no more space.
-The service uses them when all four are there with the right size. It does not read 1.39 GB for a SHA-256 at each start
-(1.6 to 2.3 s). Only when CUDA does not start, it does that, once in each run, and removes a wrong file. Then
-the next job uses Vulkan. Wrong bytes that still start are possible, but the app checked the SHA-256 before it made the
-second name, and no app writes into these files.
-
-**Costs:**
-
-- The same card works in two ways on two computers. In the names test of [decision
-  12](#12-word-lists-the-simple-way) 322 of 326 texts were the same with both. The others differed only in capital letters
-  or a comma.
-- The first start takes longer. The CUDA files have ready programs only for RTX 30 and RTX 40. For other cards the driver
-  builds them first: 165 s with CUDA, 33 s with Vulkan (one start each, RTX 2060). No text comes in this time.
-  When another app had used the same files on this computer before, it was 5 s.
-- The files fit only one version of GGML. After a change of that version NVIDIA cards use Vulkan until the apps bring new
-  files.
-- A computer without such an app has the slow answers of Vulkan.
+**Costs:** on some cards a dictation is slower than with CUDA. On the RTX 2060 the middle was 211 ms and not 136 ms for 12 s
+of sound.
 
 **Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory.
 
-**Sharing the files is chosen now.** An app can share its CUDA files, also an app for other people. Each app decides this
-for itself.
-
-**Still open: may two programs use one set of NVIDIA's files?** Part 1.1.2 of its
-[terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5, read on 25 December 2026) says: "The distributable
-portions of the SDK shall only be accessed by your application." Read word for word, this speaks against two programs that
-use one set of files. We are not lawyers, and nobody asked NVIDIA yet. There are three ways out:
-
-1. Ask NVIDIA. The address is in part 2.5 of the terms.
-2. The service gets its own set of the files. This costs 1.39 GB more on the disk, and a download of 769 MB.
-3. Only Vulkan. This costs the time in the first table.
-
-**What would change it:** slow starts with the switch. A CUDA library that is small enough to ship and has ready programs
-for the usual cards. Or a card where CUDA gives wrong text or is slower than Vulkan.
+**What would change it:** Vulkan is clearly slower than CUDA on a desktop card, or has slow starts there with the switch. The
+removal of CUDA is one commit, so it can come back alone.
 
 ## 9. The app chooses the device
 
@@ -478,10 +458,9 @@ The card times come from 45 pieces each, the processor times from 2. In another 
   a service that is not done 5 seconds after the user removes it.
 - A sleep of the computer is no failure of the card: the time limits of a job count at most 1 second between two looks
   at the clock.
-- A card needs 1,024 MiB of free memory for a start with Vulkan, and 1,536 MiB with CUDA. On the first laptop the
-  program took 500 to 681 MiB with Vulkan. On the second one it took 895 to 967 MiB with CUDA, in three runs of the
-  names test with lists of 1,000 words. We ask the NVIDIA driver for the free memory, because on Windows the card
-  libraries tell what the program may use, not what is free (7,106 against 3,613 MiB).
+- A card needs 1,024 MiB of free memory for a start. On the first laptop the program took 500 to 681 MiB. We ask the
+  NVIDIA driver for the free memory, because on Windows the card libraries tell what the program may use, not what is
+  free (7,106 against 3,613 MiB).
 
 **Graphics units inside a processor** are left out today. The one in this laptop gives the same text. On a busy computer
 it is 1.8 to 2.9 times faster than the processor, on a free one it is slower for short sound. We must first test that it
@@ -556,8 +535,8 @@ like. With GPL or AGPL a closed app could probably still ship it as a separate p
 that some companies avoid these licenses, and then the sharing fails.
 
 **Parts of others:** GGML, CrispASR and cpp-httplib are MIT. The Kiita parts in CrispASR say Apache-2.0 in one file and
-MIT in another. We ship both texts. The model itself is Apache-2.0 and is not part of this program. NVIDIA's CUDA files
-have their own terms and never come with this repo. We are not lawyers.
+MIT in another. We ship both texts. The model itself is Apache-2.0 and is not part of this program. We are not
+lawyers.
 
 **What would change it:** a part that we need with another license.
 

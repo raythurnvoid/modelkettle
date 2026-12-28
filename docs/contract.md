@@ -72,7 +72,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   start, it takes the next one. When the copy of its own version does not start and has a damaged or missing file, it
   makes a new copy. The program at the fixed path is the one that started last. (`MODELKETTLE_HOME` names another folder
   for a separate service, for example in tests. Use the full path of an empty folder that only this user can change.
-  `remove` deletes `hub`, `versions` and `cuda` in it.)
+  `remove` deletes `hub`, `versions` and `cuda` in it. Only versions before 0.4 used `cuda`.)
 - When an older service runs, your app gets that one at first. `version` says which one it is. A version the user
   already installed can take over after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
@@ -142,37 +142,6 @@ When your app ends or crashes, the system closes the connection. After the last 
 - Turn off the time limit of your web library for this one. (`fetch` in Node ends it after 5 minutes.)
 - To free the memory, close the connection.
 
-### Share your CUDA files
-
-**Only for an app that already has these four files on the computer,** from the release `b13146` of llama.cpp (Windows,
-CUDA 12.4). All other apps do nothing: each card works without them. With them the service uses CUDA on an NVIDIA card,
-which can be faster ([decision 8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). The service never
-downloads them, because they take 1.39 GB.
-
-| File in `.modelkettle/cuda/b13146/` | Bytes | SHA-256 |
-|---|---|---|
-| `ggml-cuda.dll` | 815,307,776 | `a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99` |
-| `cublas64_12.dll` | 100,033,536 | `e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c` |
-| `cublasLt64_12.dll` | 473,551,360 | `2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f` |
-| `cudart64_12.dll` | 553,984 | `d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc` |
-
-- When your app starts, before `connect`: for each name that is missing there, check the SHA-256 of your own file, then
-  make a hard link to it under this name. When the name is there by now, another app was faster. When all four names are
-  there, do nothing.
-- First try the link under another name, and delete it again. When Windows refuses it, for example because the folder is
-  on another drive, stop: do not copy the files. Without this try, your app reads 1.39 GB at each start for nothing.
-- When one of your files is missing or wrong, share none and go on with `connect`.
-- **Never write into one of these files.** For an update, put a new file in the place of the old one. Delete only the
-  names in the folder of your own app, never those in `.modelkettle`. You can do both while the service uses the files.
-- The service looks for the files each time it loads the model. It uses them only when all four are there. It removes a
-  file with a wrong size, and one with a wrong SHA-256 after CUDA did not start.
-- The files fit only this build of the service. A later version can name other ones.
-- **Each app decides for itself if it shares its files, also an app for other people.** Three of the files belong to
-  NVIDIA. Part 1.1.2 of its [terms](https://docs.nvidia.com/cuda/eula/index.html) (version 13.5) says: "The distributable
-  portions of the SDK shall only be accessed by your application." Read word for word, this speaks against two programs
-  that use one set of files. We are not lawyers, and nobody asked NVIDIA yet ([decision
-  8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). When no app shares the files, the service uses Vulkan.
-
 ## 4. Speech to text
 
 `POST /v1/audio/transcriptions`, the same form as the OpenAI route. **Open one new connection for each job: the proof
@@ -203,7 +172,7 @@ changes nothing for other jobs.
  "service":{"device":"vulkan","suspect":false,"run_ms":84}}
 ```
 
-`duration`, `start` and `end` are in seconds. `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you
+`duration`, `start` and `end` are in seconds. `device` is `vulkan`, `metal` or `cpu`. `language` is the one you
 asked for, or `auto`. `suspect` true means that the text can be wrong or empty, also when someone spoke. Then
 `suspect_reason` says why: `repeats` (the text repeats itself) or `no_end` (the model did not stop by itself, so the end
 can be missing). `run_ms` is how long the job ran, without the time it waited. When it was
@@ -233,15 +202,14 @@ stopped, only the last run counts.
 **The app chooses where the model runs, with `device`.** The service loads it there and nowhere else. It never changes the
 device, and it never does a failed job again. The app gets the error and decides.
 
-`gpu` is the first graphics card with room. A graphics unit inside the processor is left out. An NVIDIA card uses CUDA when
-the four files are there at the moment of the load (part 3), else Vulkan. All other cards use Vulkan.
+`gpu` is the first graphics card with room. A graphics unit inside the processor is left out. All cards use Vulkan.
 
 When the card does not load the model, all jobs that wait for it get 409 with `param` `device` and one of these:
 
 | `code` | Meaning |
 |---|---|
 | `no_card` | The service found no graphics card that it can use |
-| `card_full` | There is a card, but it has less than 1,024 MiB of free memory (1,536 MiB with CUDA) |
+| `card_full` | There is a card, but it has less than 1,024 MiB of free memory |
 | `card_failed` | There is a card, but the model did not load on it: an error of the driver, a crash, or no end after 10 minutes |
 
 ```json
@@ -310,27 +278,27 @@ as always when the service is gone, and finds the loaded model.
   a week later: the reason can be gone.
 - When no model is loaded, there is nothing to test, and the new version takes over. Until its first good job, the older
   version starts first after a restart.
-- When the card has no room for two copies, or the new version needs CUDA files that no app has shared yet, the old one goes
-  on too. Without room, the new one does its test job on the processor. It tries again a day later. A restart can use it
+- When the card has no room for two copies, the old one goes on too. The new one does its test job on the processor. It tries again a day later. A restart can use it
   sooner.
 
 The user removes "modelkettle" in the Windows list of installed apps. The service ends after the jobs that it has, or after
 5 seconds, and the folder `.modelkettle` is deleted. The model files in the Hugging Face folder stay. Your app does not
 remove it when it is removed itself: other apps can use it. It only deletes its own names in `.modelkettle/hub` (part 3).
 
-The service keeps the current version and the best previous one for a restart. A download still waiting for its
-tests cannot replace that backup. The service also deletes CUDA files of other builds when
-no app has them any more.
+The service keeps the current version and the best previous one for a restart. A download still waiting for its tests
+cannot replace that backup. The service also deletes the folder `cuda` of versions before 0.4. The files in the folders
+of the apps stay.
 
 ## 8. Versions
 
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.
 
-**New in 0.4:** the app chooses the `device`, and the service never changes it. Before, the processor did a job when the card
-could not. New are the `code` of an error and `error` in a held connection. `card_starts` is gone. This breaks what 0.3
-promised, but no app used 0.3 yet, so the folder keeps its name. An app that needs 0.4 checks `contract` (part 1). A 0.3
-service refuses a job with `device`, but not a held connection with it.
+**New in 0.4:** the app chooses the `device`, and the service never changes it. Before, the processor did a job when the
+card could not. New are the `code` of an error and `error` in a held connection. `card_starts` is gone. This breaks what 0.3
+promised, but no app used 0.3 yet, so the folder keeps its name. NVIDIA cards use Vulkan too: apps do not share CUDA files
+any more. An app that needs 0.4 checks `contract` (part 1). A 0.3 service refuses a job with `device`, but not a held
+connection with it.
 
 **New in 0.3:** one program for all apps at a fixed path, and a newer version that takes over while apps hold a model. An app
 that knows only 0.2 goes on without a change.

@@ -207,7 +207,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   // The older service goes on until this one has loaded its models and done a job with each of them.
   bool later = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
-    const auto there = device_name(args[i + 1]), device = std::string(there == "cpu" ? "cpu" : "gpu");
+    const std::string device = device_name(args[i + 1]) == "cpu" ? "cpu" : "gpu";
     Answer answer;
     const auto model = models.hold(args[i], device, answer);
     while (model && model->device().empty() && model->failure().text.empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -222,11 +222,10 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
       answer = models.run(args[i], "cpu", silence, [] { return false; });
     }
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
-    if (there == "cuda" && device_name(answer.device) == "vulkan") later = true;
   }
   // Without a model of the older one there was no test. Then the first good job of an app counts.
   if (args.size() > 4) note_good_job();
-  // It has no room next to the old one, or no CUDA files. So it waits for the next start of the service.
+  // It has no room next to the old one. So it waits for the next start of the service.
   if (later) return try_later;
 
   offer(self);

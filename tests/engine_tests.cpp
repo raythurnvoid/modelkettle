@@ -22,9 +22,7 @@ void check(bool ok, const char* what) {
   std::cerr << "FAIL " << what << "\n" << reports << std::endl;
   std::_Exit(1);
 }
-std::function<std::vector<std::string>()> worker(const char* kind) {
-  return [=] { return std::vector<std::string>{self, "model", kind}; };
-}
+std::vector<std::string> worker(const char* kind) { return {self, "model", kind}; }
 void report(const std::string& line) {
   const std::lock_guard lock(report_mutex);
   reports += line + "\n";
@@ -106,9 +104,9 @@ void many_stops() {
 }
 
 void no_start() {
-  std::atomic<int> failures = 0, checks = 0;
+  std::atomic<int> failures = 0;
   const auto count = [&](const std::string& line) { report(line), failures += line.find("failed") != std::string::npos; };
-  Engine broken(worker("broken late"), false, count, [&] { ++checks; });
+  Engine broken(worker("broken late"), false, count);
   std::vector<std::thread> jobs;
   for (int i = 0; i < 3; ++i)
     jobs.emplace_back([&] {
@@ -119,12 +117,12 @@ void no_start() {
   check(broken.failure().code == "card_failed" && broken.device().empty(), "the reason stays until the next start");
   std::this_thread::sleep_for(4s);
   check(failures == 1, "nothing starts again without a job");
-  check(ask(broken, "en").status == 409 && failures == 2 && checks == 2, "the next job tries it again, and a bad start is told");
+  check(ask(broken, "en").status == 409 && failures == 2, "the next job tries it again");
   check(reports.find("\"reason\":\"It is broken.\"") != std::string::npos, "the log tells why a worker did not start");
   broken.load();
   check(broken.failure().text.empty(), "who loads it again does not get the old reason");
-  Engine none(worker("none"), false, report, [&] { ++checks; }), full(worker("full"), false, report, [&] { ++checks; });
-  check(ask(none, "en").code == "no_card" && ask(full, "en").code == "card_full" && checks == 2, "a missing and a full card have their own reasons");
+  Engine none(worker("none"), false, report), full(worker("full"), false, report);
+  check(ask(none, "en").code == "no_card" && ask(full, "en").code == "card_full", "a missing and a full card have their own reasons");
 }
 
 void hold_in_a_failure() {
@@ -198,7 +196,7 @@ void long_repair() {
 
 void slow_processor() {
   // It needs 7 s to start, and has a tenth of 20 s.
-  Engine engine(worker("late"), true, report, {}, 20s);
+  Engine engine(worker("late"), true, report, 20s);
   const auto answer = ask(engine, "en");
   check(answer.status == 409 && answer.param == "device" && answer.code.empty(), "the processor has a shorter time to start");
   Engine good(worker("processor"), true, report);

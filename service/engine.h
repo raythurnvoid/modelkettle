@@ -30,7 +30,7 @@ struct Answer {
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
   std::string suspect;         // why the text can be wrong: "repeats" itself, has "no_end", or empty
-  std::string device;          // what ran it: CUDA, Vulkan, MTL, CPU
+  std::string device;          // what ran it: Vulkan, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
   std::string param;           // the field that is wrong, when the status is 400 or 409
   std::string code;            // why the card did not load the model: no_card, card_full or card_failed
@@ -41,10 +41,9 @@ struct Answer {
 // error. The next job, or the next app that holds the model, loads it again on the same device.
 class Engine {
  public:
-  // `worker` gives its command line for each start. `report` gets one line of JSON for each start and failure. `broken` is
-  // called when a card with room does not start.
-  Engine(std::function<std::vector<std::string>()> worker, bool processor, std::function<void(const std::string&)> report,
-         std::function<void()> broken = {}, std::chrono::milliseconds start = std::chrono::minutes(10));
+  // `worker` is its command line. `report` gets one line of JSON for each start and failure.
+  Engine(std::vector<std::string> worker, bool processor, std::function<void(const std::string&)> report,
+         std::chrono::milliseconds start = std::chrono::minutes(10));
   ~Engine();
   // Waits for the answer. `gone` tells that nobody waits for it anymore; then the job stops.
   Answer run(Request request, const std::function<bool()>& gone);
@@ -87,10 +86,9 @@ class Engine {
   void refuse_all(const Answer& answer);
   Clock::time_point now();
 
-  const std::function<std::vector<std::string>()> command_;
+  const std::vector<std::string> command_;
   const bool processor_;
   const std::function<void(const std::string&)> report_;
-  const std::function<void()> broken_;
   // How long a card can take to start. At the very first start its driver builds its programs, which can take minutes. The
   // processor has a tenth of it.
   const std::chrono::milliseconds start_;

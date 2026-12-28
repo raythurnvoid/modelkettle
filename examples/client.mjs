@@ -70,44 +70,6 @@ export async function install(url, sha256) {
   }
 }
 
-// The CUDA files of part 3 of the contract, with their SHA-256.
-const cudaFiles = {
-  'ggml-cuda.dll': 'a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99',
-  'cublas64_12.dll': 'e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c',
-  'cublasLt64_12.dll': '2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f',
-  'cudart64_12.dll': 'd28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc'
-}
-
-// Gives the service the CUDA files that your app has in `folder`, as second names for the same files. Call it before connect().
-// Without them an NVIDIA card works too, but slower. So after an error, which means that a file is damaged, go on with connect().
-export async function shareCuda(folder, files = cudaFiles) {
-  const place = path.join(home(), 'cuda', 'b13146'), missing = Object.keys(files).filter((name) => !fs.existsSync(path.join(place, name)))
-  if (!missing.length) return
-  fs.mkdirSync(place, { recursive: true })
-  // Is there something to share, and does Windows allow it? Not for another drive. Else each start of the app reads 1.4 GB for nothing.
-  const attempt = path.join(place, 'try-' + randomBytes(8).toString('hex'))
-  try {
-    for (const name of missing) {
-      fs.linkSync(path.join(folder, name), attempt)
-      fs.rmSync(attempt)
-    }
-  } catch {
-    return
-  }
-  for (const name of missing) {
-    const hash = createHash('sha256')
-    for await (const data of fs.createReadStream(path.join(folder, name))) hash.update(data)
-    if (hash.digest('hex') !== files[name]) throw Error(name + ' is not the file of the contract.')
-  }
-  for (const name of missing) {
-    try {
-      fs.linkSync(path.join(folder, name), path.join(place, name))
-    } catch {
-      // Another app was faster.
-    }
-  }
-}
-
 // Gives the service the model file of your app. Call it when a job gives 409 with the param `model`, then send the job again.
 // It makes a second name for the same file, in the folder of the service. `name` is the full name of part 3 of the contract.
 export function shareModel(file, name) {

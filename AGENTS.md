@@ -61,7 +61,5 @@ files.
 - No model files and no card libraries in Git.
 - Keep the license texts of all parts. `NOTICE` lists them. Check the license before you copy code.
 - Every download has a fixed version and a SHA-256.
-- Before you change the version of GGML, tell the apps that share CUDA files. Their files do not fit a new version, and an
-  NVIDIA card uses Vulkan until they bring new ones.
 - Stage files by name. One topic per commit.
 - Do not publish, tag or push without the owner's yes.

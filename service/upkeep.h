@@ -11,7 +11,7 @@
 #define MINUTE_SECONDS 60
 #endif
 constexpr std::chrono::seconds a_day{DAY_SECONDS}, a_minute{MINUTE_SECONDS};
-// The exit code of a newer version that works, but has no room next to the older one, or no CUDA files.
+// The exit code of a newer version that works, but has no room next to the older one.
 constexpr int try_later = 4;
 
 // The values of our releases, from release.cpp. The fake program of the tests has its own.

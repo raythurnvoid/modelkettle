@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { Client, install, shareCuda, shareModel } from '../examples/client.mjs'
+import { Client, install, shareModel } from '../examples/client.mjs'
 import { public_key, update_file } from '../scripts/update.mjs'
 
 const [, , fake, fake_next, only] = process.argv, folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelkettle test-'))
@@ -36,20 +36,6 @@ const add_model = (file, text) => {
   return { place, name }
 }
 const model = add_model('model.gguf', 'one')
-// An app with the CUDA files that the fake worker wants. `share` gives them to the service.
-const cuda = Object.entries({ 'ggml-cuda.dll': 'one', 'cublas64_12.dll': 'two', 'cublasLt64_12.dll': 'three', 'cudart64_12.dll': 'four' })
-const cuda_file = (name) => path.join(home, 'cuda/b13146', name)
-const share = () => {
-  const from = path.join(folder, 'cuda')
-  fs.mkdirSync(from, { recursive: true })
-  for (const [name, text] of cuda) if (!fs.existsSync(path.join(from, name))) fs.writeFileSync(path.join(from, name), text)
-  return shareCuda(from, Object.fromEntries(cuda.map(([name, text]) => [name, sha256(text)])))
-}
-// Puts another file in the place of a right one.
-const put = (name, text) => {
-  fs.rmSync(cuda_file(name))
-  fs.writeFileSync(cuda_file(name), text)
-}
 const events = (event) => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.event === event)
 const until = async (what, done) => {
   for (const end = Date.now() + 15_000; !done(); await sleep(50)) assert(Date.now() < end, what)
@@ -71,7 +57,7 @@ const holder = async (from = program) => {
     await new Client(process.argv[1]).hold(process.argv[2], { onDevice: (device) => console.log(device) })`, from, model.name], { stdio: ['ignore', 'pipe', 'inherit'] })
   const devices = []
   child.stdout.on('data', (data) => devices.push(...String(data).trim().split('\n')))
-  await until('the held model is on the card', () => ['vulkan', 'cuda'].includes(devices.at(-1)))
+  await until('the held model is on the card', () => devices.at(-1) === 'vulkan')
   return { devices, end: () => { child.kill(); return new Promise((resolve) => child.on('exit', resolve)) } }
 }
 // A program that starts with the word `serve` and never answers: Node, with this file in the folder where it works. Not
@@ -221,88 +207,6 @@ const listen_as_fake = async (answer = (_, response) => response.end('{"proof":"
 }
 
 const tests = {
-  async 'an NVIDIA card works with the CUDA files of an app, only when all four are there with the right size'() {
-    // Each time a new service.
-    const device = async (what) => {
-      const { service } = await new Client(program).transcribe(wav, fields)
-      assert.equal(events('ready').length, 1, what)
-      return service.device
-    }
-    assert.equal(await device('no files'), 'vulkan')
-    await crash()
-    await share()
-    assert.equal(await device('all files'), 'cuda')
-    await crash()
-    fs.rmSync(cuda_file('cudart64_12.dll'))
-    // The size is right, the bytes are not. Without a bad start nobody reads them.
-    put('cublas64_12.dll', 'xxx')
-    assert.equal(await device('one is missing'), 'vulkan')
-    await sleep(500)
-    assert.equal(events('removed').length, 0, 'a missing file is no reason to read the others')
-    await crash()
-    fs.rmSync(cuda_file('cublas64_12.dll'))
-    await share()
-    put('cublas64_12.dll', 'longer')
-    assert.equal(await device('one is longer'), 'vulkan')
-    assert(!fs.existsSync(cuda_file('cublas64_12.dll')), 'a file with a wrong size is gone')
-    await crash()
-    await share()
-    put('cublas64_12.dll', 'xxx')
-    assert.equal(await device('an app shared them again'), 'cuda')
-    await assert.rejects(new Client(program).transcribe(wav, { ...fields, language: 'crash' }), { status: 500 })
-    await sleep(500)
-    assert.equal(events('removed').length, 0, 'a crash in a job is no reason to read the files')
-  },
-  async 'an app shares only the right CUDA files, and no copies'() {
-    // Two apps at the same time.
-    await Promise.all([share(), share()])
-    for (const [name] of cuda) assert.equal(fs.statSync(cuda_file(name)).ino, fs.statSync(path.join(folder, 'cuda', name)).ino)
-    fs.rmSync(cuda_file('cudart64_12.dll'))
-    await assert.rejects(shareCuda(path.join(folder, 'cuda'), { 'cudart64_12.dll': sha256('other') }), /not the file/)
-    await shareCuda(path.join(folder, 'no app'), { 'cudart64_12.dll': sha256('four') })
-    // Windows refuses a link to another drive.
-    const { linkSync, createReadStream } = fs
-    fs.linkSync = () => { throw Error('EXDEV') }
-    fs.createReadStream = () => assert.fail('it reads 1.4 GB for nothing')
-    try {
-      await share()
-    } finally {
-      Object.assign(fs, { linkSync, createReadStream })
-    }
-    assert(!fs.existsSync(cuda_file('cudart64_12.dll')), 'no wrong file and no copy')
-  },
-  async 'after a bad start of CUDA the files are checked, once in each run, and the next job uses Vulkan'() {
-    await share()
-    const client = new Client(program), [full, bad, bad_too] = ['full.gguf', 'crash.gguf', 'crash2.gguf'].map((name) => add_model(name, name).name)
-    const job = (model) => client.transcribe(wav, { ...fields, model })
-    // The size is right, the bytes are not.
-    put('cublas64_12.dll', 'xxx')
-    await assert.rejects(job(full), { status: 409, code: 'card_full' })
-    await sleep(500)
-    assert.equal(events('removed').length, 0, 'a full card is no reason')
-    await assert.rejects(job(bad), { status: 409, code: 'card_failed' })
-    await until('the wrong file is gone', () => !fs.existsSync(cuda_file('cublas64_12.dll')))
-    assert(cuda.every(([name]) => name === 'cublas64_12.dll' || fs.existsSync(cuda_file(name))), 'the right files stay')
-    assert.equal((await job(bad)).service.device, 'vulkan')
-    await share()
-    put('cublas64_12.dll', 'xxx')
-    await assert.rejects(job(bad_too), { status: 409, code: 'card_failed' })
-    await sleep(500)
-    assert.equal(events('removed').length, 1, 'once in each run')
-  },
-  async 'a wrong CUDA file that a program has loaded gets another name'() {
-    await share()
-    fs.rmSync(cuda_file('cudart64_12.dll'))
-    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/version.dll'), cuda_file('cudart64_12.dll'))
-    const loads = spawn('powershell.exe', ['-NoProfile', '-Command', `Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string f);'
-      [W.K]::LoadLibraryW('${cuda_file('cudart64_12.dll')}') -ne 0; Start-Sleep 60`], { stdio: ['ignore', 'pipe', 'inherit'] })
-    assert.match(String((await once(loads.stdout, 'data'))[0]), /True/)
-    await new Client(program).transcribe(wav, fields)
-    await until('the wrong file is gone', () => !fs.existsSync(cuda_file('cudart64_12.dll')))
-    assert(fs.existsSync(cuda_file('cudart64_12.dll.wrong')))
-    loads.kill()
-    await once(loads, 'exit')
-  },
   async 'the app chooses the device, and two devices are two copies'() {
     const client = new Client(program), one = new Client(program), devices = [], end = new AbortController()
     client.hold(model.name, { device: 'cpu', signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
@@ -906,32 +810,29 @@ const tests = {
       assert(Date.now() - tested >= 4500, 'a failed newer update must not reset the timer of the other one')
     } finally { await app.end() }
   },
-  async 'a newer version without room or without CUDA files waits for the next start'() {
-    await share()
+  async 'a newer version without room waits for the next start'() {
     const app = await holder(), client = new Client(program)
     const device = async () => (await client.transcribe(wav, fields)).service.device
-    assert.equal(await device(), 'cuda')
+    assert.equal(await device(), 'vulkan')
     // Let part of the service's first day pass before the new version arrives.
     await sleep(2200)
-    for (const [version, behaves] of [['0.2.0', ''], ['0.3.0', 'full']]) {
-      const { pid } = running(), before = events('change').length
-      if (!behaves) fs.rmSync(cuda_file('cudart64_12.dll'))
-      add_version(version, behaves)
-      await until(version + ' did a job', () => has(version, 'works'))
-      const tested = Date.now()
-      await until('it is tried again a day later', () => events('change').length === before + 2)
-      assert(Date.now() - tested >= 4500, 'it waits a full day from the test')
-      // A day has 5 seconds here.
-      await sleep(3000)
-      assert.equal(events('change').length, before + 2, 'only once a day')
-      assert.equal(await device(), behaves === 'full' ? 'vulkan' : 'cuda')
-      assert.equal(running().pid, pid)
-      assert(!has(version, 'failed'))
-      await crash()
-      assert.equal(JSON.parse(await connect()).version, version, 'nobody else has the card now')
-      fs.rmSync(path.join(versions, version, 'behaves'))
-      assert.equal(await device(), 'vulkan')
-    }
+    const { pid } = running()
+    add_version('0.2.0', 'full')
+    await until('it did a job', () => has('0.2.0', 'works'))
+    assert.equal(events('failed').length, 1, 'it tries the card once')
+    const tested = Date.now()
+    await until('it is tried again a day later', () => events('change').length === 2)
+    assert(Date.now() - tested >= 4500, 'it waits a full day from the test')
+    // A day has 5 seconds here.
+    await sleep(3000)
+    assert.equal(events('change').length, 2, 'only once a day')
+    assert.equal(await device(), 'vulkan')
+    assert.equal(running().pid, pid)
+    assert(!has('0.2.0', 'failed'))
+    await crash()
+    assert.equal(JSON.parse(await connect()).version, '0.2.0', 'nobody else has the card now')
+    fs.rmSync(path.join(versions, '0.2.0/behaves'))
+    assert.equal(await device(), 'vulkan')
     await app.end()
   },
   async 'the old service stays when the new one has an address but does not answer'() {
@@ -1439,16 +1340,14 @@ const tests = {
     // Somebody runs a program in this one, so Windows does not delete it.
     fs.copyFileSync(path.join(process.env.SystemRoot, 'System32/waitfor.exe'), path.join(versions, '0.0.1/modelkettle.exe'))
     const other = spawn(path.join(versions, '0.0.1/modelkettle.exe'), ['modelkettle' + process.pid], { stdio: 'ignore' })
-    await share()
-    fs.rmSync(path.join(folder, 'cuda'), { recursive: true })
-    const older = path.join(home, 'cuda/b1'), gone = path.join(home, 'cuda/b2')
-    fs.mkdirSync(older), fs.mkdirSync(gone)
-    for (const file of [older + '/shared.dll', older + '/left.dll', gone + '/left.dll']) fs.writeFileSync(file, 'x')
-    fs.linkSync(older + '/shared.dll', path.join(folder, 'the file of the app.dll'))
+    // A version before 0.4 left the CUDA files of an app.
+    const cuda = path.join(home, 'cuda'), of_app = path.join(folder, 'the file of the app.dll')
+    fs.mkdirSync(path.join(cuda, 'b13146'), { recursive: true })
+    fs.writeFileSync(of_app, 'x'), fs.linkSync(of_app, path.join(cuda, 'b13146/shared.dll'))
     // An app gave a link to its whole folder.
     const letter = path.join(folder, 'linked/letter.txt')
     fs.mkdirSync(path.dirname(letter)), fs.writeFileSync(letter, 'x')
-    fs.symlinkSync(path.dirname(letter), path.join(home, 'cuda/b3'), 'junction')
+    fs.symlinkSync(path.dirname(letter), path.join(cuda, 'b3'), 'junction')
     const before = Object.keys(files_in(home)).filter((name) => !name.startsWith('hub'))
     const left = () => Object.keys(files_in(home)).filter((name) => before.includes(name))
     // A day has 5 seconds here. It begins with the first good job.
@@ -1457,12 +1356,10 @@ const tests = {
     await client.transcribe(wav, fields)
     await sleep(3000)
     assert.deepEqual(left(), before, 'a version removes nothing on its first day')
-    await until('the old versions are gone', () => !fs.existsSync(path.join(versions, '0.0.2')) && !fs.existsSync(gone))
+    await until('the old versions are gone', () => !fs.existsSync(path.join(versions, '0.0.2')) && !fs.existsSync(cuda))
     assert.deepEqual(fs.readdirSync(versions), ['0.0.1', '0.0.3', '0.1.0'], 'the last two that work stay')
     assert.deepEqual(fs.readdirSync(path.join(versions, '0.0.1')), ['modelkettle.exe'], 'what is left of another one does not count as good')
-    assert.deepEqual(fs.readdirSync(older), ['shared.dll'], 'a file that an app still has stays')
-    assert(fs.existsSync(letter), 'a file behind a link stays')
-    assert.deepEqual(fs.readdirSync(cuda_file('')).sort(), cuda.map(([name]) => name).sort(), 'the files of this version stay')
+    assert(fs.existsSync(of_app) && fs.existsSync(letter), 'the files of the apps stay')
     other.kill()
     await until('the rest goes a day later', () => fs.readdirSync(versions).length === 2)
     await app.end()
@@ -1476,7 +1373,7 @@ const tests = {
     fs.linkSync(model.place, path.join(hub, 'model.gguf'))
     fs.writeFileSync(path.join(other, 'letter.txt'), 'x')
     fs.symlinkSync(other, path.join(home, 'hub/link'), 'junction')
-    await share()
+    fs.mkdirSync(path.join(home, 'cuda/b13146'), { recursive: true })
     fs.writeFileSync(path.join(home, 'release.txt'), entry + '\n')
     try {
       const app = await holder()

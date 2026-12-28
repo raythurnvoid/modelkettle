@@ -70,7 +70,6 @@ A *job* is one piece of sound to turn into text.
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
-| An NVIDIA card uses CUDA when an app on the computer has the CUDA files and shares them, else Vulkan | **works** (one card tested, RTX 2060) |
 | A ready program to download: [release 0.3.1](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.1) | **works** (Windows) |
 | Linux and macOS | **not built yet** |
 
@@ -176,11 +175,8 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
   error, and the next job loads the model again.
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits.
-- **Vulkan for all cards, CUDA for some.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. It comes with the
-  program. CUDA is the library of NVIDIA. On the second laptop that we tested, a dictation of 12 seconds took 136 ms with
-  CUDA and 211 ms with Vulkan. But its files take 1.39 GB. So the service uses CUDA only when an app already has these
-  files and shares them ([decision
-  8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)).
+- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. It comes with the program
+  ([decision 8](docs/decisions.md#8-vulkan-for-every-card)).
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job, when no app holds a model.
 
@@ -279,8 +275,3 @@ because it has no certificate that Microsoft knows ([decision
 
 [Apache-2.0](LICENSE). A build holds parts of other projects, see [NOTICE](NOTICE). The model is not part of it and has
 its own license.
-
-We ship no file of NVIDIA. An app that shares CUDA files brings them itself, under the [terms of
-NVIDIA](https://docs.nvidia.com/cuda/eula/index.html). Each app decides for itself if it shares them. Read word for
-word, these terms speak against two programs that use one set of files. We are not lawyers, and nobody asked NVIDIA yet
-([decision 8](docs/decisions.md#8-vulkan-for-every-card-cuda-as-the-exception)). Without these files the service uses Vulkan.

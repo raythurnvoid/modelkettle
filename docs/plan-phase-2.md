@@ -80,7 +80,7 @@ How it works: [contract](contract.md#3-name-a-model), part 3, and [decision
 ## Worker (slice 2)
 
 Word lists: [decision 12](decisions.md#12-word-lists-the-simple-way). Slow starts on a full card: [decision
-8](decisions.md#8-vulkan-for-every-card-cuda-as-the-exception).
+8](decisions.md#8-vulkan-for-every-card).
 
 | Row | Why | Test | Turn off to prove it |
 |---|---|---|---|
