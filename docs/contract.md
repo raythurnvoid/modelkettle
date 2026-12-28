@@ -15,8 +15,8 @@ app does not ship it.
 
 **One app gets it** in its setup or when the user turns on the feature. An app that only uses an existing service
 skips the download and uses its own engine when the service is missing. The installing app names the
-address and the SHA-256 of the ZIP of one release (23 MB). The first one is
-[0.3.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.0). Download it, check the
+address and the SHA-256 of the ZIP of one release (23 MB). Now that is
+[0.3.1](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.1). Download it, check the
 SHA-256, unpack it into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
 copies all that is in this folder to its place. Two calls at the same moment are safe. Then always use the fixed
 path, including when a held connection ends. Running the unpacked copy again can install it again after removal.
@@ -38,7 +38,7 @@ Then:
    and again only when this page says so. It prints one line and ends:
 
    ```json
-   {"contract":"0.3","version":"0.3.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
+   {"contract":"0.3","version":"0.3.1","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
    ```
 
    Keep these values in memory only, never in a file or a log. They are new at each start of the service. The command

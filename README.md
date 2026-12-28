@@ -65,13 +65,13 @@ A *job* is one piece of sound to turn into text.
 | One program for all apps at a fixed path. One app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
 | A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that is no good is never used | **works** (Windows) |
 | A damaged copy or a service that hangs is replaced | **works** (Windows) |
-| **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | tested with a disposable key |
+| **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | **works** (Windows). Tested with the real update from 0.3.0 to 0.3.1, with the command |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
 | An NVIDIA card uses CUDA when an app on the computer has the CUDA files and shares them, else Vulkan | **works** (one card tested, RTX 2060) |
-| A ready program to download: [release 0.3.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.0) | **works** (Windows) |
+| A ready program to download: [release 0.3.1](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.1) | **works** (Windows) |
 | Linux and macOS | **not built yet** |
 
 ## See it
@@ -121,10 +121,10 @@ import { readFile } from 'node:fs/promises'
 import { Client, install, shareModel } from './client.mjs'
 
 // Only the installing app calls this, when the user asks for setup or repair.
-// The address and the SHA-256 of the ZIP of release 0.3.0.
+// The address and the SHA-256 of the ZIP of release 0.3.1.
 async function installOnRequest() {
-  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.3.0/modelkettle-0.3.0.zip',
-    '430f6014b97d08b55ba7c9bebee50af4f0c1f3cd7e6bf846b2e2726e11019a42')
+  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.3.1/modelkettle-0.3.1.zip',
+    '4fe984bc0ffa5d0acfdd8cec3a43acc1c3c3126a6ad8a3811418cfa15765cc60')
 }
 
 // On normal startup, connect only. After removal, wait for the user to request setup again.
