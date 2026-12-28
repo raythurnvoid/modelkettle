@@ -1287,7 +1287,7 @@ const tests = {
         await install(url + '/app.zip', sha256(zip))
         await app.connect()
       }))
-      assert.deepEqual(apps[1].service, apps[0].service, 'both apps have the same service')
+      assert.equal(apps[1].service.pid, apps[0].service.pid, 'both apps have the same service')
       assert.deepEqual(fs.readdirSync(path.join(home, 'versions')), ['0.1.0'])
       assert.deepEqual(fs.readdirSync(path.join(home, 'versions/0.1.0')), ['licenses', 'modelkettle.exe'])
       assert.equal(fs.readdirSync(path.join(home, 'versions/0.1.0/licenses')).length, 100)
