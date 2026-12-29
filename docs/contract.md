@@ -16,7 +16,7 @@ the only copy that runs, and it belongs to no app.
 **One app gets it** in its setup or when the user turns on the feature. An app that only uses an existing service
 skips this and uses its own engine when the service is missing. The installing app takes the ZIP of one release (23 MB):
 it downloads it from the address of this release, or brings it inside its own installer. Now that is
-[0.3.1](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.1). The app has the SHA-256 of this ZIP in its code.
+[0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0). The app has the SHA-256 of this ZIP in its code.
 Check it, unpack the ZIP into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
 copies all that is in this folder to its place. Two calls at the same moment are safe. Then always use the fixed
 path, including when a held connection ends. Running the unpacked copy again can install it again after removal.

@@ -65,12 +65,12 @@ A *job* is one piece of sound to turn into text.
 | One program for all apps at a fixed path. One app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
 | A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that fails this test is not used | **works** (Windows) |
 | A damaged copy or a service that hangs is replaced | **works** (Windows) |
-| **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | **works** (Windows). Tested with the real update from 0.3.0 to 0.3.1, with the command |
+| **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | **works** (Windows). Tested with the command from 0.3.1 to 0.4.0 with a loaded model |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
 | Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
-| A ready program to download: [release 0.3.1](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.3.1) | **works** (Windows) |
+| A ready program to download: [release 0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0) | **works** (Windows) |
 | Linux and macOS | **not built yet** |
 
 ## See it
@@ -120,10 +120,9 @@ import { readFile } from 'node:fs/promises'
 import { Client, install, shareModel } from './client.mjs'
 
 // Only the installing app calls this, when the user asks for setup or repair.
-// The old 0.3.1 release only shows the install step. The example below needs a 0.4 build.
 async function installOnRequest() {
-  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.3.1/modelkettle-0.3.1.zip',
-    '4fe984bc0ffa5d0acfdd8cec3a43acc1c3c3126a6ad8a3811418cfa15765cc60')
+  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.4.0/modelkettle-0.4.0.zip',
+    'fd81d175e8c8e44f1824164cc802a5256c52e5e28e76d9af2fecff22569a50dc')
 }
 
 // On normal startup, connect only. After removal, wait for the user to request setup again.
@@ -266,6 +265,9 @@ An agent runs `& "$HOME\.modelkettle\modelkettle.exe" update` once in PowerShell
 There is no prompt. Both ways check the same signed release. The result says if there is no newer version,
 if one is installed and can take over when safe, or if the update failed. Jobs finish on the old version.
 An installed version must pass its local checks to take over.
+
+**Upgrading from 0.3.1?** Keep a model loaded in a 0.3 app and give the service a minute without speech jobs.
+See the [upgrade steps](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0).
 
 The service never checks in the background. The old `updates off` command still works as a no-op. `updates on`
 is no longer supported. Only a requested update contacts the release server. It sees your internet address
