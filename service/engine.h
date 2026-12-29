@@ -30,10 +30,10 @@ struct Answer {
   std::string text;            // JSON string, or the reason when the status is not 200
   std::string words = "[]";    // JSON array
   std::string suspect;         // why the text can be wrong: "repeats" itself, has "no_end", or empty
-  std::string device;          // what ran it: Vulkan, MTL, CPU
+  std::string device;          // what ran it: Vulkan, CUDA, MTL, CPU
   std::chrono::milliseconds ran{};  // from its last start
   std::string param;           // the field that is wrong, when the status is 400 or 409
-  std::string code;            // why the card did not load the model: no_card, card_full or card_failed
+  std::string code;            // why the card could not take the job (contract, part 6)
 };
 
 // Runs one job at a time in a worker process that holds the loaded model. The app chose where it runs. When the model does not

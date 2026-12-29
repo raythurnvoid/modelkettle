@@ -135,7 +135,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     if (++holds > 32) return fail(response, 429, "Too many apps hold a model.");
     Answer answer;
     auto model = models.hold(request.get_param_value("model"), request.has_param("device") ? request.get_param_value("device") : "gpu", answer);
-    if (!model) return fail(response, answer.status, answer.text, answer.param);
+    if (!model) return fail(response, answer.status, answer.text, answer.param, answer.code);
     // Before each call the library looks if the app is still there and if the service ends.
     response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
       const auto failure = model->failure();
@@ -207,7 +207,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   // The older service goes on until this one has loaded its models and done a job with each of them.
   bool later = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
-    const std::string device = device_name(args[i + 1]) == "cpu" ? "cpu" : "gpu";
+    const auto device = device_name(args[i + 1]);
     Answer answer;
     const auto model = models.hold(args[i], device, answer);
     while (model && model->device().empty() && model->failure().text.empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -216,8 +216,8 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     Request silence;
     silence.pcm.resize(32'000);
     if (model && (answer = model->failure()).text.empty()) answer = models.run(args[i], device, silence, [] { return false; });
-    // The card has no room next to the older one. So the processor shows that this version works.
-    if (answer.code == "card_full") {
+    // The older one keeps the model. The processor only tests the new program.
+    if (answer.code == "card_full" || answer.code == "cuda_files") {
       later = true;
       answer = models.run(args[i], "cpu", silence, [] { return false; });
     }
@@ -225,7 +225,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   }
   // Without a model of the older one there was no test. Then the first good job of an app counts.
   if (args.size() > 4) note_good_job();
-  // It has no room next to the old one. So it waits for the next start of the service.
+  // No room next to the old one, or the CUDA files are missing.
   if (later) return try_later;
 
   offer(self);
@@ -266,6 +266,26 @@ int serve(const std::vector<std::string>& args) {
   }
 }
 
+// A worker checks the optional library once, outside the front. Keep the files open until it ends.
+bool check_cuda(const std::filesystem::path& folder, std::vector<std::shared_ptr<void>>& files) try {
+  if (std::filesystem::canonical(folder) != folder) return false;
+  std::size_t count = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+    if (entry.symlink_status().type() != std::filesystem::file_type::regular || entry.hard_link_count() != 1) return false;
+    ++count;
+  }
+  if (count != cuda_files.size()) return false;
+  for (const auto& wanted : cuda_files) {
+    const auto path = folder / wanted.name;
+    const auto file = hold_file(path);
+    if (!file || std::filesystem::file_size(path) != wanted.size || sha256_of(file.get()) != wanted.sha256) return false;
+    files.push_back(file);
+  }
+  return true;
+} catch (const std::filesystem::filesystem_error&) {
+  return false;
+}
+
 int start(const std::vector<std::string>& args) try {
   if (args.size() == 1 || (args.size() == 2 && args[1] == "update")) {
     const bool window = args.size() == 1;
@@ -287,7 +307,15 @@ int start(const std::vector<std::string>& args) try {
     std::cout << "{\"version\":" << quote(MODELKETTLE_VERSION) << ",\"feed\":" << quote(info.address) << ",\"key\":" << quote(info.key) << "}\n";
     return 0;
   }
-  if (args.size() == 6 && args[1] == "worker") return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
+  if (args.size() == 6 && args[1] == "worker") {
+    std::vector<std::shared_ptr<void>> files;
+    if (args[3].ends_with(cuda_folder) && !check_cuda(std::u8string(args[3].begin(), args[3].end()), files)) {
+      binary_pipes();
+      std::cout << "cuda_files\nerror The CUDA files are missing or wrong. Check versions/" << cuda_folder << "." << std::endl;
+      return 1;
+    }
+    return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
+  }
   if (args.size() > 1 && args[1] == "serve") return serve(args);
   if (args.size() == 2 && args[1] == "connect") return connect(std::u8string(args[0].begin(), args[0].end()));
   if (args.size() == 2 && args[1] == "remove") return uninstall();

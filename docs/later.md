@@ -45,7 +45,7 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | Refuse web pages by `Origin` and `Host` | A web page does not know the key, so it can only ask for a proof |
 | Take sound as 32-bit numbers too | An app with such sound has to round it to 16 bit. That changed a word or a comma in 18 of 530 pieces of very quiet sound, and in 1 of 383 normal ones. It was as often better as worse: in the quiet ones 178 wrong words with 16 bit and 179 without, of 11,241 |
 | Ask a worker without a job to free its model and to end by itself | The service ends it from outside. Windows and the driver clean up: 0 of about 120 such ends had an error of the driver |
-| CUDA for NVIDIA cards | On one of two laptops a dictation of 12 seconds takes 211 ms, and 136 ms with CUDA ([decision 8](decisions.md#8-vulkan-for-every-card)) |
+| An optional download for CUDA | A Windows app can request CUDA with the exact files. How to supply them is open ([decision 8](decisions.md#8-vulkan-for-every-card)) |
 | A watch that ends the service when it hangs | `connect` ends it after 35 seconds |
 | Notice a start on a nearly full card that is 3 to 9 times slower, and start again when the card has room | With our setting for Vulkan it did not happen in 31 starts. When it happens, the worker stays slow until the card has room ([decision 8](decisions.md#8-vulkan-for-every-card)). The Windows counter "GPU Process Memory, Shared Usage" shows it, `QueryVideoMemoryInfo` does not |
 | Turn off crash reports with memory in them | Windows can save a crash report with sound in it, when the user has turned on such reports |

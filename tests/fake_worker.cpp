@@ -43,6 +43,12 @@ Release release(const std::filesystem::path& home) {
 
 void load_engine() {}
 
+const std::vector<CardFile> cuda_files{
+    {"ggml-cuda.dll", 3, "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"},
+    {"cublas64_12.dll", 3, "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"},
+    {"cublasLt64_12.dll", 5, "8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"},
+    {"cudart64_12.dll", 4, "04efaf080f5a3e74e1c29d1ca6a48569382cbbcd324e8d59d2b83ef21c039f00"}};
+
 // It takes the place of the worker with the model. `card` is its kind. The language of a job tells the fake worker what to do:
 // "slow" takes 2 s, "slower" 10 s, "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang"
 // gives no answer, also not to a stop, "settings" tells some of its environment and its first argument, "hotwords" gives the word
@@ -55,7 +61,7 @@ void load_engine() {}
 // room on a card, "broken" starts no card, "hang" never starts, and "late" needs 3 s.
 // No worker starts for the model file "dead...".
 int run_worker(const std::string& room, const std::string& card, const std::string& program, int) {
-  const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "cpu" : name;
+  const auto name = std::filesystem::path(card).filename().string(), kind = card.empty() ? "cpu" : name == cuda_folder ? "cuda" : name;
   const auto model = std::filesystem::path(room).filename().string();
   binary_pipes();
   std::string behaves;

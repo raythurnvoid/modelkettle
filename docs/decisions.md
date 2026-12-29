@@ -324,8 +324,9 @@ keep its own copy there.
 
 ## 8. Vulkan for every card
 
-**Chosen:** only Vulkan. It comes with the program and runs on NVIDIA, AMD and Intel cards. There is one way, less code, and
-nothing to switch.
+**Chosen:** Vulkan comes with the program and runs on NVIDIA, AMD and Intel cards. A Windows app can ask for CUDA
+with [separate files](contract.md#optional-cuda-files-on-windows). The service checks their hashes once per worker
+before it loads the library. It does not get them from another app. This keeps the default download small.
 
 **Until 0.3 an NVIDIA card used CUDA** when an app on this computer shared its CUDA files with the service. This is gone:
 
@@ -409,12 +410,11 @@ of sound.
 
 **Not checked:** other cards, other drivers, Linux. On Linux the driver may refuse the memory.
 
-**What would change it:** Vulkan is clearly slower than CUDA on a desktop card, or has slow starts there with the switch. The
-removal of CUDA is one commit, so it can come back alone.
+**Still open:** how to supply the optional files and how much the file checks add to the first start.
 
 ## 9. The app chooses the device
 
-**Chosen:** a job says `gpu` or `cpu`. The service loads the model there and nowhere else. When that fails, the app gets an
+**Chosen:** a job or hold says `gpu`, `vulkan`, `cuda` or `cpu`. The service loads the model there and nowhere else. When that fails, the app gets an
 error with a fixed reason and decides. The service changes no device and tries nothing again.
 
 **Until 0.3 the service did this by itself.** When the card was full, missing, broken or too slow, the same model did the job on
@@ -427,10 +427,15 @@ the processor, and the card started again after pauses. Why this is gone:
 **Else:** the service changes the device and tells it in the answer, as before. An app that does not want this had no way
 to say so.
 
-**What an app must know, so it is in the contract:** a full card is not a missing card. Many apps want the processor only when
-there is no card. So there are three reasons: `no_card`, `card_full` and `card_failed`. The third one is for a broken driver.
+**What an app must know.** Many apps want the processor only when there is no card. The
+[device errors](contract.md#6-when-something-fails) distinguish a missing, full or failed card, missing or wrong CUDA
+files and another library in use.
 
-**Two devices are two copies,** and the two do not wait for each other. It costs about 520 MiB of RAM next to the card
+**One card copy.** A generic request shares the card library already in use or starts Vulkan. An app that needs a
+specific library must name it. A conflicting request gets the name in use. The app can accept it or wait for the other
+jobs and holds to end. This keeps an app from losing its loaded worker when another app starts.
+
+**Card and processor are two copies,** and the two do not wait for each other. It costs about 520 MiB of RAM next to the card
 memory.
 
 **Proof (measured):**
@@ -467,7 +472,7 @@ The card times come from 45 pieces each, the processor times from 2. In another 
 it is 1.8 to 2.9 times faster than the processor, on a free one it is slower for short sound. We must first test that it
 does not slow down the screen.
 
-**Costs:** each app needs a few lines for the three reasons. After a failure a text comes later: the app sends the sound
+**Costs:** each app has to handle the device errors. After a failure a text comes later: the app sends the sound
 again, and the model loads first.
 
 **What would change it:** apps that all write the same lines for this.
@@ -501,7 +506,8 @@ one writes its address again.
 **Which version starts.** A version gets the mark `works` after its first good job. During a change it must first pass a
 silent job with every loaded model. A downloaded version has a `pending` mark until then. A normal `connect` skips it,
 even when the old service has never done a job. That keeps the first dictation out of an untested update. When the card
-has no room for a second copy, the silent job runs on the processor, and the change waits. It is no sound of an app, so
+has no room for a second copy or the new version lacks the CUDA files, the silent job runs on the processor,
+and the change waits. It is no sound of an app, so
 this does not break the rule in part 9 about the device. When no model is loaded, the new version takes over without a
 test. Else an update never arrives when all apps refuse the old version. It keeps the `pending` mark until its first
 good job, so a bad one does not start first again. A failed change leaves a `failed` mark. Older programs could leave

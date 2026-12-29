@@ -112,7 +112,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - When your app deletes or replaces its model file, delete the old name in `.modelkettle/hub` too, else the old file
   stays on the disk. When Windows refuses, the service still uses it: try again later. An app that still needs it gets
   409 and puts its own file there.
-- One loaded copy per SHA-256 and `device` (part 4). So apps share a copy only when both are the same. The first job loads the model. To load it early, send a short silent sound, for example
+- One card copy per SHA-256, shared by apps that agree on the card library (part 6). A processor copy is separate.
+  The first job loads the model. To load it early, send a short silent sound, for example
   when the dictation key goes down.
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. If your app has another
   name of the same file, it can still delete that one, or rename a new file over it. For an update never write into the
@@ -128,14 +129,14 @@ for a web address (`#` is `%23`). `device` is the same as in a job (part 4). **T
 When your app ends or crashes, the system closes the connection. After the last one the normal 15 minutes begin.
 
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
-  `{"device":"vulkan"}`, or `{"device":null}` while the model loads. **Leave out a line or a field that you do not know:** later
+  `{"device":"vulkan"}`, `{"device":"cuda"}`, `{"device":"cpu"}` or `{"device":null}` while the model loads. **Leave out a line or a field that you do not know:** later
   versions can send other ones.
 - Give the load time. It takes some seconds. The very first start of a card can take some minutes, because its driver
-  prepares programs then. We measured 33 s with Vulkan on one card.
+  prepares programs then. We measured 33 s with Vulkan and 165 s with CUDA on one card.
 - **After a failure the line has `error`:** `{"device":null,"error":"The card has only 300 MiB of free memory.","code":"card_full"}`.
   `error` is a text for people. `code` says why the card did not load the model (part 6). Without `code` the processor
-  did not load it, or the model was loaded and its program ended. The connection stays open, but the service does not try again by itself. The next job loads the
-  model again. To load it without a job, close this connection and open a new one.
+  did not load it, or the model was loaded and its program ended. The connection stays open. The service waits for
+  a new job or hold. To retry a failed CUDA load while a hold is open, ask for `cuda` (part 6).
 - **When the connection ends, the service is gone, or a newer version has taken its place (part 7).** Run `connect` and
   hold the model again: at once, then every 10 seconds.
 - 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
@@ -152,7 +153,7 @@ choose the connection by themselves, such as `fetch` in Node. They work too, wit
 |---|---|
 | `file` | WAV, 16,000 Hz, one channel, 16 bit, at most 30 seconds, sent as a file with a file name. Cut longer sound at pauses |
 | `model` | See part 3 |
-| `device` | `gpu` (default) or `cpu`. The model runs there and nowhere else (part 6) |
+| `device` | `gpu` (default), `vulkan`, `cuda` or `cpu`. Use the same value for the hold (part 6) |
 | `language` | `ar de el en es fr it ja ko nl pl pt vi` or `zh`. Left out, or `auto`: automatic |
 | `response_format` | `verbose_json` gives the answer below. `json` (default) is the same without `words` |
 | `timestamp_granularities[]` | `word`, only with `verbose_json`. You can leave it out: `verbose_json` always has word times |
@@ -172,7 +173,7 @@ changes nothing for other jobs.
  "service":{"device":"vulkan","suspect":false,"run_ms":84}}
 ```
 
-`duration`, `start` and `end` are in seconds. `device` is `vulkan`, `metal` or `cpu`. `language` is the one you
+`duration`, `start` and `end` are in seconds. `device` is `vulkan`, `cuda`, `metal` or `cpu`. `language` is the one you
 asked for, or `auto`. `suspect` true means that the text can be wrong or empty, also when someone spoke. Then
 `suspect_reason` says why: `repeats` (the text repeats itself) or `no_end` (the model did not stop by itself, so the end
 can be missing). `run_ms` is how long the job ran, without the time it waited. When it was
@@ -202,14 +203,24 @@ stopped, only the last run counts.
 **The app chooses where the model runs, with `device`.** The service loads it there and nowhere else. It never changes the
 device, and it never does a failed job again. The app gets the error and decides.
 
-`gpu` is the first graphics card with room. A graphics unit inside the processor is left out. All cards use Vulkan.
+`gpu` accepts either card library. It joins the worker for this model, even while it loads. With no worker it
+starts Vulkan. `vulkan` and `cuda` each require that exact library. Each uses the first supported card with room.
+A graphics unit inside the processor is left out.
+
+While a model loads, has jobs or has a hold, asking for the other library gives 409 with `param` `device` on
+either route. The code is `cuda_in_use` or `vulkan_in_use`. Wait or ask for the library in the code.
+If a failed CUDA hold is still open, `gpu` also gets `cuda_in_use`. Only `cuda` retries that load.
+After the last hold and job end, `gpu` starts Vulkan if CUDA failed.
+Close your hold before changing libraries, even after a load error. Allow time for the service to see the close.
+Once idle, the old worker ends before the new one starts. A first request can take time again.
 
 When the card does not load the model, all jobs that wait for it get 409 with `param` `device` and one of these:
 
 | `code` | Meaning |
 |---|---|
-| `no_card` | The service found no graphics card that it can use |
-| `card_full` | There is a card, but it has less than 1,024 MiB of free memory |
+| `cuda_files` | The optional CUDA files are missing or wrong. Check the files or request `vulkan` |
+| `no_card` | The service found no card it can use with that library |
+| `card_full` | There is a card, but it has less than 1,024 MiB free for Vulkan or 1,536 MiB for CUDA |
 | `card_failed` | There is a card, but the model did not load on it: an error of the driver, a crash, or no end after 10 minutes |
 
 ```json
@@ -217,7 +228,7 @@ When the card does not load the model, all jobs that wait for it get 409 with `p
 ```
 
 - Your program reads `code`. The message is for people and can change. With `cpu` there is no `code`.
-- Each new job, and each app that begins to hold the model, tries the load once more.
+- A new job or hold can retry the load. A conflict with another library returns the code above without loading.
 - **To use the processor, send the job again with `cpu`.** That is a second copy of the model, in about 520 MiB of normal
   memory. Its text comes about 2 to 8 times later. It can have other words, because the processor calculates a little
   differently.
@@ -232,7 +243,7 @@ seconds, and go on waiting.
 | **The service is gone.** `connect` gives an error, the proof is wrong or missing, the connection is refused or lost, or status 401 or 503 | Runs `connect`, does step 2 and sends the sound again: at once, then every 10 seconds, until the text is there. When the job itself had a refused or lost connection two times with the same sound: stops |
 | **Too many jobs wait.** 429 | Sends it again after 2 seconds |
 | **The job does not fit.** 400: `param` names a field that this version does not know (an older one can run, see part 1), or a wrong value. 409 with `param` `model`: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file or replaces the wrong one (part 3), cuts the sound. Never sends the same again |
-| **The device does not load the model.** 409 with `param` `device` | Decides: tells the user, sends it again later, or sends it with `cpu` |
+| **The device is unavailable.** 409 with `param` `device` | Reads the code and decides whether to wait or choose another device |
 | **The model ended in this job, or gave no answer in time.** 500 | Sends the same sound once more. This loads the model again. After a second 500 with this sound: stops |
 | **Anything else** | Stops |
 
@@ -242,6 +253,22 @@ An empty text means that the model heard nobody. With `suspect` true, keep the s
 with `repair`. When the text is still suspect, show it with a mark.
 
 Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}}`. `param` and `code` can be missing.
+
+### Optional CUDA files on Windows
+
+Only `cuda` needs these files to start. They are from the Windows x64 CUDA 12.4 archives of llama.cpp b13146.
+The ZIP of modelkettle has none of them. There is no automatic download. Use a separate copy for modelkettle
+only where permitted. Do not link another program's files or use the old shared folder.
+
+The folder `.modelkettle/versions/cuda-b13146` must hold just these four regular files. The worker checks
+their sizes and SHA-256 before loading them. It keeps them open while it runs. The folder goes with `remove`.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| ggml-cuda.dll | 815307776 | `a12499bcf66134e4d6a71a0ab66ff59160d2033c929d77b59d762d837d83bf99` |
+| cublas64_12.dll | 100033536 | `e40202fe4223c1cd2d2dce7beec59e1ed61c7801bd827309183be9b50e358f4c` |
+| cublasLt64_12.dll | 473551360 | `2a896460bef60ed57ef32b0875812f355a6984e671d638bb632f5e8c1d7a831f` |
+| cudart64_12.dll | 553984 | `d28e42265da7462162a54da6b7a99ea4fa2caf8139d862bb500db875d0b32dfc` |
 
 ## 7. A newer version, and how to remove it
 
@@ -278,7 +305,8 @@ as always when the service is gone, and finds the loaded model.
   a week later: the reason can be gone.
 - When no model is loaded, there is nothing to test, and the new version takes over. Until its first good job, the older
   version starts first after a restart.
-- When the card has no room for two copies, the old one goes on too. The new one does its test job on the processor. It tries again a day later. A restart can use it
+- When the card has no room for two copies or the new version lacks the CUDA files for a loaded CUDA model,
+  the old one goes on too. The new one does its test job on the processor. It tries again a day later. A restart can use it
   sooner.
 
 The user removes "modelkettle" in the Windows list of installed apps. The service ends after the jobs that it has, or after
@@ -296,8 +324,8 @@ folder name in place of `.modelkettle`, so old and new apps never meet.
 
 **New in 0.4:** the app chooses the `device`, and the service never changes it. Before, the processor did a job when the
 card could not. New are the `code` of an error and `error` in a held connection. `card_starts` is gone. This breaks what 0.3
-promised, but no app used 0.3 yet, so the folder keeps its name. NVIDIA cards use Vulkan too: apps do not share CUDA files
-any more. An app that needs 0.4 checks `contract` (part 1). A 0.3 service refuses a job with `device`, but not a held
+promised, but no app used 0.3 yet, so the folder keeps its name. CUDA is optional and requires separate files.
+An app that needs 0.4 checks `contract` (part 1). A 0.3 service refuses a job with `device`, but not a held
 connection with it.
 
 **New in 0.3:** one program for all apps at a fixed path, and a newer version that takes over while apps hold a model. An app

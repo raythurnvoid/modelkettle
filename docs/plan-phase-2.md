@@ -112,16 +112,15 @@ be removed? A finding counts only with a failing test or a run that shows it. At
 
 ## Rules that phase 4 needs: NVIDIA cards
 
-Two apps share a copy only when both use the **service**. The service picks the card library, never the app, and it is
-the same for all apps on this computer.
+Two apps share a copy only when both use the **service** and agree on the card library. See
+[the device rules](contract.md#6-when-something-fails).
 
 1. The service comes with Vulkan and the processor. That is the normal case, also on NVIDIA.
 2. A dictation app that runs its own copy with CUDA today keeps it until tests 3 and 5 pass with the service on its
    computer. Until then **nothing is saved**, and both copies are on the card.
 3. Then it gives up its own copy for this model. It can go on using its CUDA files for other models.
-4. When a test shows a card that needs CUDA, that card becomes an exception in the service, and the CUDA files become an
-   extra download for it (phase 3). All apps then get CUDA from the service. The copy needs about 330 MiB more than with
-   Vulkan.
+4. An app can ask for CUDA with separate files. The service does not download them. The copy needs about
+   330 MiB more than with Vulkan.
 
 ## Open points
 

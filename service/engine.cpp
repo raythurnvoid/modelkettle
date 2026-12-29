@@ -173,7 +173,7 @@ bool Engine::ready(Lock& lock) {
   // A driver can write its own lines first.
   while (!worker.lines.empty() && !worker.lines.front().starts_with("ready ")) {
     const auto& line = worker.lines.front();
-    if (line == "no_card" || line == "card_full") worker.code = line;
+    if (line == "no_card" || line == "card_full" || line == "cuda_files") worker.code = line;
     if (line.starts_with("error ")) worker.error = line.substr(6);
     worker.lines.pop_front();
   }

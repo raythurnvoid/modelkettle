@@ -132,9 +132,10 @@ export class Client {
   }
 
   // Keeps the model loaded until `signal` ends it, also when no job comes. When the service is gone, it starts it and holds
-  // the model again. `device` is gpu or cpu. `onDevice` gets what the next job runs on: a name, or null while the model starts.
-  // After a failure it gets null, the reason as text, and a `code` when the card did not load the model. The next job loads it again.
-  // An error with a status means: correct it and call this again. For 409 call shareModel() first.
+  // the model again. Use the same device for each job: gpu, cuda, vulkan or cpu. The callback gets the name, or null while loading.
+  // After a failure it gets null, the reason as text, and a `code` when the card did not load the model.
+  // While a failed CUDA hold is open, only cuda retries the load. A gpu request gets cuda_in_use.
+  // On 409, shareModel() helps only for param model. For param device check code before choosing another device.
   async hold(model, { device = 'gpu', signal, onDevice } = {}) {
     for (let last = 0; ;) {
       // At once, but only one try in 10 seconds.
@@ -144,7 +145,7 @@ export class Client {
       try {
         ({ service, agent } = await this.#find())
         const answer = await new Promise((resolve, reject) => {
-          http.get(service.url + '/v1/hold?device=' + device + '&model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
+          http.get(service.url + '/v1/hold?device=' + encodeURIComponent(device) + '&model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
         })
         let text = ''
         for await (const data of answer) {
@@ -156,7 +157,10 @@ export class Client {
             if (onDevice && device !== undefined) process.nextTick(onDevice, device, error, code)
           }
         }
-        if (answer.statusCode === 400 || answer.statusCode === 409) throw Object.assign(Error(JSON.parse(text).error.message), { status: answer.statusCode })
+        if (answer.statusCode === 400 || answer.statusCode === 409) {
+          const { message, param, code } = JSON.parse(text).error
+          throw Object.assign(Error(message), { status: answer.statusCode, param, code })
+        }
       } catch (error) {
         if (error.status || signal?.aborted) throw error
       } finally {

@@ -10,7 +10,7 @@ class Models {
  public:
   // `program` is the full path of this program: it is the worker too. `report` is the one of Engine.
   Models(std::string program, std::function<void(const std::string&)> report);
-  // Runs a job with the model of this name (docs/contract.md, part 3) on `device`: "gpu" or "cpu". The first job loads it.
+  // Runs a job with the model of this name (docs/contract.md, part 3). The first job loads it.
   Answer run(const std::string& name, const std::string& device, Request request, const std::function<bool()>& gone);
   // Loads the model, and keeps it until the result is gone. Null: `answer` tells why not.
   std::shared_ptr<Engine> hold(const std::string& name, const std::string& device, Answer& answer);
@@ -24,7 +24,7 @@ class Models {
  private:
   using Clock = std::chrono::steady_clock;
   struct Model {
-    std::string name;
+    std::string name, backend;
     std::shared_ptr<void> file;       // held, so the workers load the bytes that were checked
     std::shared_future<bool> right;   // the file has the SHA-256 of its name
     Engine engine;
@@ -37,6 +37,6 @@ class Models {
   const std::string program_;
   const std::function<void(const std::string&)> report_;
   std::mutex mutex_;
-  std::map<std::string, std::shared_ptr<Model>> models_;  // by SHA-256 and device
+  std::map<std::string, std::shared_ptr<Model>> models_;  // by SHA-256 and gpu or cpu
   const Clock::time_point begun_ = Clock::now();
 };

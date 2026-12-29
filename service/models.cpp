@@ -1,6 +1,7 @@
 #include "models.h"
 #include "json.h"
 #include "system.h"
+#include "worker.h"
 #include <regex>
 #include <utility>
 
@@ -11,14 +12,31 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, const std::
     answer = {.status = status, .text = text, .param = param};
     return nullptr;
   };
-  if (device != "gpu" && device != "cpu") return refuse(400, "It must be gpu or cpu.", "device");
+  if (device != "gpu" && device != "cpu" && device != "cuda" && device != "vulkan")
+    return refuse(400, "It must be gpu, cuda, vulkan or cpu.", "device");
   // No part can leave the Hugging Face folder: it has no slash and no colon.
   static const std::regex form("([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)@([0-9a-f]{40})/([A-Za-z0-9._-]+)#sha256:([0-9a-f]{64})");
   std::smatch part;
   if (!std::regex_match(name, part, form)) return refuse(400, "The model must be owner/repo@commit/file#sha256:hash.");
-  const std::string sha256 = part[5], key = sha256 + device;
+  const bool processor = device == "cpu";
+  const auto backend = device == "gpu" ? "vulkan" : device;
+  const std::string sha256 = part[5], key = sha256 + (processor ? "cpu" : "gpu");
   std::unique_lock lock(mutex_);
-  const auto known = models_.find(key);
+  auto known = models_.find(key);
+  // A generic request joins either card worker. An unheld failure leaves it free to start Vulkan.
+  if (known != models_.end() && known->second->backend != backend) {
+    const auto& current = known->second;
+    const bool failed = !current->engine.failure().text.empty();
+    if (current.use_count() == 1 && (failed || (device != "gpu" && !current->engine.device().empty()))) {
+      // No hold, job or load. End the idle worker before starting its replacement.
+      models_.erase(known);
+      known = models_.end();
+    } else if (device != "gpu" || failed) {
+      answer = {.status = 409, .text = "The model is in use with " + current->backend + ". Ask for it or wait.",
+                .param = "device", .code = current->backend + "_in_use"};
+      return nullptr;
+    }
+  }
   auto model = known == models_.end() ? nullptr : known->second;
   if (!model) {
     std::shared_ptr<void> file;
@@ -38,9 +56,9 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, const std::
       return std::string(name.begin(), name.end());
     };
     const auto folder = std::filesystem::path(std::u8string(program_.begin(), program_.end())).parent_path();
-    const bool processor = device == "cpu";
-    std::vector<std::string> worker{program_, "worker", text(path), processor ? "" : text(folder / "vulkan"), text(folder), "4"};
-    model.reset(new Model{name, std::move(file), std::move(right), {std::move(worker), processor, report_}, Clock::now()});
+    const auto card = backend == "cuda" ? folder.parent_path() / cuda_folder : folder / "vulkan";
+    std::vector<std::string> worker{program_, "worker", text(path), processor ? "" : text(card), text(folder), "4"};
+    model.reset(new Model{name, backend, std::move(file), std::move(right), {std::move(worker), processor, report_}, Clock::now()});
     models_[key] = model;
   }
   lock.unlock();

@@ -120,7 +120,7 @@ import { readFile } from 'node:fs/promises'
 import { Client, install, shareModel } from './client.mjs'
 
 // Only the installing app calls this, when the user asks for setup or repair.
-// The address and the SHA-256 of the ZIP of release 0.3.1.
+// The old 0.3.1 release only shows the install step. The example below needs a 0.4 build.
 async function installOnRequest() {
   await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.3.1/modelkettle-0.3.1.zip',
     '4fe984bc0ffa5d0acfdd8cec3a43acc1c3c3126a6ad8a3811418cfa15765cc60')
@@ -129,17 +129,18 @@ async function installOnRequest() {
 // On normal startup, connect only. After removal, wait for the user to request setup again.
 const client = new Client()
 await client.connect() // once, when your app starts: an error here means that the service did not start
+const device = 'gpu' // or 'vulkan', 'cuda' with the optional files, or 'cpu'
+const model = 'cattworks/kiita-nano-gguf@3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf' +
+  '#sha256:93f372f3d15b8f0d6cfe92d31220ed8bf672ac1ac8b5fb45dc9517616dcbd491'
 const { text, words } = await client.transcribe(await readFile('speech.wav'), {
-  // The exact file: owner/repo@commit/file#sha256:hash
-  model: 'cattworks/kiita-nano-gguf@3be067a8413ead612bc246ef5630f56d5fb7eeb8/kiita-nano-v1.7.0-r2_edge-rec_ctc-Q5_K_M.gguf' +
-    '#sha256:93f372f3d15b8f0d6cfe92d31220ed8bf672ac1ac8b5fb45dc9517616dcbd491',
+  model, device,
   response_format: 'verbose_json',
   priority: 'live'
 })
 ```
 
 The service looks for this file in the Hugging Face folder of the user. When it is not there, `transcribe` gives an
-error with `status` 409. If your app has the file in another place, call `shareModel(file, name)` then, with the same
+error with `status` 409 and `param` `model`. If your app has the file in another place, call `shareModel(file, name)` then, with the same
 name as in `model`, and send the sound again. It makes a second name for the same file, which needs no extra space. Only
 where Windows does not allow that, it makes a copy. When the service does not start, the reason is in the error or in
 `log.txt`, in the folder `.modelkettle` in your home folder.
@@ -148,7 +149,7 @@ An app that must answer fast after hours without a job, such as a dictation app,
 until the app ends or stops it:
 
 ```js
-client.hold(model, { onDevice: (device, error, code) => console.log(device ?? error ?? 'the model loads') }).catch(showError)
+client.hold(model, { device, onDevice: (name, error, code) => console.log(name ?? code ?? error ?? 'the model loads') }).catch(showError)
 ```
 
 What the client does for you:
@@ -158,8 +159,8 @@ What the client does for you:
    connection. Without this, another program could get the sound.
 3. When the service is gone, it connects again and sends the sound again. When the model ends in a job, it sends the sound
    once more. After two such failures with the same sound it gives an error.
-4. When the card does not load the model, it gives an error with `code`: `no_card`, `card_full` or `card_failed`. Your app
-   decides. It can send the job again with `device: 'cpu'`.
+4. On 409 with `param` `device`, read the [code](docs/contract.md#6-when-something-fails). Your app can wait or
+   choose another device. Use the same choice for holds and jobs. Close a failed hold before changing it.
 
 What your app still does: it keeps the sound until it has the text. It tells the user when `transcribe` gives an error,
 and when a `live` text is not there after 10 seconds.
@@ -173,11 +174,12 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
 
 - **Two processes.** The *front* answers at the web address and decides which job runs next. It touches no graphics
   card. The *worker* holds the loaded model. When the card or its driver breaks, only the worker ends. The app gets an
-  error, and the next job loads the model again.
+  error and can [ask for a new load](docs/contract.md#6-when-something-fails).
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits.
-- **Vulkan for all cards.** Vulkan is a library that runs on NVIDIA, AMD and Intel cards. It comes with the program
-  ([decision 8](docs/decisions.md#8-vulkan-for-every-card)).
+- **One card worker per model.** Vulkan comes with the program. An app can ask for CUDA on NVIDIA with
+  [four optional files](docs/contract.md#optional-cuda-files-on-windows). A generic GPU request joins either worker.
+  With no worker it starts Vulkan, unless a failed CUDA hold is still open. Then the request gets `cuda_in_use`.
 - **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
   job, when no app holds a model.
 

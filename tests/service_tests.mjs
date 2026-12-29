@@ -206,7 +206,105 @@ const listen_as_fake = async (answer = (_, response) => response.end('{"proof":"
   return { got_only_proofs, port: server.address().port, end: () => { server.close(), server.closeAllConnections() } }
 }
 
+// The fake worker needs these four files. The real one has its own sizes and hashes.
+const cuda = path.join(versions, 'cuda-b13146')
+function put_cuda() {
+  fs.mkdirSync(cuda, { recursive: true })
+  for (const [file, text] of Object.entries({ 'ggml-cuda.dll': 'one', 'cublas64_12.dll': 'two', 'cublasLt64_12.dll': 'three', 'cudart64_12.dll': 'four' }))
+    fs.writeFileSync(path.join(cuda, file), text)
+}
+
+// It can take a moment for the service to see the closed hold.
+async function after_cuda(client) {
+  for (const end = Date.now() + 5000; ; await sleep(50)) {
+    try {
+      return (await client.transcribe(wav, { ...fields, device: 'vulkan' })).service.device
+    } catch (error) {
+      if (error.code !== 'cuda_in_use' || Date.now() >= end) throw error
+    }
+  }
+}
+
 const tests = {
+  async 'card choice shares one worker and refuses a different card library'() {
+    put_cuda()
+    const client = new Client(program), other = new Client(program), end = new AbortController(), devices = []
+    const device = async (device) => (await client.transcribe(wav, { ...fields, device })).service.device
+    assert.equal(await device('cuda'), 'cuda', 'the job uses CUDA when asked')
+    other.hold(model.name, { device: 'cuda', signal: end.signal, onDevice: (name) => devices.push(name) }).catch(() => {})
+    await until('the hold uses CUDA too', () => devices.at(-1) === 'cuda')
+    assert.equal(await device('gpu'), 'cuda', 'a generic request joins the loaded worker')
+    const conflict = { status: 409, param: 'device', code: 'cuda_in_use' }
+    await assert.rejects(client.hold(model.name, { device: 'vulkan' }), conflict)
+    await assert.rejects(device('vulkan'), conflict)
+    assert.equal(events('ready').length, 1)
+    end.abort()
+    assert.equal(await after_cuda(client), 'vulkan', 'an idle model can change to Vulkan')
+    assert.equal(await device('gpu'), 'vulkan')
+    assert.deepEqual(events('ready').map(e => e.device.device), ['cuda', 'vulkan'])
+  },
+  async 'card choice never changes a running job'() {
+    put_cuda()
+    const client = new Client(program), other = new Client(program)
+    const first = client.transcribe(wav, { ...fields, language: 'slow' })
+    await until('the default worker starts', () => fs.existsSync(log) && events('ready').length)
+    await assert.rejects(other.transcribe(wav, { ...fields, device: 'cuda' }), { status: 409, param: 'device', code: 'vulkan_in_use' })
+    assert.equal((await first).service.device, 'vulkan')
+    assert.equal(events('ready').length, 1)
+  },
+  async 'card choice does not leave a failed CUDA request as the default'() {
+    const client = new Client(program)
+    await assert.rejects(client.transcribe(wav, { ...fields, device: 'cuda' }), { code: 'cuda_files' })
+    assert.equal((await client.transcribe(wav, fields)).service.device, 'vulkan', 'the default still starts Vulkan')
+  },
+  async 'card choice survives an update while the model is held'() {
+    put_cuda()
+    const client = new Client(program), end = new AbortController(), devices = []
+    client.hold(model.name, { device: 'cuda', signal: end.signal, onDevice: (name) => devices.push(name) }).catch(() => {})
+    await until('the first hold starts CUDA', () => devices.at(-1) === 'cuda')
+    add_version('0.10.0', '', fake_next)
+    await until('the new version takes over with CUDA', () => version_now() === '0.10.0')
+    assert.deepEqual(events('ready').map(e => e.device.device), ['cuda', 'cuda'])
+    end.abort()
+  },
+  async 'card choice defers an update without usable CUDA files'() {
+    put_cuda()
+    const client = new Client(program), end = new AbortController(), devices = []
+    client.hold(model.name, { device: 'cuda', signal: end.signal, onDevice: (name) => devices.push(name) }).catch(() => {})
+    await until('the current version uses CUDA', () => devices.at(-1) === 'cuda')
+    const { pid } = running()
+    // The old worker has its four files open. A new worker must reject this folder.
+    fs.writeFileSync(path.join(cuda, 'other.dll'), 'extra')
+    add_version('0.10.0', '', fake_next)
+    await until('the service decides on the update', () => events('later').length || has('0.10.0', 'failed') || version_now() === '0.10.0')
+    assert.equal(events('later').length, 1, 'a version without CUDA must wait')
+    assert.equal(running().pid, pid)
+    assert.equal((await client.transcribe(wav, { ...fields, device: 'cuda' })).service.device, 'cuda')
+    assert.deepEqual(events('ready').map(e => e.device.device), ['cuda', 'cpu'])
+    end.abort()
+  },
+  async 'card choice checks CUDA files before loading and allows an explicit fallback'() {
+    const client = new Client(program), end = new AbortController(), lines = []
+    const job = () => client.transcribe(wav, { ...fields, device: 'cuda' })
+    const bad = { status: 409, param: 'device', code: 'cuda_files' }
+    await assert.rejects(job(), bad, 'missing CUDA files must be reported')
+    put_cuda()
+    fs.writeFileSync(path.join(cuda, 'cublas64_12.dll'), 'xxx')
+    await assert.rejects(job(), bad, 'a wrong hash with the right size is refused')
+    put_cuda()
+    fs.linkSync(path.join(cuda, 'ggml-cuda.dll'), path.join(folder, 'other.dll'))
+    await assert.rejects(job(), bad, 'the files must belong to this service alone')
+    fs.rmSync(path.join(folder, 'other.dll'))
+    fs.writeFileSync(path.join(cuda, 'other.dll'), 'extra')
+    client.hold(model.name, { device: 'cuda', signal: end.signal, onDevice: (...line) => lines.push(line) }).catch(() => {})
+    await until('the hold reports extra CUDA files', () => lines.at(-1)?.[2] === 'cuda_files')
+    assert.equal(events('ready').length, 0, 'there was no automatic fallback')
+    const failed = events('failed').length
+    await assert.rejects(new Client(program).transcribe(wav, fields), { status: 409, param: 'device', code: 'cuda_in_use' })
+    assert.equal(events('failed').length, failed, 'a generic job must not restart a failed CUDA hold')
+    end.abort()
+    assert.equal(await after_cuda(client), 'vulkan')
+  },
   async 'the app chooses the device, and two devices are two copies'() {
     const client = new Client(program), one = new Client(program), devices = [], end = new AbortController()
     client.hold(model.name, { device: 'cpu', signal: end.signal, onDevice: (device) => devices.push(device) }).catch(() => {})
