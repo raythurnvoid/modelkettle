@@ -11,7 +11,7 @@
 #define MINUTE_SECONDS 60
 #endif
 constexpr std::chrono::seconds a_day{DAY_SECONDS}, a_minute{MINUTE_SECONDS};
-// The exit code of a newer version that works, but has no room next to the older one.
+// The exit code of a newer version that works but cannot take over yet.
 constexpr int try_later = 4;
 
 // The values of our releases, from release.cpp. The fake program of the tests has its own.
@@ -23,7 +23,8 @@ struct Release {
 Release release(const std::filesystem::path& home);
 
 // Puts this program at the path that the contract promises to all apps, and into the Windows list of installed apps.
-void offer(const std::filesystem::path& program);
+// Gives the reason if the program could not take that path.
+std::string offer(const std::filesystem::path& program);
 // The commands `remove` and `update`.
 int uninstall();
 std::string update(const std::filesystem::path& program);
@@ -40,6 +41,7 @@ struct Upkeep {
   bool change(const std::filesystem::path& folder, const std::string& models);
   void clean_up();
 
+  bool remove_old_program = true;
   std::chrono::steady_clock::time_point next_day = std::chrono::steady_clock::now();
   std::map<std::filesystem::path, std::chrono::steady_clock::time_point> retry_change;
 };

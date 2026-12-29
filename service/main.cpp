@@ -228,7 +228,10 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   // No room next to the old one, or the CUDA files are missing.
   if (later) return try_later;
 
-  offer(self);
+  if (const auto error = offer(self); !error.empty()) {
+    report("{\"event\":\"error\",\"reason\":" + quote(error) + "}");
+    return older ? try_later : 2;
+  }
   const auto line = "{\"contract\":\"0.4\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n";
   write_address(line);

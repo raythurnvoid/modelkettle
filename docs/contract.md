@@ -303,6 +303,10 @@ as always when the service is gone, and finds the loaded model.
   installation, even if the service restarts.
 - When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is tried again
   a week later: the reason can be gone.
+- When Windows cannot put the new program at the fixed path, the old service keeps its address. It tries the switch
+  again a day later. A restart can try sooner. If the new service takes the path and then fails to answer, the old
+  service takes the path back. If Windows blocks that too, the old service still answers and logs the error.
+  With no service running, a blocked path can make `connect` fail. Try again after the file is free.
 - When no model is loaded, there is nothing to test, and the new version takes over. Until its first good job, the older
   version starts first after a restart.
 - When the card has no room for two copies or the new version lacks the CUDA files for a loaded CUDA model,

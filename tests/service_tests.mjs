@@ -68,6 +68,26 @@ const hanging = () => {
 }
 // The program at the path that the contract promises.
 const promised = path.join(home, 'modelkettle.exe')
+const old_program = path.join(versions, 'old-program')
+const same = (version) => fs.statSync(promised, { bigint: true }).ino ===
+  fs.statSync(path.join(versions, version, 'modelkettle.exe'), { bigint: true }).ino
+// Keep the program readable, but deny replacement until the pipe closes.
+const while_blocked = async (check) => {
+  const reader = spawn('powershell.exe', ['-NoProfile', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    $file = [IO.File]::Open((Join-Path $env:MODELKETTLE_HOME 'modelkettle.exe'), 'Open', 'Read', 'Read')
+    'held'
+    [Console]::ReadLine()`])
+  const closed = once(reader, 'exit')
+  try {
+    const [message] = await Promise.race([once(reader.stdout, 'data'), closed])
+    assert.equal(String(message).trim(), 'held')
+    await check()
+  } finally {
+    reader.stdin.end()
+    await closed
+  }
+}
 const update = async () => (await promisify(execFile)(promised, ['update'], { timeout: 30_000 })).stdout.trim()
 // All files below a folder, with their size and the time of their last change.
 const files_in = (from) => Object.fromEntries(fs.readdirSync(from, { recursive: true }).sort().map((name) => {
@@ -958,9 +978,14 @@ const tests = {
     const frozen = running().pid
     raw_job('freeze-' + frozen).catch(() => {})
     try {
-      assert.equal((await job).text, 'verbatim')
-      await until('the old service takes its address back', () => version_now() === '0.1.0')
-      assert.equal(JSON.parse(await connect()).pid, pid)
+      await while_blocked(async () => {
+        assert.equal((await job).text, 'verbatim')
+        await until('the old service takes its address back', () => version_now() === '0.1.0')
+        assert.equal(JSON.parse(await connect()).pid, pid)
+        assert(same('0.2.0'), 'the reader blocked the return to the old program')
+        assert(events('error').some(({ reason }) => /Could not replace the program/.test(reason)), 'a blocked rollback is logged')
+        assert.equal(await raw_job('en'), 200)
+      })
     } finally {
       if (version_now() === '0.2.0') process.kill(frozen)
     }
@@ -990,8 +1015,10 @@ const tests = {
     await begins('0.3.1')
     const job = client.transcribe(wav, { ...fields, language: 'sleep-' + pid })
     await until('0.3.1 has the address', () => version_now() === '0.3.1')
+    assert(same('0.3.1'))
     process.kill(running().pid)
     assert.equal(JSON.parse(await connect(program, { timeout: 20_000 })).pid, pid, 'the old one has its address again')
+    assert(same('0.2.0'), 'the old service takes the promised path back')
     assert.equal((await job).text, 'verbatim')
     // The new one crashes after it has the address: the next start takes it again.
     await begins('0.4.0')
@@ -1080,6 +1107,7 @@ const tests = {
       check.catch(() => {})
       await until('the release check starts', () => paused)
       await until('the newest version takes over', () => version_now() === '0.10.0')
+      assert(same('0.10.0'), 'the announced version owns the promised path')
       app = await holder(promised)
       paused.end(latest)
       assert.match(await check, /No newer release.*0.10.0/, 'a completed switch is current')
@@ -1093,7 +1121,9 @@ const tests = {
       await crash()
       fs.unlinkSync(path.join(versions, '0.10.0/modelkettle.exe'))
       assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
+      assert(same('0.1.0'), 'the fallback owns the path after the program was lost')
       assert.equal(await raw_job('en'), 200)
+      await until('cleanup frees the old name before repair', () => !fs.existsSync(old_program))
       assert.equal(asked.length, 5, 'the fallback does not download a repair')
       files[info_url] = latest
       const url = zip_url('0.10.0'), zip = files[url]
@@ -1114,6 +1144,9 @@ const tests = {
       fs.writeFileSync(path.join(versions, '0.10.0/failed'), '')
       await assert.rejects(update(), { code: 2, stderr: /failed its test/ }, 'repair never clears a failed test')
       assert.deepEqual(asked.slice(9), [info_url])
+      fs.linkSync(next, old_program)
+      await promisify(execFile)(promised, ['remove'])
+      assert(!fs.existsSync(old_program), 'removal clears a name left by a crash')
     } finally { await app?.end(); end() }
   },
   async 'an update before the first job must pass the model test too'() {
@@ -1149,10 +1182,19 @@ const tests = {
         assert.equal(has('0.1.0', 'works'), old_worked)
         await update()
         await until('the new version has the address', () => version_now() === '0.10.0')
+        await service_ends()
         assert.equal(events('ready').length, 0, 'no app loaded a model')
         assert.equal(await raw_job('en'), behaves ? 500 : 200)
         await crash()
+        if (behaves) {
+          assert(has('0.10.0', 'pending') && same('0.10.0'))
+          await while_blocked(async () => {
+            await assert.rejects(connect(promised), { code: 2, stderr: /No version of the service started/ }, 'a blocked cold start cannot publish a mismatched path')
+            assert.deepEqual(events('start').map(({ version }) => version), ['0.1.0'], 'a pending version cannot start first')
+          })
+        }
         assert.equal(JSON.parse(await connect(promised)).version, behaves ? '0.1.0' : '0.10.0')
+        assert(same(behaves ? '0.1.0' : '0.10.0'))
         await promisify(execFile)(promised, ['remove'])
         fs.rmSync(promised)
         shareModel(path.join(folder, 'model.gguf'), model.name)
@@ -1403,8 +1445,25 @@ const tests = {
     }
     end()
   },
+  async 'the old service stays while Windows blocks the new program at the promised path'() {
+    const app = await holder(), { pid } = running()
+    try {
+      await while_blocked(async () => {
+        add_version('0.10.0', '', fake_next)
+        await until('the service decides on the update', () => events('later').length || has('0.10.0', 'failed') || version_now() === '0.10.0')
+        assert(same('0.1.0'), 'the reader blocked replacement')
+        assert.equal(version_now(), '0.1.0', 'a blocked launcher keeps the old address')
+        assert.equal(running().pid, pid)
+        assert(events('error').some(({ reason }) => /Could not replace the program/.test(reason)))
+        assert.equal(events('later').length, 1)
+        assert.equal(await raw_job('en'), 200)
+      })
+      await until('the new version takes over after the file closes', () => version_now() === '0.10.0')
+      assert(same('0.10.0'))
+      await service_ends(pid)
+    } finally { await app.end() }
+  },
   async 'the promised program is the newest one that started'() {
-    const same = (version) => fs.statSync(promised).ino === fs.statSync(path.join(versions, version, 'modelkettle.exe')).ino
     await connect()
     assert(same('0.1.0'))
     const broken = path.join(versions, '0.9.0')
@@ -1418,16 +1477,32 @@ const tests = {
     await old
     await crash()
     add_version('0.10.0', '', fake_next)
-    await connect(next)
+    const { version } = JSON.parse(await connect(next))
+    // A service started by the other connect can still win after the crash.
+    if (version === '0.1.0') await until('the newer version has the address', () => version_now() === '0.10.0')
+    else assert.equal(version, '0.10.0')
     assert(same('0.10.0'))
+    const first = events('start')[0]
+    if (first.version === '0.1.0') await service_ends(first.pid)
     await crash()
+    // The previous service ended before it could remove the temporary name.
+    fs.linkSync(program, old_program)
     assert.equal(JSON.parse(await connect(promised)).version, '0.10.0')
+    assert(same('0.10.0'))
+    await until('restart clears the old name', () => !fs.existsSync(old_program))
     await crash()
     // It repairs no version: its own folder is the home folder.
     const newest = path.join(versions, '0.10.0/modelkettle.exe')
     fs.rmSync(newest), fs.writeFileSync(newest, 'damaged')
+    await while_blocked(async () => {
+      await assert.rejects(connect(promised), { code: 2, stderr: /No version of the service started/ }, 'a reader can still block the last link')
+    })
+    assert.equal(fs.statSync(promised).nlink, 1, 'a blocked replacement leaves no extra name')
     assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
+    assert(same('0.1.0'), 'the fallback owns the path after damage')
+    assert.equal(await raw_job('en'), 200)
     assert.equal(fs.readFileSync(newest, 'utf8'), 'damaged')
+    await until('the old name goes after connect exits', () => !fs.existsSync(old_program))
     assert.equal(fs.readdirSync(versions).length, 3, 'the folder of versions is as before')
     // For another home folder it does not copy this one, with the keys and the models.
     const other = path.join(folder, 'other home')

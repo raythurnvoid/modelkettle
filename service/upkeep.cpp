@@ -22,6 +22,7 @@ bool is_new(const std::filesystem::path& file, std::chrono::seconds time) {
 
 // Removal cancels the command, including a download that has stopped responding.
 const std::filesystem::path checking = "versions/checking";
+const std::filesystem::path old_program = "versions/old-program";
 
 // The user removes modelkettle at this moment. A `remove` that was stopped can leave this file, so only a new one counts.
 bool is_removed() { return is_new("versions/remove", 2s); }
@@ -42,15 +43,32 @@ bool download(const std::string& address, const std::string& file, const std::st
 }
 }
 
-void offer(const std::filesystem::path& program) {
+std::string offer(const std::filesystem::path& program) {
   std::error_code error;
-  // A second name for the same file. It takes the place in one step, so an app always finds a program.
-  const auto next = "versions/new-" + random_hex(8);
-  std::filesystem::create_hard_link(program, next, error);
-  std::filesystem::rename(next, program.filename(), error);
-  std::filesystem::remove(next, error);
+  if (!std::filesystem::equivalent(program, program.filename(), error)) {
+    // Replace the name in one step, so an app always finds a program.
+    const auto next = "versions/new-" + random_hex(8);
+    std::filesystem::create_hard_link(program, next, error);
+    if (error) return "Could not link the program (Windows error " + std::to_string(error.value()) + ").";
+    std::filesystem::rename(next, program.filename(), error);
+    // If the version file was lost, Windows cannot replace the last name of the running connect.
+    std::error_code ignored;
+    if (error == std::errc::permission_denied && std::filesystem::hard_link_count(program.filename(), ignored) == 1) {
+      std::filesystem::remove(old_program, ignored);
+      std::filesystem::create_hard_link(program.filename(), old_program, ignored);
+      if (!ignored) {
+        std::filesystem::rename(next, program.filename(), error);
+        if (error) std::filesystem::remove(old_program, ignored);
+      }
+    }
+    if (error) {
+      std::filesystem::remove(next, ignored);
+      return "Could not replace the program (Windows error " + std::to_string(error.value()) + ").";
+    }
+  }
   const auto home = std::filesystem::current_path();
   if (const auto entry = release(home).entry; !entry.empty()) list_app(entry, program.parent_path().filename().string(), home / program.filename());
+  return {};
 }
 
 int uninstall() {
@@ -84,6 +102,12 @@ int uninstall() {
 
 bool Upkeep::look(bool quiet, const std::string& models) try {
   if (is_removed()) return true;
+  // The old name can go once connect exits. A restart also cleans up after a crash.
+  if (remove_old_program) {
+    std::error_code error;
+    std::filesystem::remove(old_program, error);
+    remove_old_program = bool(error);
+  }
   const auto now = Clock::now();
   if (now >= next_day) {
     next_day = now + a_day;
@@ -123,7 +147,13 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
     if (other != line && is_real(other)) return true;
   }
   if (next) end_service(next);
-  // It can have ended in the middle of the change.
+  // It can have taken the name and then crashed before it answered.
+  std::error_code error;
+  if (next && std::filesystem::equivalent(folder / program.filename(), program.filename(), error)) {
+    if (const auto reason = offer(program); !reason.empty()) report("{\"event\":\"error\",\"reason\":" + quote(reason) + "}");
+  } else if (error) {
+    report("{\"event\":\"error\",\"reason\":\"Could not check the program (Windows error " + std::to_string(error.value()) + ").\"}");
+  }
   write_address(line);
   if (code == try_later) retry_change[folder] = Clock::now() + a_day;
   else std::ofstream{folder / "failed"};
