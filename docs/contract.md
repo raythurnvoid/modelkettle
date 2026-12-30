@@ -1,12 +1,13 @@
 # The contract: how apps share one loaded model
 
-**Draft 0.4. The table in the [README](../README.md) says what works today.**
+**Draft 0.5. The table in the [README](../README.md) says what works today.**
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
 address. One app puts it on the computer, and all others use the same one.
 
-**Words.** *Service*: the program that holds the models. *Job*: one piece of sound to turn into text.
+**Words.** *Service*: the program that holds the models. *Job*: one piece of sound to turn into text, or one question to a
+text model (an LLM, part 9).
 
 ## 1. Get it and connect
 
@@ -14,7 +15,8 @@ address. One app puts it on the computer, and all others use the same one.
 the only copy that runs, and it belongs to no app.
 
 **One app gets it** in its setup or when the user turns on the feature. An app that only uses an existing service
-skips this and uses its own engine when the service is missing. The installing app takes the ZIP of one release (23 MB):
+skips this and uses its own engine when the service is missing. The installing app takes the ZIP of one release (23 MB, from 0.5 about
+35 MB):
 it downloads it from the address of this release, or brings it inside its own installer. Now that is
 [0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0). The app has the SHA-256 of this ZIP in its code.
 Check it, unpack the ZIP into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
@@ -41,7 +43,7 @@ Then:
    and again only when this page says so. It prints one line and ends:
 
    ```json
-   {"contract":"0.4","version":"0.4.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
+   {"contract":"0.5","version":"0.5.0","url":"http://127.0.0.1:50123","key":"…","proof_key":"…","pid":1234}
    ```
 
    `contract` is the number of this page. When it is lower than your app needs, do not send jobs: tell the user to update
@@ -77,8 +79,8 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   already installed can take over after a minute without a job, or after a day (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
-  app. A model leaves the memory 15 minutes after its last job, or after the last app that held it (part 3). The service
-  ends with the last model. No app can end it earlier.
+  app. A model leaves the memory 30 seconds after its last job, or after the last app that held it (part 3). The service
+  ends when it has no model, but not in its first 15 minutes. No app can end it earlier.
 - With administrator rights it only finds a running service and starts nothing, for the same reason.
 
 ## 2. Safety
@@ -118,16 +120,20 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. If your app has another
   name of the same file, it can still delete that one, or rename a new file over it. For an update never write into the
   old file.
-- Draft 0.4 loads only files of Kiita Nano. Do not name another model: it does not load, and each job gets 409.
+- For speech, draft 0.5 loads only files of Kiita Nano. Do not name another model there: it does not load, and each job gets 409.
+  Part 9 has the text models.
 
 ### Keep a model loaded
 
-For an app that must answer fast also after hours without a job, such as a dictation app. Other apps do not need it.
+For an app that must answer fast also after hours without a job, such as a dictation app, and for each app that sends more than
+one job. Without it the model leaves after 30 seconds without a job, and the next job loads it again.
 
 Send `GET <url>/v1/hold?device=gpu&model=<name>` with the key, after step 2 of part 1 and over the same connection. Encode the name
-for a web address (`#` is `%23`). `device` is the same as in a job (part 4). **The answer does not end. The model stays loaded as long as the connection is open.**
-When your app ends or crashes, the system closes the connection. After the last one the normal 15 minutes begin.
+for a web address (`#` is `%23`). `device` is the same as in a job (part 4). A text model also needs `kind=text` (part 9). **The answer does not end. The model stays loaded as long as the connection is open.**
+When your app ends or crashes, the system closes the connection. After the last one the normal 30 seconds begin. So a short
+break, for example a restart of your app, costs no new load.
 
+- The first line also has `hold`, the ID of this connection: `{"hold":"5f0c…","device":null}`. You need it only for "I am done" below.
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
   `{"device":"vulkan"}`, `{"device":"cuda"}`, `{"device":"cpu"}` or `{"device":null}` while the model loads. **Leave out a line or a field that you do not know:** later
   versions can send other ones.
@@ -141,7 +147,11 @@ When your app ends or crashes, the system closes the connection. After the last 
   hold the model again: at once, then every 10 seconds.
 - 400, 401 and 409 mean the same as for a job (part 6). 429: more than 32 connections hold a model.
 - Turn off the time limit of your web library for this one. (`fetch` in Node ends it after 5 minutes.)
-- To free the memory, close the connection.
+- **"I am done, unload it":** send `DELETE <url>/v1/hold?id=<hold>` with the key, after step 2 of part 1 and over the same new connection.
+  This ends only your own hold, and its connection closes. When no other app holds or uses the model, it leaves the memory now, and
+  the answer is `{"unloaded":true}`. It comes after the memory is free. Else the model stays for the others: `{"unloaded":false}`. 404: this
+  hold has ended already. The ID works once. No app can end the hold of another app with a name of the model.
+- Without `DELETE`, close the connection. The model leaves 30 seconds later when nobody else uses it.
 
 ## 4. Speech to text
 
@@ -220,7 +230,7 @@ When the card does not load the model, all jobs that wait for it get 409 with `p
 |---|---|
 | `cuda_files` | The optional CUDA files are missing or wrong. Check the files or request `vulkan` |
 | `no_card` | The service found no card it can use with that library |
-| `card_full` | There is a card, but it has less than 1,024 MiB free for Vulkan or 1,536 MiB for CUDA |
+| `card_full` | There is a card, but it has less than 1,024 MiB free for Vulkan or 1,536 MiB for CUDA. For a text model see part 9 |
 | `card_failed` | There is a card, but the model did not load on it: an error of the driver, a crash, or no end after 10 minutes |
 
 ```json
@@ -228,6 +238,8 @@ When the card does not load the model, all jobs that wait for it get 409 with `p
 ```
 
 - Your program reads `code`. The message is for people and can change. With `cpu` there is no `code`.
+- Before it says `card_full`, the service ends loaded models that nobody holds or uses, and tries once more. A model that an
+  app holds always stays.
 - A new job or hold can retry the load. A conflict with another library returns the code above without loading.
 - **To use the processor, send the job again with `cpu`.** That is a second copy of the model, in about 520 MiB of normal
   memory. Its text comes about 2 to 8 times later. It can have other words, because the processor calculates a little
@@ -294,7 +306,7 @@ This command does not start the service, contact the internet or need a model.
 
 **The old service keeps taking jobs during a change.** If the service was off, the old version starts first.
 After a minute without a job it starts the new version next to itself. The new one must pass a silent test
-job with each loaded model. Then it gets the address. The old one does the
+job with each loaded speech model. (Part 9 has the text models.) Then it gets the address. The old one does the
 jobs that it has, closes all connections that hold a model, and ends. Your app needs no code for this: it runs `connect`
 as always when the service is gone, and finds the loaded model.
 
@@ -326,6 +338,10 @@ of the apps stay.
 New versions only add fields. An app ignores answer fields that it does not know. A change that breaks apps gets a new
 folder name in place of `.modelkettle`, so old and new apps never meet.
 
+**New in 0.5:** text models (part 9), `kind`, the `hold` ID and `DELETE /v1/hold`. A model without a job and without a hold leaves after 30
+seconds, before it was 15 minutes. For speech nothing else changes, and an app that knows only 0.4 goes on without a change. An app
+that needs text models checks `contract` (part 1): a 0.4 service ignores `kind` in a hold.
+
 **New in 0.4:** the app chooses the `device`, and the service never changes it. Before, the processor did a job when the
 card could not. New are the `code` of an error and `error` in a held connection. `card_starts` is gone. This breaks what 0.3
 promised, but no app used 0.3 yet, so the folder keeps its name. CUDA is optional and requires separate files.
@@ -338,6 +354,71 @@ that knows only 0.2 goes on without a change.
 **New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, and the CUDA
 files of an app. An app that knows only 0.1 goes on without a change.
 
-**Not in draft 0.4:** downloads by the service, text models, live streams, speech output, models with several files,
+**Not in draft 0.5:** downloads by the service, live streams of sound, speech output, pictures, tool calls, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists
 the rules that we left out on purpose.
+
+## 9. Text models (LLMs)
+
+**The model** is one GGUF file with a chat template, for example Gemma. Its name has the form of part 3, and your app gets the file. A model in
+several files (`-00001-of-00003`) does not work. The engine is `llama-server` of llama.cpp b13146. The [README](../README.md) names the
+models that we tried. Another one can work, or give `card_failed`.
+
+**All apps share one loaded copy,** also when they send different prompts and settings. No app gets the text of another one.
+
+**Hold it** as in part 3, with `kind=text`: `GET <url>/v1/hold?kind=text&device=cuda&model=<name>`.
+
+**Send a job:** `POST /v1/chat/completions`, the JSON of the OpenAI route. One new connection for each job, with the proof first, as in part 4.
+
+```json
+{"model":"owner/repo@…/file.gguf#sha256:…","device":"cuda","priority":"live",
+ "messages":[{"role":"system","content":"You fix typing errors."},{"role":"user","content":"helo world"}],
+ "temperature":0,"max_tokens":100,"reasoning_effort":"none"}
+```
+
+| Field | Meaning |
+|---|---|
+| `model`, `device`, `priority` | As in part 4 |
+| `messages` | `role` is `system`, `user` or `assistant`. `content` is a text |
+| `max_tokens` | The longest answer. Left out: until the context is full |
+| `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop` | As in llama.cpp. `temperature` is 0 to 2, and `stop` is a text or up to 4 of them. Left out: the default of llama.cpp or of the model file |
+| `response_format` | `{"type":"text"}`, `{"type":"json_object"}` or `{"type":"json_schema","json_schema":{"schema":{…}}}` |
+| `reasoning_effort` | Only `none`: a model that can think answers at once. Left out: the model decides, and its thoughts come as `reasoning_content` |
+| `stream` | `true`: the answer comes in pieces, as in the OpenAI route |
+
+Any other field, a wrong value or a request over 1 MiB gives 400. **It is never ignored in silence.**
+
+```json
+{"id":"job-7","object":"chat.completion","created":1798650000,"model":"owner/repo@…",
+ "choices":[{"index":0,"message":{"role":"assistant","content":"Hello world."},"finish_reason":"stop"}],
+ "usage":{"prompt_tokens":31,"completion_tokens":4,"total_tokens":35},
+ "service":{"device":"cuda","run_ms":120}}
+```
+
+- **`finish_reason` `length` means that the answer is cut:** `max_tokens` was too small, or the context was full. Do not use such an answer as a whole one.
+- **The context is 8,192 tokens** for the messages and the answer together, for each job. When the messages alone do not fit, you get 400
+  with `param` `messages` and `code` `context_full`. The service never cuts them.
+- **With `stream`** the status comes with the first text. So an error before it has its normal status. An error after it is one last event
+  `data: {"error":{…}}`, without `data: [DONE]`. The event with `finish_reason` also has `usage` and `service`.
+- The model is chosen by the exact file. The same request can still give slightly different words, also with `temperature` 0.
+
+**Order of jobs.** Part 5 counts here too, for each model. A stopped job starts again later by itself. But when a `stream` has already sent
+text, it ends with `code` `stopped`, and your app sends the job again. A higher job can wait up to about 0.3 s for a job that it stops.
+Speech and text models work at the same time and never stop each other.
+
+**Read a long prompt early.** The service remembers the prompts of the last jobs, and reads only what is new in the next one. So an app with long rules
+can send them before the text is there, with `max_tokens` 1, for example when the dictation key goes down. **Use the same priority for this
+job and for the real one.** Then the real one waits for the reading and uses it. With a higher priority it would stop the reading and begin again. A
+hold keeps the model, but not the prompts: other apps can push them out. That costs only time.
+
+**The card.** Speech goes first. A text model loads only when it leaves room for a speech model: 1,536 MiB of free card memory, or 1,024 MiB when the
+service has a speech model on the card. Else you get `card_full`. For Gemma 4 E2B (Q4_K_M) this means 3,319 or 2,807 MiB of free memory before
+the load. After it, the service never ends a text model that an app holds, and never takes it back for a speech model. Text models use the same optional CUDA files
+as speech (part 6). With `cpu` nothing is on the card.
+
+**When something fails,** part 6 counts here too, with `messages` in place of the sound. A job whose model ended gets 500 and is never done again by the service.
+A hold gets a new line with `{"device":null}` when the service loads the model again. It does this sometimes by itself, after 300 jobs and
+5 minutes without one.
+
+**During an update** (part 7) the old service first ends its text models, after the job that runs. The new version does not test them. New text jobs wait
+some seconds. Then they get 503: run `connect` and send them again. When the update fails, the old service loads the model again and does them.
