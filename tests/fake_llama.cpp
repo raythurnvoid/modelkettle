@@ -57,7 +57,7 @@ int main(int count, char** all) {
       const auto names = GetEnvironmentStringsA();
       for (auto at = names; *at; at += std::strlen(at) + 1) answer += std::string(at) + '\n';
       for (const auto& arg : args) answer += arg + '\n';
-      answer.replace(answer.find(key), key.size(), "<key>");
+      for (std::size_t at; (at = answer.find(key)) != std::string::npos;) answer.replace(at, key.size(), "<key>");
     }
     if (text == "running") answer = std::to_string(running.load());
     if (text == "body") answer = request.body;

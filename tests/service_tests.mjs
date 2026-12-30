@@ -311,21 +311,22 @@ const tests = {
     assert.equal(running().pid, pid)
   },
   async 'update test: DELETE frees the last model at once, and the next loaded one tests the newer version'() {
-    const { pid } = JSON.parse(await connect()), app = hold(model.name, 'speech')
+    const client = new Client(program)
+    await client.connect()
+    const app = hold(model.name, 'speech')
     await app.loaded()
-    // Jobs of another model come all the time, so the change waits.
-    const other = add_model('other.gguf', 'other').name
-    let working = true
-    const jobs = (async () => { while (working) await raw_job('slow', 'background', other) })()
+    await client.transcribe(wav, fields)
+    // It waits for the quiet minute, because the model is held.
     add_version('0.2.0', 'no job')
-    await sleep(1500)
+    await sleep(1000)
     const begun = Date.now(), { body } = await unload(app.lines[0].hold)
     assert.equal(body, '{"unloaded":true}')
     assert(Date.now() - begun < 1500, 'it does not wait for the newer version')
-    working = false
-    await jobs
-    await until('the other model tests it', () => has('0.2.0', 'failed'))
-    assert.equal(running().pid, pid)
+    await sleep(3500)
+    assert.equal(events('change').length, 0, 'nothing is loaded after the quiet minute, so the newer version waits')
+    await client.transcribe(wav, fields)
+    await until('the next model tests it', () => has('0.2.0', 'failed'))
+    assert.equal(running().version, '0.1.0')
   },
   async 'update test: with only a text model loaded, its engine must work in the newer version'() {
     const client = await with_text(), { pid } = running()
@@ -344,13 +345,16 @@ const tests = {
   async 'update test: the older version ends its text model for the test, never in a job, and no text job is lost'() {
     const client = await with_text(), { pid } = running(), app = hold(text_model)
     await app.loaded()
-    const first = client.chat(question('slow'))
+    const first = chat(question('slow'))
     await sleep(500)
     add_version('0.2.0', 'late')
     fs.utimesSync(path.join(versions, '0.2.0'), 1, 1)
     await until('the change begins', () => events('change').length)
     // More than a day, so it begins in the middle of a job.
-    assert.match(await text_of(first), /^(word ){30}/, 'the job had its whole text')
+    // Not with the client: that sends a lost job again.
+    const { status, body } = await first
+    assert.equal(status, 200, 'the update does not end the job')
+    assert.match(JSON.parse(body).choices[0].message.content, /^(word ){30}/)
     await new Client(promised).transcribe(wav, { ...fields, device: 'cpu' })
     const second = client.chat(question('waits'))
     assert.equal(await text_of(second), 'You said: waits')
@@ -560,6 +564,7 @@ const tests = {
       await sleep(600)
       assert.equal(await text_of(client.chat(question('running'))), '0', 'the engine does nothing for it')
     }
+    assert.equal(events('failed').length, 0, 'the next job did not wait for its limit')
   },
   async 'a text engine that ends or stands still gives one clear error, and the next job works'() {
     await with_text()
@@ -571,6 +576,7 @@ const tests = {
       assert.equal((await chat(question('next'))).status, 200, what)
     }
     assert.equal(engines().length, 1, 'no engine is left over')
+    assert.equal(events('failed').length, 2, 'the job that ended the engine ran only once')
     const lost = await chat(question('half', { stream: true }))
     assert.match(lost.body, /half[^]*"error"/)
     const [pid] = engines()
