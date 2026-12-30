@@ -9,7 +9,7 @@ add_library(crispasr-model STATIC
 target_include_directories(crispasr-model PUBLIC . ${crispasr_SOURCE_DIR}/src)
 target_compile_definitions(crispasr-model PUBLIC _USE_MATH_DEFINES)
 target_link_libraries(crispasr-model PUBLIC ggml-release)
-add_library(crispasr-worker STATIC worker.cpp)
+add_library(crispasr-worker STATIC worker.cpp ${CMAKE_SOURCE_DIR}/common/card.cpp)
 target_include_directories(crispasr-worker PUBLIC . PRIVATE ${CMAKE_SOURCE_DIR}/common)
 target_link_libraries(crispasr-worker PRIVATE crispasr-model)
 if(MSVC)

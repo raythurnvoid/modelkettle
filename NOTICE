@@ -12,7 +12,10 @@ Part                              Project                                       
 Model code in engines/crispasr    CrispASR, github.com/cattworks-studio/CrispASR  MIT (its LICENSE file). Its KIITA.md
   (downloaded and patched)          commit 06e575ee                                 says Apache-2.0 for the Kiita parts.
                                                                                     Both texts are included.
-GGML libraries                    llama.cpp b13146, github.com/ggml-org/llama.cpp MIT
+GGML libraries, llama-server,     llama.cpp b13146, github.com/ggml-org/llama.cpp MIT
+  llama-fit-params and their
+  libraries
+JSON reader (also in llama.cpp)   nlohmann/json, github.com/nlohmann/json         MIT
 OpenMP library (libomp)           LLVM, in the llama.cpp release for Windows      Apache-2.0 with LLVM exceptions
 Web server and client             cpp-httplib v0.71.0,                            MIT
                                     github.com/yhirose/cpp-httplib
@@ -20,4 +23,4 @@ Unicode tables in the model code  Unicode, Inc.                                 
 Visual C++ runtime (Windows)      Microsoft, from the Visual Studio build tools   Visual Studio redistributable terms
 
 The speech model Kiita Nano is not part of this program. It has its own license (Apache-2.0) and notice, see
-engines/crispasr/licenses/Kiita-NOTICE.txt.
+engines/crispasr/licenses/Kiita-NOTICE.txt. Text models are not part of it either. Each has its own license.

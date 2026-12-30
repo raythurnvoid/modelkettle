@@ -20,7 +20,7 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | In a change, take the lock from the old service at once | The old one keeps it until its last job is done. When the new one crashes in this time, the apps wait for the end of these jobs |
 | Refuse many open connections of one program | A program with 600 of them can make `connect` end a good service. The next one starts at once |
 | Look for a damaged file in a version that still starts | `connect` makes a new copy only when its version does not start. When a file for the card is damaged, each job on the card gets `no_card` |
-| Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: 15 minutes after the last job, or days when an app holds a model |
+| Look at a damaged newer version while an older service runs | The newer app uses the older service. The new copy comes when that service has ended: at the earliest after 15 minutes, or after days when an app holds a model |
 | Refuse a home folder behind a link | A user who moves `.modelkettle` to a place where others can write takes that risk |
 | Allow administrator rights when all programs of the user have them (no UAC) | `connect` gives an error on such a computer |
 | Leave the job object of the app (`CREATE_BREAKAWAY_FROM_JOB`) | Some apps end their child programs with them. Then the service ends too, and the next `connect` starts it again |
@@ -57,6 +57,13 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | Keep two names of the same SHA-256 apart while the file is checked | When one app names a wrong file, a job of another app in the same half second gets 409 too |
 | Make the unused reserve of the engine smaller | For each loaded model, Windows promises 631 MiB to the engine, which uses less than 0.1 MiB of them. The rest takes no RAM. But when Windows has promised nearly all its memory (RAM and page file), a program can fail to start |
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
+| **Text models** | |
+| Tool calls, pictures and sound in a text job, other routes such as embeddings | The app gets 400 or 404 |
+| Choose the context or the guessing of words for each app | All apps share one context size. Guessing makes a text that repeats its input about twice as fast, and free writing 14 to 20% slower |
+| Keep the prompts of an app that holds the model | Many long prompts of other apps push them out. The next job then reads its prompt again: 0.2 to 0.3 s for 1,000 tokens (RTX 2060) |
+| Go on with a stopped stream | The app sends the job again |
+| An order between speech and text on one card | Both work at the same time and slow each other a little |
+| Take the room of a held text model for a speech model | Speech gets `card_full` when another program filled the card after the speech model left ([contract, part 9](contract.md#9-text-models-llms)) |
 | **Jobs** | |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the app gets the error |

@@ -1,11 +1,11 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.4. Speech to text, on Windows. Not ready for real
-use: no real app uses it yet, only our own small test apps.
+**One loaded AI model for all apps on a computer.** Draft 0.5. Speech to text and text models (LLMs), on Windows. Not ready for real
+use yet. The last release is 0.4.0: it has speech only, and keeps a model 15 minutes instead of 30 seconds.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
 
-**The idea.** One small service per user loads the model once. All apps send their sound to it over a local web address.
+**The idea.** One small service per user loads the model once. All apps send their sound or their question to it over a local web address.
 
 ```
    without                                   with modelkettle
@@ -38,8 +38,8 @@ program, started once for each app. When you read these numbers, know this:
 - **Apps share only the same model file.** Ten apps with ten models load ten models. Two versions of one model count as
   two. Nothing tells apps yet which version to take.
 - **With one app it saves nothing.** With two apps it saves memory only while both have the model loaded.
-- **It can cost memory.** The service keeps a model for 15 minutes after its last job, or as long as an app holds it. An
-  app that frees its model at once is better off without the service when no other app uses it.
+- **It can cost memory.** The service keeps a model for 30 seconds after its last job, or as long as an app holds it. An app can also
+  say "I am done", and the model leaves at once when no other app uses it.
 - **Normal memory (RAM) is not in the table, because our numbers were too uneven.** For two apps the service
   took 193 to 266 MiB, and two own copies took 391 to 441 MiB. For one app it took about 230 MiB ([decision
   3](docs/decisions.md#3-one-front-process-and-one-worker)).
@@ -48,26 +48,27 @@ program, started once for each app. When you read these numbers, know this:
 - **For two apps there is a simpler way:** each one frees its own model after some minutes without work. That saves
   nothing while both apps work, and the first text after a break comes 1.3 to 3 s later ([decision
   1](docs/decisions.md#1-build-our-own-small-service-for-speech-only)).
-- The program takes 70 MB on the disk, once for all apps. The version before it stays too, so later it is 140 MB.
+- The program takes about 100 MB on the disk, once for all apps. The version before it stays too, so later it is about 200 MB.
 
 ## What works today, and what does not
 
-A *job* is one piece of sound to turn into text.
+A *job* is one piece of sound to turn into text, or one question to a text model.
 
 | Part | State |
 |---|---|
 | `modelkettle connect` finds the one service of the user, or starts it. Two apps use one loaded model | **works** (Windows) |
 | Speech to text with word times, on the card or on the processor | **works** (Windows) |
+| Text models (LLMs) as one GGUF file, with the OpenAI route for chat, whole or in pieces. Apps share one copy and each sends its own prompt and settings. An app never gets the text of another one | **new in 0.5** (Windows) |
 | Three priorities. A dictation stops a running job of lower priority, and that job runs again later | **works** |
 | The app chooses the graphics card or the processor (CPU) for each model. The service never changes it. When the card is missing, full or broken, the app gets a fixed reason and decides | **works** |
-| An app keeps a model loaded as long as it is open, also for hours without a job. When the app crashes, the normal 15 minutes begin | **works** |
+| An app keeps a model loaded as long as it is open, also for hours without a job. When the app ends or crashes, the model leaves 30 seconds later. The app can also free it at once | **works** |
 | Each model is one exact file, named by commit and SHA-256. Two apps with two files: two loaded models | **works** |
 | One program for all apps at a fixed path. One app gets it, and the user removes it in the Windows list of installed apps | **works** (Windows) |
-| A newer version takes over while apps hold a model. It loads first and does a test job, so no dictation waits for it. A version that fails this test is not used | **works** (Windows) |
+| A newer version takes over while apps hold a model. It loads first and does a test job with each loaded model, so no dictation waits for it. A version that fails this test is not used | **works** (Windows) |
 | A damaged copy or a service that hangs is replaced | **works** (Windows) |
 | **Update modelkettle** in Windows or `modelkettle.exe update` checks once and installs only a newer signed release | **works** (Windows). Tested with the command from 0.3.1 to 0.4.0 with a loaded model |
 | An app with administrator rights only uses a running service and starts none | built, **not tested** with such an app |
-| Error 400 for each field or value that the service cannot use, 429 when 48 jobs run or wait | **works** |
+| Error 400 for each field or value that the service cannot use, 429 when 48 speech jobs or 48 text jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
 | A ready program to download: [release 0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0) | **works** (Windows) |
@@ -151,6 +152,17 @@ until the app ends or stops it:
 client.hold(model, { device, onDevice: (name, error, code) => console.log(name ?? code ?? error ?? 'the model loads') }).catch(showError)
 ```
 
+A text model works the same way, with its own exact file. `chat` takes the fields of the [contract](docs/contract.md#9-text-models-llms):
+
+```js
+let holdId
+client.hold(textModel, { kind: 'text', device: 'cuda', onHold: (id) => { holdId = id } }).catch(showError)
+const answer = await client.chat({ model: textModel, device: 'cuda', priority: 'live', max_tokens: 200,
+  messages: [{ role: 'user', content: 'Write a short greeting.' }] })
+console.log(answer.choices[0].message.content)
+await client.unload(holdId) // "I am done": frees the memory now when no other app uses the model
+```
+
 What the client does for you:
 
 1. It runs `modelkettle connect`. That prints the address and two keys.
@@ -176,11 +188,12 @@ program.** For `background` jobs also read [part 5](docs/contract.md#5-order-of-
   error and can [ask for a new load](docs/contract.md#6-when-something-fails).
 - **Three priorities.** `live`: a person waits for this text. `interactive`: a person watches, for example live
   captions. `background`: nobody waits.
+- **Two engines.** Speech runs on [CrispASR](https://github.com/CrispStrobe/CrispASR), and text on the `llama-server` of llama.cpp. The apps see only the service.
 - **One card worker per model.** Vulkan comes with the program. An app can ask for CUDA on NVIDIA with
   [four optional files](docs/contract.md#optional-cuda-files-on-windows). A generic GPU request joins either worker.
   With no worker it starts Vulkan, unless a failed CUDA hold is still open. Then the request gets `cuda_in_use`.
-- **The service belongs to no app.** It goes on when the app that started it ends. It ends 15 minutes after the last
-  job, when no app holds a model.
+- **The service belongs to no app.** It goes on when the app that started it ends. It ends when no model is
+  loaded and it ran for at least 15 minutes.
 
 Why it is built like this, with numbers and the other ways we looked at: [decisions](docs/decisions.md). What we left
 out on purpose: [later](docs/later.md).
@@ -195,13 +208,15 @@ out on purpose: [later](docs/later.md).
   none of 400, both ways. While a render kept the card full and busy, it was 22 of 200 with the shared model (worst 5.6
   s) and 25 of 200 with own copies (worst 4.0 s). In another test the worst one of 2,725 started 8 s late ([decision
   7](docs/decisions.md#7-three-priorities-and-a-stop-inside-a-piece)).
-- After 15 minutes without work the service ends and frees its card memory, when no app holds a model. The next text then
+- When no app holds a model, it leaves the memory 30 seconds after its last job. The next text then
   comes later: after 2.5 s in our test, worst 3.9 s. (20 starts shortly after each other. After a long break it can take
   longer, we did not measure it.)
 - A word list helps, but it is no promise. With 1,000 words in the list, 63 of 71 names were right in our test, and 59
   without a list.
 - Any program of the same user can read the key and use the service. Other users cannot read it.
-- One model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
+- One speech model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
+- A text model needs more free card memory than its own size, because room for speech must stay
+  ([contract, part 9](docs/contract.md#9-text-models-llms)). Tried with Gemma 4 E2B (Q4_K_M). No tool calls and no pictures.
 
 ## What is tested
 

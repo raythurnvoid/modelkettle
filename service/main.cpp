@@ -4,12 +4,16 @@
 #include "models.h"
 #include "system.h"
 #include "upkeep.h"
-#include "worker.h"
+#include "chat.h"
+#include "crispasr/worker.h"
+#include "llama/worker.h"
 #include <httplib.h>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <condition_variable>
 #include <ctime>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -42,10 +46,13 @@ std::string read_wav(const std::string& file) {
   throw std::invalid_argument("Send 16 kHz mono PCM16 WAV.");
 }
 
-// `param` is the form field that is wrong. `code` is the reason for a program, see Answer.
+// `param` is the field that is wrong. `code` is the reason for a program, see Answer.
+std::string error_json(const std::string& message, const std::string& param, const std::string& code) {
+  return "{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + (code.empty() ? "" : ",\"code\":" + quote(code)) + "}}";
+}
 void fail(httplib::Response& response, int status, const std::string& message, const std::string& param = {}, const std::string& code = {}) {
   response.status = status;
-  response.set_content("{\"error\":{\"message\":" + quote(message) + (param.empty() ? "" : ",\"param\":" + quote(param)) + (code.empty() ? "" : ",\"code\":" + quote(code)) + "}}", "application/json");
+  response.set_content(error_json(message, param, code), "application/json");
 }
 
 // The name of a device for an app.
@@ -63,7 +70,28 @@ void write(std::ofstream& log, const std::string& event) {
   log << "{\"at\":\"" << at << "\"," << event.substr(1) << std::endl;
 }
 
-// An older service starts this one with more `args`: two for share_address(), and the name and the device of each of its models.
+// An app that holds a model. `model` is null after the app has ended the hold with its ID.
+struct Hold {
+  std::mutex mutex;
+  std::shared_ptr<Engine> model;
+};
+
+// A text job whose answer goes out in pieces. Its thread ends with it.
+struct Stream {
+  std::mutex mutex;
+  std::condition_variable news;
+  std::deque<std::string> pieces;
+  std::optional<Answer> answer;
+  std::atomic<bool> gone = false;
+  std::thread thread;
+  ~Stream() {
+    gone = true;
+    if (thread.joinable()) thread.join();
+  }
+};
+
+// An older service starts this one with more `args`: two for share_address(), and the name and the device of each of its models
+// (State::loaded of Models).
 int serve(const std::vector<std::string>& args, std::ofstream& log) {
   const std::filesystem::path self = std::u8string(args[0].begin(), args[0].end());
   const auto version = self.parent_path().filename().string();
@@ -73,7 +101,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   httplib::Server server;
   server.set_tcp_nodelay(true);
   // A job holds its thread while it waits. There must always be one for a proof.
-  server.new_task_queue = [] { return new httplib::ThreadPool(8, 128); };
+  server.new_task_queue = [] { return new httplib::ThreadPool(8, 192); };
   server.set_socket_options([](socket_t socket) {
     // Else another program can open the same port, and get the sound.
     httplib::set_socket_opt(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
@@ -99,7 +127,8 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     write(log, event);
   };
   Models models(args[0], report);
-  std::atomic<int> jobs = 0, holds = 0;
+  // Each kind has its own number, so many text jobs never refuse the sound of somebody who speaks.
+  std::atomic<int> speech_jobs = 0, text_jobs = 0, holds = 0;
   std::atomic<std::chrono::steady_clock::time_point> last_job = std::chrono::steady_clock::now();
   // A newer version has the address, and this service ends after its last job.
   std::atomic<bool> replaced = false;
@@ -129,23 +158,61 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   server.Get("/v1/service", [&](const httplib::Request& request, httplib::Response& response) {
     response.set_content("{\"proof\":\"" + hmac_sha256(proof_key, request.get_param_value("nonce")) + "\"}", "application/json");
   });
+  std::mutex ids_mutex;
+  std::map<std::string, std::weak_ptr<Hold>> ids;
   // The model stays loaded as long as this connection is open. When the app ends or crashes, the system closes it.
   server.Get("/v1/hold", [&](const httplib::Request& request, httplib::Response& response) {
     auto place = std::shared_ptr<void>(nullptr, [&](void*) { --holds; });
     if (++holds > 32) return fail(response, 429, "Too many apps hold a model.");
+    const auto kind = request.has_param("kind") ? request.get_param_value("kind") : "speech";
+    if (kind != "speech" && kind != "text") return fail(response, 400, "It must be speech or text.", "kind");
     Answer answer;
-    auto model = models.hold(request.get_param_value("model"), request.has_param("device") ? request.get_param_value("device") : "gpu", answer);
+    auto model = models.hold(request.get_param_value("model"), request.has_param("device") ? request.get_param_value("device") : "gpu", kind == "text", answer);
     if (!model) return fail(response, answer.status, answer.text, answer.param, answer.code);
+    const auto hold = std::make_shared<Hold>();
+    hold->model = std::move(model);
+    const auto id = random_hex(16);
+    {
+      const std::lock_guard lock(ids_mutex);
+      std::erase_if(ids, [](const auto& entry) { return entry.second.expired(); });
+      ids[id] = hold;
+    }
     // Before each call the library looks if the app is still there and if the service ends.
-    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), model = std::move(model), last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
-      const auto failure = model->failure();
-      const auto device = device_name(model->device());
-      const auto line = "{\"device\":" + (device.empty() ? "null" : quote(device)) + (failure.text.empty() ? "" : ",\"error\":" + quote(failure.text)) +
+    response.set_chunked_content_provider("application/x-ndjson", [place = std::move(place), hold, id, last = std::string()](std::size_t, httplib::DataSink& sink) mutable {
+      std::unique_lock lock(hold->mutex);
+      if (!hold->model) {
+        sink.done();
+        return true;
+      }
+      const auto failure = hold->model->failure();
+      const auto device = device_name(hold->model->device());
+      lock.unlock();
+      const auto line = "\"device\":" + (device.empty() ? "null" : quote(device)) + (failure.text.empty() ? "" : ",\"error\":" + quote(failure.text)) +
           (failure.code.empty() ? "" : ",\"code\":" + quote(failure.code)) + "}\n";
-      if (line != last) return sink.write((last = line).data(), line.size());
+      if (line != last) {
+        const auto first = (last.empty() ? "{\"hold\":" + quote(id) + ',' : "{") + line;
+        last = line;
+        return sink.write(first.data(), first.size());
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       return true;
     });
+  });
+  // "I am done": the app ends its own hold. The memory is free when it gets the answer.
+  server.Delete("/v1/hold", [&](const httplib::Request& request, httplib::Response& response) {
+    std::shared_ptr<Engine> model;
+    {
+      const std::lock_guard lock(ids_mutex);
+      if (const auto entry = ids.find(request.get_param_value("id")); entry != ids.end()) {
+        if (const auto hold = entry->second.lock()) {
+          const std::lock_guard held(hold->mutex);
+          model = std::move(hold->model);
+        }
+        ids.erase(entry);
+      }
+    }
+    if (!model) return fail(response, 404, "This hold has ended.", "id");
+    response.set_content(std::string("{\"unloaded\":") + (models.release(std::move(model)) ? "true" : "false") + '}', "application/json");
   });
   server.Post("/v1/audio/transcriptions", [&](const httplib::Request& request, httplib::Response& response) {
     // A setting is never ignored in silence.
@@ -190,9 +257,9 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     if (seconds > 30) return fail(response, 413, "The audio is longer than 30 seconds.", "file");
     const std::shared_ptr<void> place(nullptr, [&](void*) {
       last_job = std::chrono::steady_clock::now();
-      --jobs;
+      --speech_jobs;
     });
-    if (++jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
+    if (++speech_jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), field("device", "gpu"), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param, answer.code);
@@ -204,44 +271,112 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
         ",\"suspect\":" + (answer.suspect.empty() ? "false" : "true,\"suspect_reason\":" + quote(answer.suspect)) + ",\"run_ms\":" + std::to_string(answer.ran.count()) + "}}", "application/json");
   });
 
+  server.Post("/v1/chat/completions", [&](const httplib::Request& request, httplib::Response& response) {
+    // The pipe to a worker takes 2 MiB at once.
+    if (request.body.size() > 1 << 20) return fail(response, 400, "The request is longer than 1 MiB.");
+    const auto chat = std::make_shared<Chat>();
+    if (const auto wrong = read_chat(request.body, *chat)) return fail(response, 400, wrong->reason, wrong->param);
+    const std::shared_ptr<void> place(&text_jobs, [&](void*) {
+      last_job = std::chrono::steady_clock::now();
+      --text_jobs;
+    });
+    if (++text_jobs > 48) return fail(response, 429, "Too many jobs wait. Send it again later.");
+    const auto make = std::make_shared<ChatAnswer>(chat->model);
+    const auto run = [&models, note_good_job, chat](const std::function<bool()>& gone) {
+      auto answer = models.run(chat->model, chat->device, std::move(chat->job), gone);
+      answer.device = device_name(answer.device);
+      if (answer.status == 200) note_good_job();
+      return answer;
+    };
+    if (!chat->stream) {
+      const auto answer = run(request.is_connection_closed);
+      if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param, answer.code);
+      return response.set_content(make->whole(answer), "application/json");
+    }
+    const auto stream = std::make_shared<Stream>();
+    chat->job.piece = [stream = stream.get()](const std::string& piece) {
+      const std::lock_guard lock(stream->mutex);
+      stream->pieces.push_back(piece);
+      stream->news.notify_all();
+    };
+    stream->thread = std::thread([stream = stream.get(), run, place] {
+      auto answer = run([&] { return stream->gone.load(); });
+      const std::lock_guard lock(stream->mutex);
+      stream->answer = std::move(answer);
+      stream->news.notify_all();
+    });
+    // The status goes out with the first piece. So an error before it has its normal status.
+    std::unique_lock lock(stream->mutex);
+    while (!stream->news.wait_for(lock, std::chrono::milliseconds(20), [&] { return stream->answer || !stream->pieces.empty(); }))
+      if (request.is_connection_closed()) return;
+    if (const auto& answer = stream->answer; answer && answer->status != 200 && stream->pieces.empty())
+      return fail(response, answer->status, answer->text, answer->param, answer->code);
+    response.set_chunked_content_provider("text/event-stream", [stream, make](std::size_t, httplib::DataSink& sink) {
+      std::unique_lock lock(stream->mutex);
+      // Before each call the library looks if the app is still there.
+      stream->news.wait_for(lock, std::chrono::milliseconds(50), [&] { return stream->answer || !stream->pieces.empty(); });
+      std::string events;
+      for (const auto& piece : std::exchange(stream->pieces, {})) events += make->piece(piece);
+      const auto answer = stream->answer;
+      lock.unlock();
+      if (answer) events += answer->status == 200 ? make->end(*answer) : "data: " + error_json(answer->text, answer->param, answer->code) + "\n\n";
+      if (!events.empty() && !sink.write(events.data(), events.size())) return false;
+      if (answer) sink.done();
+      return true;
+    });
+  });
+
   // The older service goes on until this one has loaded its models and done a job with each of them.
-  bool later = false;
+  models.next_to_older = older != nullptr;
+  bool later = false, tested = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
-    const auto device = device_name(args[i + 1]);
+    const bool text = args[i + 1].starts_with("text:");
+    const auto device = device_name(args[i + 1].substr(text ? 5 : 0));
     Answer answer;
-    const auto model = models.hold(args[i], device, answer);
+    const auto model = models.hold(args[i], device, text, answer);
     while (model && model->device().empty() && model->failure().text.empty() && !exit_code(older)) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     // Else nobody could end this one while it waits, and it has the lock.
     if (exit_code(older)) throw std::runtime_error("The older service is gone.");
-    Request silence;
-    silence.pcm.resize(32'000);
-    if (model && (answer = model->failure()).text.empty()) answer = models.run(args[i], device, silence, [] { return false; });
+    Request job;
+    if (text) job.chat = R"({"stream":true,"max_tokens":1,"messages":[{"role":"user","content":"Hi"}]})";
+    else job.pcm.resize(32'000);
+    if (model && (answer = model->failure()).text.empty()) answer = models.run(args[i], device, job, [] { return false; });
+    // The older one has ended its copy, so another program has the room now. That says nothing about this version.
+    if (text && answer.code == "card_full") continue;
     // The older one keeps the model. The processor only tests the new program.
     if (answer.code == "card_full" || answer.code == "cuda_files") {
       later = true;
-      answer = models.run(args[i], "cpu", silence, [] { return false; });
+      if (text) continue;
+      answer = models.run(args[i], "cpu", job, [] { return false; });
     }
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
+    tested = true;
   }
+  models.next_to_older = false;
   // Without a model of the older one there was no test. Then the first good job of an app counts.
-  if (args.size() > 4) note_good_job();
+  if (tested) note_good_job();
   // No room next to the old one, or the CUDA files are missing.
-  if (later) return try_later;
+  if (later || (args.size() > 4 && !tested)) return try_later;
 
   if (const auto error = offer(self); !error.empty()) {
     report("{\"event\":\"error\",\"reason\":" + quote(error) + "}");
     return older ? try_later : 2;
   }
-  const auto line = "{\"contract\":\"0.4\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
+  const auto line = "{\"contract\":\"0.5\",\"version\":\"" + version + "\",\"url\":\"http://127.0.0.1:" + std::to_string(port) +
       "\",\"key\":\"" + key + "\",\"proof_key\":\"" + proof_key + "\",\"pid\":" + std::to_string(process_number()) + "}\n";
   write_address(line);
   std::thread end([&] {
-    Upkeep upkeep{self, line, report};
+    Upkeep upkeep{self, line, report, [&] { models.pause_texts(); }, [&](bool newer) { models.resume_texts(newer); }};
+    // The apps find this version only now. Their models must not leave before they hold them again.
+    models.renew();
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
-      replaced = replaced || upkeep.look(jobs == 0 && std::chrono::steady_clock::now() >= last_job.load() + a_minute, models.loaded());
+      const auto state = models.state();
+      const bool idle = speech_jobs == 0 && text_jobs == 0;
+      const bool quiet = idle && (state.expired || std::chrono::steady_clock::now() >= last_job.load() + a_minute);
+      replaced = replaced || upkeep.look(quiet, state.loaded, state.broken);
       // The driver of a card can fail when a program ends in the middle of its work, also of a load.
-      return replaced && jobs == 0 && !models.loads();
-    });
+      return replaced && speech_jobs == 0 && text_jobs == 0 && !models.loads();
+    }, [&] { return upkeep.waits; });
     server.stop();
   });
   server.listen_after_bind();
@@ -257,6 +392,10 @@ int serve(const std::vector<std::string>& args) {
     // `remove` can finish while this program still starts. It must not write new files then.
     if (!std::filesystem::exists(std::u8string(args[0].begin(), args[0].end()))) return 2;
     std::ofstream("log.txt");
+    // After a crash the files of the text workers are still there.
+    std::error_code ignored;
+    for (const auto& entry : std::filesystem::directory_iterator("versions", ignored))
+      if (entry.path().extension() == ".sock") std::filesystem::remove(entry, ignored);
   }
   std::ofstream log("log.txt", std::ios::app);
   try {
@@ -310,13 +449,16 @@ int start(const std::vector<std::string>& args) try {
     std::cout << "{\"version\":" << quote(MODELKETTLE_VERSION) << ",\"feed\":" << quote(info.address) << ",\"key\":" << quote(info.key) << "}\n";
     return 0;
   }
-  if (args.size() == 6 && args[1] == "worker") {
+  if (args.size() == 3 && args[1] == "cards") return print_cards(args[2]);
+  const bool text = args.size() == 8 && args[1] == "text-worker";
+  if (text || (args.size() == 6 && args[1] == "worker")) {
     std::vector<std::shared_ptr<void>> files;
     if (args[3].ends_with(cuda_folder) && !check_cuda(std::u8string(args[3].begin(), args[3].end()), files)) {
       binary_pipes();
       std::cout << "cuda_files\nerror The CUDA files are missing or wrong. Check versions/" << cuda_folder << "." << std::endl;
       return 1;
     }
+    if (text) return run_text_worker(args[2], args[3], args[4], std::stoi(args[5]), args[6], std::stoi(args[7]));
     return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
   }
   if (args.size() > 1 && args[1] == "serve") return serve(args);

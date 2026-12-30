@@ -1,7 +1,8 @@
 #include "child.h"
 #include "json.h"
 #include "upkeep.h"
-#include "worker.h"
+#include "card.h"
+#include "crispasr/worker.h"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -43,6 +44,30 @@ Release release(const std::filesystem::path& home) {
 
 void load_engine() {}
 
+// The file `free` in the home folder has the free MiB of the card: before a load and after it. Without the second one the driver
+// does not tell it.
+namespace {
+std::uint64_t free_memory(bool after) {
+  std::uint64_t before = 8000, later = 8000;
+  if (std::ifstream file("free"); file) {
+    later = 0;
+    file >> before >> later;
+  }
+  return (after ? later : before) << 20;
+}
+}
+std::vector<Card> list_cards(const std::string& folder) {
+  if (std::filesystem::exists("no card")) return {};
+  const std::string name = folder.ends_with("vulkan") ? "Vulkan" : "CUDA";
+  return {{name + '0', "small", 100 << 20}, {name + '1', "0000:01", free_memory(false)}};
+}
+std::optional<std::uint64_t> nvidia_free(const std::string&) {
+  const auto free = free_memory(true);
+  return free ? std::optional(free) : std::nullopt;
+}
+void prepare_process(const std::string&) {}
+void set_priority(bool) {}
+
 const std::vector<CardFile> cuda_files{
     {"ggml-cuda.dll", 3, "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"},
     {"cublas64_12.dll", 3, "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"},
@@ -50,7 +75,7 @@ const std::vector<CardFile> cuda_files{
     {"cudart64_12.dll", 4, "04efaf080f5a3e74e1c29d1ca6a48569382cbbcd324e8d59d2b83ef21c039f00"}};
 
 // It takes the place of the worker with the model. `card` is its kind. The language of a job tells the fake worker what to do:
-// "slow" takes 2 s, "slower" 10 s, "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang"
+// "slow" takes 2 s, "slower" 16 s, "crash" ends it, "last" ends it after the answer, "still" freezes it after the answer, "hang"
 // gives no answer, also not to a stop, "settings" tells some of its environment and its first argument, "hotwords" gives the word
 // list as its text, "repeats" gives a text that repeats itself, but not with a repair, "repairs" begins a repair after 3 s that
 // takes 4 s, "laterepair" tells a repair after the stop and then hangs, "sleep-<process number>" freezes that process for 7 s,
@@ -115,11 +140,11 @@ int run_worker(const std::string& room, const std::string& card, const std::stri
         std::cout << "repair " + id + '\n' << std::flush;
         std::this_thread::sleep_for(4s);
       }
-      const auto end = std::chrono::steady_clock::now() + (language == "slow" ? 2s : language == "slower" ? 10s : 0s);
+      const auto end = std::chrono::steady_clock::now() + (language == "slow" ? 2s : language == "slower" ? 16s : 0s);
       while (std::chrono::steady_clock::now() < end && !stop) std::this_thread::sleep_for(10ms);
       if (stop) std::cout << "stopped " + id + '\n' << std::flush;
-      else if (behaves == "no job") std::cout << "error " + id + " 500 It is broken.\n" << std::flush;
-      else if (language == "xx") std::cout << "error " + id + " 400 Unknown language.\n" << std::flush;
+      else if (behaves == "no job") std::cout << "error " + id + " 500 - - It is broken.\n" << std::flush;
+      else if (language == "xx") std::cout << "error " + id + " 400 language - Unknown language.\n" << std::flush;
       else std::cout << "done " + id + (language == "repeats" && repair == "once" ? " repeats " : " good ") + quote(language == "settings" ? settings() + room : language == "hotwords" ? hotwords : mode) + "\t[{\"word\":\"a b\"}]\n" << std::flush;
       if (language == "last") std::_Exit(0);
       if (language == "still") freeze(GetCurrentProcessId(), false);

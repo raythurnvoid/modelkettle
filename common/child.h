@@ -4,11 +4,12 @@
 #include <string>
 #include <vector>
 
-// A child program with pipes on its input and output. It never outlives this program.
+// A child program with pipes on its input and output. It never outlives this program, and its own children end with it.
 class Process {
  public:
-  // The arguments are UTF-8. The first one is the program file. Throws when it does not start.
-  explicit Process(const std::vector<std::string>& args);
+  // The arguments are UTF-8. The first one is the program file. Throws when it does not start. `errors`: read() also gives its
+  // error output.
+  explicit Process(const std::vector<std::string>& args, bool errors = false);
   ~Process();
   Process(const Process&) = delete;
   Process& operator=(const Process&) = delete;

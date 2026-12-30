@@ -1,4 +1,5 @@
 #include "worker.h"
+#include "card.h"
 #include "cohere_v2.h"
 #include "hooks.h"
 #include "json.h"
@@ -17,11 +18,6 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
 
 // From llama-b13146-bin-win-cuda-12.4-x64.zip and cudart-llama-bin-win-cuda-12.4-x64.zip.
 const std::vector<CardFile> cuda_files{
@@ -37,79 +33,13 @@ namespace {
 constexpr std::uint64_t card_memory = 1024ull << 20, cuda_memory = 1536ull << 20;
 constexpr int rate = 16'000;
 
-#ifdef _WIN32
-std::wstring wide(const std::string& text) {
-  std::wstring out(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0)), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), static_cast<int>(out.size()));
-  return out;
-}
-#endif
-
-void prepare_process(const std::string& card) {
-#ifdef _WIN32
-  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
-  // Libraries come only from the program folder, the card folder and Windows. Never from PATH.
-  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
-  if (!card.empty()) {
-    auto folder = wide(card);
-    std::replace(folder.begin(), folder.end(), L'/', L'\\');
-    AddDllDirectory(folder.c_str());
-  }
-  // Without this, Windows can run a hidden program on slow cores.
-  PROCESS_POWER_THROTTLING_STATE full{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
-  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full, sizeof(full));
-#else
-  (void)card;
-#endif
-}
-
-// Work that somebody waits for goes before other programs. Other systems do not let a normal user raise a priority.
-void set_priority(bool now) {
-#ifdef _WIN32
-  SetPriorityClass(GetCurrentProcess(), now ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
-#else
-  (void)now;
-#endif
-}
-
-// The free memory of an NVIDIA card, from its driver.
-std::optional<std::uint64_t> nvidia_free(const char* pci) {
-#ifdef _WIN32
-  const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  const auto find = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(library, name)); };
-#else
-  const auto library = dlopen("libnvidia-ml.so.1", RTLD_NOW);
-  const auto find = [&](const char* name) { return dlsym(library, name); };
-#endif
-  if (!library) return std::nullopt;
-  struct Memory {
-    unsigned long long total, free, used;
-  } memory{};
-  const auto start = reinterpret_cast<int (*)()>(find("nvmlInit_v2"));
-  const auto open = reinterpret_cast<int (*)(const char*, void**)>(find("nvmlDeviceGetHandleByPciBusId_v2"));
-  const auto read = reinterpret_cast<int (*)(void*, Memory*)>(find("nvmlDeviceGetMemoryInfo"));
-  void* device = nullptr;
-  if (!start || !open || !read || start() != 0 || open(pci, &device) != 0 || read(device, &memory) != 0) return std::nullopt;
-  return memory.free;
-}
-
-// The first real graphics card with room. A graphics unit inside the processor is left out.
-ggml_backend_dev_t find_card(bool cuda) {
-  std::string full;
-  for (std::size_t i = 0; i < ggml_backend_dev_count(); ++i) {
-    const auto device = ggml_backend_dev_get(i);
-    if (ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_GPU) continue;
-    if (std::string(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device))) != (cuda ? "CUDA" : "Vulkan")) continue;
-    ggml_backend_dev_props props{};
-    ggml_backend_dev_get_props(device, &props);
-    // On Windows the card libraries tell what this program may use, not what is free.
-    const auto nvidia = props.device_id ? nvidia_free(props.device_id) : std::nullopt;
-    const auto free = nvidia ? *nvidia : props.memory_free;
-    if (free >= (cuda ? cuda_memory : card_memory)) return device;
-    full = "The card has only " + std::to_string(free >> 20) + " MiB of free memory.";
-  }
-  std::cout << (full.empty() ? "no_card\n" : "card_full\n") << std::flush;
-  throw std::runtime_error(full.empty() ? "No graphics card found." : full);
+// The first real graphics card with room.
+ggml_backend_dev_t find_card(const std::string& folder) {
+  const auto cards = list_cards(folder);
+  for (const auto& card : cards)
+    if (card.free >= (folder.ends_with(cuda_folder) ? cuda_memory : card_memory)) return ggml_backend_dev_by_name(card.name.c_str());
+  std::cout << (cards.empty() ? "no_card\n" : "card_full\n") << std::flush;
+  throw std::runtime_error(cards.empty() ? "No graphics card found." : "The card has only " + std::to_string(cards.back().free >> 20) + " MiB of free memory.");
 }
 
 struct Job {
@@ -143,7 +73,7 @@ Spotter make_spotter(cohere_v2_context* model, const std::vector<const char*>& w
 
 std::string answer(cohere_v2_context* model, const Job& job) {
   if (job.language != "auto" && !cohere_v2_is_supported_language(model, job.language.c_str()))
-    return "error " + job.id + " 400 The model does not know this language.";
+    return "error " + job.id + " 400 language - The model does not know this language.";
   // Shorter audio gets silence at its end. The card has other programs for very short audio.
   auto pcm = job.pcm;
   pcm.resize(std::max<std::size_t>(pcm.size(), rate));
@@ -197,10 +127,7 @@ int run_worker(const std::string& path, const std::string& card, const std::stri
   // Only the errors of GGML. Its other lines hide why a worker failed.
   ggml_log_set([](ggml_log_level level, const char* text, void*) { if (level == GGML_LOG_LEVEL_ERROR) std::cerr << text << std::flush; }, nullptr);
   prepare_process(card);
-  if (!card.empty()) {
-    ggml_backend_load_all_from_path(card.c_str());
-    hooks::card = find_card(card.ends_with(cuda_folder));
-  }
+  if (!card.empty()) hooks::card = find_card(card);
   if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) ggml_backend_load_all_from_path(processor.c_str());
   if (!ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)) throw std::runtime_error("The processor library is missing.");
   auto params = cohere_v2_context_default_params();

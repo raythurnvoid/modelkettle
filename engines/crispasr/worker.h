@@ -23,7 +23,7 @@ extern const std::vector<CardFile> cuda_files;
 //         repair <id>\n when the first text repeats itself and a repair begins, and one of
 //         done <id> <good|repeats|no_end> <text as JSON>\t<words as JSON>\n
 //         stopped <id>\n
-//         error <id> <HTTP status> <message>\n
+//         error <id> <HTTP status> <wrong field, or -> <code, or -> <message>\n
 //
 // `card` is the folder of the card library, or empty for the processor. The process ends with an
 // error when the card cannot be used. It ends when its input ends.

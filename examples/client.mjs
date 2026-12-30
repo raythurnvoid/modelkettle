@@ -24,10 +24,20 @@ function newConnection() {
 }
 
 // node:http and not fetch: fetch gives up after 5 minutes, and an app can turn on a proxy for it.
-function request(url, options, body) {
+// `onEvent` gets each event of an answer that comes in pieces, and the last one is the `body`.
+function request(url, options, body, onEvent) {
   return new Promise((resolve, reject) => {
     http.request(url, options, async (answer) => {
       try {
+        if (answer.headers['content-type'] === 'text/event-stream') {
+          let text = '', event
+          for await (const data of answer.setEncoding('utf8')) {
+            const lines = (text += data).split('\n')
+            text = lines.pop()
+            for (const line of lines) if (line.startsWith('data: {')) onEvent(event = JSON.parse(line.slice(6)))
+          }
+          return resolve({ status: event.error ? 500 : answer.statusCode, body: event })
+        }
         resolve({ status: answer.statusCode, body: JSON.parse(Buffer.concat(await answer.toArray())) })
       } catch (error) {
         reject(error)
@@ -35,6 +45,8 @@ function request(url, options, body) {
     }).on('error', reject).end(body)
   })
 }
+
+const isOlder = ({ contract = '0.4' }, least) => contract.localeCompare(least, 'en', { numeric: true }) < 0
 
 // Not os.homedir(): the app can have another USERPROFILE than the service.
 const home = () => process.env.MODELKETTLE_HOME ?? path.join(os.userInfo().homedir, '.modelkettle')
@@ -99,6 +111,7 @@ export class Client {
   // What `connect` printed. Keep it in memory only.
   service
   #program
+  #unloaded = new Set()
 
   // Only the example and tests start from another copy.
   constructor(program = programPath()) {
@@ -107,10 +120,11 @@ export class Client {
 
   // Finds or starts the service. Call it once when your app starts: an error here means that the service did not start,
   // and the reason is in the error or in log.txt. transcribe() tries again and does not say why.
-  async connect() {
+  // `least`: the contract that your app needs. Text models need 0.5.
+  async connect(least = '0.4') {
     const service = JSON.parse((await run(this.#program, ['connect'], { timeout: 60_000, windowsHide: true })).stdout)
-    // An older service changes the device by itself.
-    if (service.contract.localeCompare('0.4', 'en', { numeric: true }) < 0) throw Object.assign(Error('This app needs a newer modelkettle.'), { status: 426 })
+    // Before 0.4 the service changes the device by itself, and 0.4 ignores `kind` in a hold.
+    if (isOlder(service, least)) throw Object.assign(Error('This app needs a newer modelkettle.'), { status: 426 })
     this.service = service
     // Reconnect only through the installed program. A retry must never install it again.
     this.#program = programPath()
@@ -118,9 +132,9 @@ export class Client {
 
   // The service, after a proof that the program at this address is still the service, and the connection of this proof. It gets
   // no key and no sound before that.
-  async #find() {
+  async #find(least) {
     for (let tries = 0; tries < 2; tries++) {
-      if (!this.service) await this.connect()
+      if (!this.service || isOlder(this.service, least)) await this.connect(least)
       const service = this.service, agent = newConnection(), nonce = randomBytes(16).toString('hex')
       const answer = await request(`${service.url}/v1/service?nonce=${nonce}`, { agent, signal: AbortSignal.timeout(1000) }).catch(() => {})
       if (answer?.body.proof === createHmac('sha256', service.proof_key).update(nonce).digest('hex')) return { service, agent }
@@ -136,23 +150,25 @@ export class Client {
   // After a failure it gets null, the reason as text, and a `code` when the card did not load the model.
   // While a failed CUDA hold is open, only cuda retries the load. A gpu request gets cuda_in_use.
   // On 409, shareModel() helps only for param model. For param device check code before choosing another device.
-  async hold(model, { device = 'gpu', signal, onDevice } = {}) {
+  // A text model needs kind: 'text'. `onHold` gets the ID for unload().
+  async hold(model, { device = 'gpu', kind = 'speech', signal, onDevice, onHold } = {}) {
     for (let last = 0; ;) {
       // At once, but only one try in 10 seconds.
       await sleep(Math.max(0, last + 10_000 - Date.now()), undefined, { signal })
       last = Date.now()
-      let service, agent
+      let service, agent, id
       try {
-        ({ service, agent } = await this.#find())
+        ({ service, agent } = await this.#find(kind === 'text' ? '0.5' : '0.4'))
         const answer = await new Promise((resolve, reject) => {
-          http.get(service.url + '/v1/hold?device=' + encodeURIComponent(device) + '&model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
+          http.get(service.url + '/v1/hold?kind=' + kind + '&device=' + encodeURIComponent(device) + '&model=' + encodeURIComponent(model), { agent, signal, headers: { authorization: 'Bearer ' + service.key } }, resolve).on('error', reject)
         })
         let text = ''
         for await (const data of answer) {
           const lines = (text += data).split('\n')
           text = lines.pop()
           for (const line of lines) {
-            const { device, error, code } = JSON.parse(line)
+            const { hold, device, error, code } = JSON.parse(line)
+            if (hold) onHold?.(id = hold)
             // A later service can send lines that this app does not know.
             if (onDevice && device !== undefined) process.nextTick(onDevice, device, error, code)
           }
@@ -166,8 +182,20 @@ export class Client {
       } finally {
         agent?.destroy()
       }
+      if (this.#unloaded.delete(id)) return
       if (this.service === service) this.service = undefined
     }
+  }
+
+  // "I am done": ends the hold with this ID. True when nobody else uses the model: then its memory is free now.
+  async unload(id) {
+    const { service, agent } = await this.#find('0.5')
+    this.#unloaded.add(id)
+    const { status, body } = await request(service.url + '/v1/hold?id=' + id, { agent, method: 'DELETE', headers: { authorization: 'Bearer ' + service.key } })
+    agent.destroy()
+    // The hold can have ended by itself.
+    if (status !== 200) this.#unloaded.delete(id)
+    return status === 200 && body.unloaded
   }
 
   // Gives the answer of part 4 of the contract. `wav` is a Buffer. `fields` are the form fields: model, priority, language and so on.
@@ -177,15 +205,30 @@ export class Client {
     form.set('file', new Blob([wav]), 'sound.wav')
     for (const [name, value] of Object.entries(fields)) form.set(name, value)
     const message = new Response(form)
-    const type = message.headers.get('content-type'), body = Buffer.from(await message.arrayBuffer())
+    return this.#job('0.4', '/v1/audio/transcriptions', message.headers.get('content-type'), Buffer.from(await message.arrayBuffer()), signal)
+  }
+
+  // Gives the answer of part 9 of the contract. `fields` are the fields of the request: model, messages, priority and so on. With
+  // `onText` the text comes in pieces, and the answer has only the last event. When it ends in the middle, you get an error: send it
+  // again from the start.
+  async chat(fields, { signal, onText } = {}) {
+    let begun = false
+    const onEvent = ({ choices }) => {
+      const text = choices?.[0].delta.content
+      if (text) begun = true, onText(text)
+    }
+    return this.#job('0.5', '/v1/chat/completions', 'application/json', JSON.stringify(onText ? { ...fields, stream: true } : fields), signal, onEvent, () => begun)
+  }
+
+  async #job(least, path, type, body, signal, onEvent, begun = () => false) {
     for (let tries = 0, lost = 0; ; tries++) {
       if (tries > 1) await sleep(10_000, undefined, { signal })
       let sent = false
       try {
-        const { service, agent } = await this.#find()
+        const { service, agent } = await this.#find(least)
         sent = true
-        const answer = await request(service.url + '/v1/audio/transcriptions',
-          { agent, method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type } }, body)
+        const answer = await request(service.url + path,
+          { agent, method: 'POST', signal, headers: { authorization: 'Bearer ' + service.key, 'content-type': type } }, body, onEvent)
         // The app ends the connection, not the service. Else Windows keeps the port busy on the side of the service.
         agent.destroy()
         if (answer.status === 200) return answer.body
@@ -195,14 +238,14 @@ export class Client {
           continue
         }
         // The model ended in this job. The same sound once more loads it again.
-        if (answer.status === 500 && !lost++) continue
+        if (answer.status === 500 && !begun() && !lost++) continue
         if (answer.status !== 401 && answer.status !== 503) {
           const { message, param, code } = answer.body.error
           throw Object.assign(Error(message), { status: answer.status, param, code })
         }
       } catch (error) {
         // The same sound can be the reason why the service ends. So it is not sent a third time.
-        if (error.status || signal?.aborted || (sent && ++lost === 2)) throw error
+        if (error.status || signal?.aborted || begun() || (sent && ++lost === 2)) throw error
       }
       this.service = undefined
     }

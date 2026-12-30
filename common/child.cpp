@@ -36,7 +36,7 @@ struct Process::State {
   }
 };
 
-Process::Process(const std::vector<std::string>& args) : state_(std::make_unique<State>()) {
+Process::Process(const std::vector<std::string>& args, bool all) : state_(std::make_unique<State>()) {
   const auto check = [](bool ok) {
     if (!ok) throw std::runtime_error("The worker did not start (Windows error " + std::to_string(GetLastError()) + ").");
   };
@@ -55,7 +55,7 @@ Process::Process(const std::vector<std::string>& args) : state_(std::make_unique
   check(SetInformationJobObject(state_->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)));
 
   // The child gets only these handles.
-  HANDLE handles[] = {in, out, GetStdHandle(STD_ERROR_HANDLE)};
+  HANDLE handles[] = {in, out, all ? nullptr : GetStdHandle(STD_ERROR_HANDLE)};
   const bool errors = handles[2] && handles[2] != INVALID_HANDLE_VALUE &&
       SetHandleInformation(handles[2], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
   SIZE_T size = 0;
@@ -71,7 +71,7 @@ Process::Process(const std::vector<std::string>& args) : state_(std::make_unique
   start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   start.StartupInfo.hStdInput = in;
   start.StartupInfo.hStdOutput = out;
-  start.StartupInfo.hStdError = errors ? handles[2] : nullptr;
+  start.StartupInfo.hStdError = all ? out : errors ? handles[2] : nullptr;
   start.lpAttributeList = list;
   std::wstring line;
   for (const auto& arg : args) append(line, wide(arg));
@@ -97,11 +97,14 @@ std::size_t Process::read(void* data, std::size_t size) {
   return ReadFile(state_->out, data, static_cast<DWORD>(size), &done, nullptr) ? done : 0;
 }
 
-void Process::kill() { TerminateProcess(state_->process, 1); }
+void Process::kill() { TerminateJobObject(state_->job, 1); }
 
 Process::~Process() {
   kill();
   WaitForSingleObject(state_->process, 5'000);
+  // Its children need a moment more, and a model must have left the memory when this returns.
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION all{};
+  for (int i = 0; i < 500 && QueryInformationJobObject(state_->job, JobObjectBasicAccountingInformation, &all, sizeof(all), nullptr) && all.ActiveProcesses; ++i) Sleep(10);
 }
 
 void binary_pipes() {
@@ -124,7 +127,7 @@ struct Process::State {
   int in = -1, out = -1;
 };
 
-Process::Process(const std::vector<std::string>& args) : state_(std::make_unique<State>()) {
+Process::Process(const std::vector<std::string>& args, bool errors) : state_(std::make_unique<State>()) {
   // A write to a child that is gone returns an error. It must not end this program.
   std::signal(SIGPIPE, SIG_IGN);
   int in[2], out[2];
@@ -141,7 +144,10 @@ Process::Process(const std::vector<std::string>& args) : state_(std::make_unique
 #ifdef __linux__
     prctl(PR_SET_PDEATHSIG, SIGKILL);
 #endif
+    // The children of the child get the same group, so kill() ends them too.
+    setpgid(0, 0);
     dup2(in[0], 0), dup2(out[1], 1);
+    if (errors) dup2(out[1], 2);
     for (const auto pipe : {in[0], in[1], out[0], out[1]}) close(pipe);
     execv(list[0], list.data());
     _exit(127);
@@ -173,7 +179,10 @@ std::size_t Process::read(void* data, std::size_t size) {
   }
 }
 
-void Process::kill() { ::kill(state_->process, SIGKILL); }
+void Process::kill() {
+  ::kill(-state_->process, SIGKILL);
+  ::kill(state_->process, SIGKILL);
+}
 
 Process::~Process() {
   kill();

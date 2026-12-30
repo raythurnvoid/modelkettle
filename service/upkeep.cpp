@@ -2,7 +2,7 @@
 #include "connect.h"
 #include "json.h"
 #include "system.h"
-#include "worker.h"
+#include "crispasr/worker.h"
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -100,7 +100,8 @@ int uninstall() {
   return 0;
 }
 
-bool Upkeep::look(bool quiet, const std::string& models) try {
+bool Upkeep::look(bool quiet, const std::string& models, bool broken) try {
+  waits = false;
   if (is_removed()) return true;
   // The old name can go once connect exits. A restart also cleans up after a crash.
   if (remove_old_program) {
@@ -119,14 +120,23 @@ bool Upkeep::look(bool quiet, const std::string& models) try {
   for (const auto& folder : installed(newest.parent_path()))
     if (version_of(folder) > version_of(newest) && !is_new(folder / "failed", 7 * a_day) &&
         std::filesystem::is_regular_file(folder / program.filename())) newest = folder;
-  // While the new one loads, a job can take a second longer. So nobody should work now, but a day is long enough to wait.
-  if (newest == program.parent_path() || (!quiet && is_new(newest, a_day))) return false;
+  if (newest == program.parent_path()) return false;
   // A later version can fail while another one waits.
   auto& again = retry_change[newest];
-  if (now < again) return false;
+  // The new version shows with the loaded models that it works. Without one it waits for the next one, however long that takes.
+  // Only when a model does not work here, it takes over without a test: it can be the repair.
+  if (now < again || (models.empty() && !broken)) return false;
+  // While the new one loads, a job can take a second longer. So nobody should work now, but a day is long enough to wait.
+  waits = !quiet && is_new(newest, a_day);
+  if (waits) return false;
   again = next_day;
-  return change(newest, models);
+  // It loads the text models too, and often there is no room for two copies. So nobody can use them for some seconds.
+  pause_texts();
+  const bool replaced = change(newest, models);
+  resume_texts(replaced);
+  return replaced;
 } catch (const std::exception& error) {
+  resume_texts(false);
   // The service goes on without it.
   report("{\"event\":\"error\",\"reason\":" + quote(error.what()) + "}");
   return false;
@@ -140,7 +150,10 @@ bool Upkeep::change(const std::filesystem::path& folder, const std::string& mode
   const auto next = start_program(folder / program.filename(), "serve " + address_place() + models, std::filesystem::current_path());
   std::optional<int> code = 1;
   // At the first start of a new version the driver of the card can need minutes.
-  for (const auto end = Clock::now() + 10 * a_minute; next && !(code = exit_code(next)) && Clock::now() < end; std::this_thread::sleep_for(50ms)) {
+  const auto begun = Clock::now();
+  for (; next && !(code = exit_code(next)) && Clock::now() < begun + 10 * a_minute; std::this_thread::sleep_for(50ms)) {
+    // Text jobs cannot wait that long. When the new version then finds no room for them, it goes on without that test.
+    if (Clock::now() >= begun + a_minute) resume_texts(false);
     // Without this service the new one ends too.
     if (is_removed()) return true;
     const auto other = read_address(std::filesystem::current_path());

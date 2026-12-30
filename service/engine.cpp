@@ -5,8 +5,19 @@
 #include <stdexcept>
 #include <utility>
 
-Engine::Engine(std::vector<std::string> worker, bool processor, std::function<void(const std::string&)> report, std::chrono::milliseconds start)
-    : command_(std::move(worker)), processor_(processor), report_(std::move(report)), start_(start), loop_([this] { loop(); }) {}
+// The word guesses of a text model take more memory with each job, until its program ends. So it starts again after this many
+// jobs, when no job came for this long.
+#ifndef RESTART_JOBS
+#define RESTART_JOBS 300
+#define RESTART_SECONDS 300
+#endif
+// How long a text model on a card can work without a sign. The processor has ten times that.
+#ifndef TEXT_SECONDS
+#define TEXT_SECONDS 60
+#endif
+
+Engine::Engine(std::vector<std::string> worker, bool processor, std::function<void(const std::string&)> report, std::chrono::milliseconds start, Others others)
+    : command_(std::move(worker)), processor_(processor), report_(std::move(report)), start_(start), others_(std::move(others)), loop_([this] { loop(); }) {}
 
 Engine::~Engine() {
   {
@@ -43,7 +54,16 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
   job->id = ++ids_;
   waiting_.push_back(job);
   wake_.notify_all();
-  while (!answered_.wait_for(lock, std::chrono::milliseconds(20), [&] { return job->done; })) {
+  for (;;) {
+    const bool news = answered_.wait_for(lock, std::chrono::milliseconds(20), [&] { return job->done || !job->pieces.empty(); });
+    if (!job->pieces.empty()) {
+      const auto pieces = std::exchange(job->pieces, {});
+      lock.unlock();
+      for (const auto& piece : pieces) job->request.piece(piece);
+      lock.lock();
+      continue;
+    }
+    if (news) break;
     if (job->gone) continue;
     lock.unlock();
     const bool left = gone();
@@ -74,6 +94,13 @@ Answer Engine::failure() {
   return failure_;
 }
 
+void Engine::restart() {
+  Lock lock(mutex_);
+  restarts_ = true;
+  wake_.notify_all();
+  answered_.wait(lock, [&] { return !restarts_; });
+}
+
 void Engine::loop() {
   Lock lock(mutex_);
   while (!closing_) {
@@ -82,10 +109,20 @@ void Engine::loop() {
       return job->gone;
     });
     answered_.notify_all();
+    // A worker that loads goes on until it is ready.
+    if (restarts_ && (!worker_ || !worker_->name.empty() || worker_->ended)) {
+      if (worker_) {
+        end(lock);
+        wanted_ = true;
+      }
+      restarts_ = false;
+      continue;
+    }
     if (!worker_) {
       // The first time it loads at once. After a failure an app has to ask for it.
-      if (wanted_ || !waiting_.empty()) start(lock);
-      else wake_.wait(lock, [&] { return closing_ || wanted_ || !waiting_.empty(); });
+      if (wanted_ || !waiting_.empty()) {
+        if (!start(lock)) wake_.wait_for(lock, std::chrono::milliseconds(20));
+      } else wake_.wait(lock, [&] { return closing_ || restarts_ || wanted_ || !waiting_.empty(); });
       continue;
     }
     if (!ready(lock)) {
@@ -94,7 +131,12 @@ void Engine::loop() {
       continue;
     }
     if (waiting_.empty()) {
-      wake_.wait(lock, [&] { return closing_ || !waiting_.empty() || worker_->ended; });
+      const auto news = [&] { return closing_ || restarts_ || !waiting_.empty() || worker_->ended; };
+      if (worker_->jobs < RESTART_JOBS) wake_.wait(lock, news);
+      else if (!wake_.wait_until(lock, worker_->last_job + std::chrono::seconds(RESTART_SECONDS), news)) {
+        end(lock);
+        wanted_ = true;
+      }
       continue;
     }
     const auto next = std::max_element(waiting_.begin(), waiting_.end(),
@@ -117,14 +159,28 @@ void Engine::refuse_all(const Answer& answer) {
   answered_.notify_all();
 }
 
-void Engine::start(Lock& lock) {
+// False when other models have to start or end first.
+bool Engine::start(Lock& lock) {
+  lock.unlock();
+  auto turn = others_.turn();
+  lock.lock();
+  if (turn.instead) {
+    wanted_ = false;
+    failure_ = *turn.instead;
+    refuse_all(failure_);
+    return true;
+  }
+  if (!turn.token) return false;
   auto worker = std::make_unique<Worker>();
+  worker->turn = std::move(turn.token);
+  auto command = command_;
+  if (!turn.word.empty()) command.push_back(turn.word);
   worker->begun = now();
   if (!processor_) worker->code = "card_failed";
   failure_ = {};
   lock.unlock();
   try {
-    worker->process = std::make_unique<Process>(command_);
+    worker->process = std::make_unique<Process>(command);
     worker->reader = std::thread([this, worker = worker.get()] {
       std::string text;
       char buffer[1 << 14];
@@ -147,20 +203,33 @@ void Engine::start(Lock& lock) {
   lock.lock();
   worker_ = std::move(worker);
   wanted_ = false;
+  return true;
 }
 
 // The reader of a worker needs the lock to end.
 void Engine::end(Lock& lock) {
   auto worker = std::exchange(worker_, nullptr);
   lock.unlock();
+  // A text model works on for a moment after a stop. The driver of a card can fail when a program ends in the middle of its work.
+  if (worker && !worker->ended) std::this_thread::sleep_until(worker->last_stop + std::chrono::milliseconds(500));
   worker.reset();
   lock.lock();
 }
 
-void Engine::failed(Lock& lock, const std::string& when, const std::string& reason) {
+void Engine::failed(Lock& lock, const std::string& when, const std::string reason) {
   const bool start = when == "start";
-  failure_ = {.status = start ? 409 : 500, .text = reason, .param = start ? "device" : "", .code = start ? worker_->code : ""};
-  report_("{\"event\":\"failed\",\"while\":" + quote(when) + ",\"device\":" + quote(worker_->name) + ",\"reason\":" + quote(reason) + "}");
+  const auto device = worker_->name, code = start ? worker_->code : "";
+  if (code == "card_full" && !std::exchange(made_room_, true)) {
+    end(lock);
+    lock.unlock();
+    const bool room = others_.make_room();
+    lock.lock();
+    wanted_ = room;
+    if (room) return;
+  }
+  made_room_ = false;
+  failure_ = {.status = start ? 409 : 500, .text = reason, .param = start ? "device" : "", .code = code};
+  report_("{\"event\":\"failed\",\"while\":" + quote(when) + ",\"device\":" + quote(device) + ",\"reason\":" + quote(reason) + "}");
   // They all waited for this start. A job that waits for the end of another one gets a new start.
   if (start) refuse_all(failure_);
   end(lock);
@@ -182,6 +251,8 @@ bool Engine::ready(Lock& lock) {
     // {"device":"<name>",...
     worker.name = ready.substr(11, ready.find('"', 11) - 11);
     worker.lines.pop_front();
+    worker.turn.reset();
+    made_room_ = false;
     report_("{\"event\":\"ready\",\"device\":" + ready + "}");
     return true;
   }
@@ -197,14 +268,18 @@ void Engine::work(Lock& lock, const std::shared_ptr<Job>& job) {
   const auto samples = request.pcm.size() / 2;
   // Nobody waits for background work, and the card is fast.
   const bool background = request.priority == Priority::background, repair = request.repair || (background && !processor_);
-  const auto header = "job " + id + (background ? " later " : " now ") + (repair ? "repair " : "once ") + request.mode + ' ' + request.words + ' ' +
+  // A text model gets JSON, and its answer is JSON too.
+  const bool text = !request.chat.empty();
+  const auto header = text ? "chat " + id + ' ' + std::to_string(request.chat.size()) + '\n' + request.chat :
+      "job " + id + (background ? " later " : " now ") + (repair ? "repair " : "once ") + request.mode + ' ' + request.words + ' ' +
       request.language + ' ' + std::to_string(samples) + ' ' + std::to_string(request.hotwords.size()) + '\n' + request.hotwords;
   const auto begun = Clock::now();
   lock.unlock();
   const bool sent = worker.process->write(header.data(), header.size()) && worker.process->write(request.pcm.data(), request.pcm.size());
   lock.lock();
   const auto seconds = static_cast<double>(samples) / 16'000;
-  auto deadline = now() + limit(seconds, processor_ || background);
+  const auto silence = std::chrono::seconds(processor_ ? 10 * TEXT_SECONDS : TEXT_SECONDS);
+  auto deadline = now() + (text ? silence : limit(seconds, processor_ || background));
   for (bool stopping = false; sent;) {
     const auto stop = [&] {
       return !stopping && (job->gone || std::any_of(waiting_.begin(), waiting_.end(), [&](const auto& other) {
@@ -228,7 +303,26 @@ void Engine::work(Lock& lock, const std::shared_ptr<Job>& job) {
         if (!stopping) deadline = now() + limit(seconds, true);
         continue;
       }
+      if (kind == "alive" || kind == "piece") {
+        if (!stopping) deadline = now() + silence;
+        if (kind == "alive") continue;
+        std::string piece;
+        if (!request.piece || !std::getline(line, piece)) continue;
+        job->pieces.push_back(std::move(piece));
+        job->begun = true;
+        answered_.notify_all();
+        continue;
+      }
+      worker.last_job = Clock::now();
+      if (text) ++worker.jobs;
       if (kind == "stopped") {
+        if (text) worker.last_stop = Clock::now();
+        if (job->begun && !job->gone) {
+          job->answer = {.status = 503, .text = "A more important job stopped this one. Send it again.", .code = "stopped"};
+          job->done = true;
+          answered_.notify_all();
+          return;
+        }
         // This job goes on later, before other work of its kind.
         ++job->stops;
         waiting_.push_front(job);
@@ -236,14 +330,16 @@ void Engine::work(Lock& lock, const std::shared_ptr<Job>& job) {
       }
       if (kind == "done") {
         job->answer.status = 200;
-        std::getline(line, kind, ' ');
-        job->answer.suspect = kind == "good" ? "" : kind;
+        if (!text) {
+          std::getline(line, kind, ' ');
+          job->answer.suspect = kind == "good" ? "" : kind;
+        }
         std::getline(line, job->answer.text, '\t');
         std::getline(line, job->answer.words);
       } else {
-        line >> job->answer.status;
-        // The worker knows what the model can do. The front has checked the other fields.
-        if (job->answer.status == 400) job->answer.param = "language";
+        line >> job->answer.status >> job->answer.param >> job->answer.code;
+        for (auto* value : {&job->answer.param, &job->answer.code})
+          if (*value == "-") value->clear();
         line.get();
         std::getline(line, job->answer.text);
       }
@@ -256,9 +352,9 @@ void Engine::work(Lock& lock, const std::shared_ptr<Job>& job) {
     if (worker.ended) break;
     stopping = true;
     deadline = std::min(deadline, now() + limit(0, processor_));
-    const auto text = "stop " + id + '\n';
+    const auto order = "stop " + id + '\n';
     lock.unlock();
-    worker.process->write(text.data(), text.size());
+    worker.process->write(order.data(), order.size());
     lock.lock();
   }
   if (closing_) {

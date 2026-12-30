@@ -76,7 +76,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
   for a separate service, for example in tests. Use the full path of an empty folder that only this user can change.
   `remove` deletes `hub`, `versions` and `cuda` in it. Only versions before 0.4 used `cuda`.)
 - When an older service runs, your app gets that one at first. `version` says which one it is. A version the user
-  already installed can take over after a minute without a job, or after a day (part 7).
+  already installed can take over when it has passed its tests with a loaded model (part 7).
 - When a service does not answer for 35 seconds, it ends that one and starts a new one.
 - The service belongs to no app. It goes on when your app ends, and it has the settings of the user, not those of your
   app. A model leaves the memory 30 seconds after its last job, or after the last app that held it (part 3). The service
@@ -133,7 +133,9 @@ for a web address (`#` is `%23`). `device` is the same as in a job (part 4). A t
 When your app ends or crashes, the system closes the connection. After the last one the normal 30 seconds begin. So a short
 break, for example a restart of your app, costs no new load.
 
-- The first line also has `hold`, the ID of this connection: `{"hold":"5f0c…","device":null}`. You need it only for "I am done" below.
+- **The first line comes at once and tells the true state.** The model is loaded: `{"hold":"5f0c…","device":"cuda"}`. It loads now, or waits for room on
+  the card or for the end of an old program: `{"hold":"5f0c…","device":null}`. When the service opens a file for the first time, it checks the SHA-256 before
+  this line: some seconds for a file of 3 GB. `hold` is the ID of this connection. You need it only for "I am done" below.
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
   `{"device":"vulkan"}`, `{"device":"cuda"}`, `{"device":"cpu"}` or `{"device":null}` while the model loads. **Leave out a line or a field that you do not know:** later
   versions can send other ones.
@@ -151,7 +153,8 @@ break, for example a restart of your app, costs no new load.
   This ends only your own hold, and its connection closes. When no other app holds or uses the model, it leaves the memory now, and
   the answer is `{"unloaded":true}`. It comes after the memory is free. Else the model stays for the others: `{"unloaded":false}`. 404: this
   hold has ended already. The ID works once. No app can end the hold of another app with a name of the model.
-- Without `DELETE`, close the connection. The model leaves 30 seconds later when nobody else uses it.
+- Without `DELETE`, close the connection. The model leaves 30 seconds later when nobody else uses it. While a newer version waits for its test, it can stay a
+  little longer (part 7).
 
 ## 4. Speech to text
 
@@ -230,7 +233,7 @@ When the card does not load the model, all jobs that wait for it get 409 with `p
 |---|---|
 | `cuda_files` | The optional CUDA files are missing or wrong. Check the files or request `vulkan` |
 | `no_card` | The service found no card it can use with that library |
-| `card_full` | There is a card, but it has less than 1,024 MiB free for Vulkan or 1,536 MiB for CUDA. For a text model see part 9 |
+| `card_full` | There is a card, but it has less than 1,024 MiB free for Vulkan or 1,536 MiB for CUDA. For a text model see part 9. Also a model that ran before can get it, when another program took the room in the meantime |
 | `card_failed` | There is a card, but the model did not load on it: an error of the driver, a crash, or no end after 10 minutes |
 
 ```json
@@ -253,7 +256,7 @@ seconds, and go on waiting.
 | What happens | What the app does |
 |---|---|
 | **The service is gone.** `connect` gives an error, the proof is wrong or missing, the connection is refused or lost, or status 401 or 503 | Runs `connect`, does step 2 and sends the sound again: at once, then every 10 seconds, until the text is there. When the job itself had a refused or lost connection two times with the same sound: stops |
-| **Too many jobs wait.** 429 | Sends it again after 2 seconds |
+| **Too many jobs wait.** 429: 48 jobs run or wait. Speech and text jobs count separately | Sends it again after 2 seconds |
 | **The job does not fit.** 400: `param` names a field that this version does not know (an older one can run, see part 1), or a wrong value. 409 with `param` `model`: the model file is missing or is another file. 413: the sound is too long | Corrects it: leaves the field out, gets the file or replaces the wrong one (part 3), cuts the sound. Never sends the same again |
 | **The device is unavailable.** 409 with `param` `device` | Reads the code and decides whether to wait or choose another device |
 | **The model ended in this job, or gave no answer in time.** 500 | Sends the same sound once more. This loads the model again. After a second 500 with this sound: stops |
@@ -305,23 +308,29 @@ version), `feed` (the release address) and `key` (the public P-256 coordinates i
 This command does not start the service, contact the internet or need a model.
 
 **The old service keeps taking jobs during a change.** If the service was off, the old version starts first.
-After a minute without a job it starts the new version next to itself. The new one must pass a silent test
-job with each loaded speech model. (Part 9 has the text models.) Then it gets the address. The old one does the
+It starts the new version next to itself when a model is loaded and nobody works: after a minute without a job, or before that when the
+30 seconds of a model are over (part 3). Such a model stays until the test is done. The new one must pass a silent test job with each
+loaded speech model, and a job of one word with each loaded text model (part 9). Then it gets the address. The old one does the
 jobs that it has, closes all connections that hold a model, and ends. Your app needs no code for this: it runs `connect`
-as always when the service is gone, and finds the loaded model.
+as always when the service is gone, and finds the loaded model. The 30 seconds of each model begin again when the new version gets the
+address, so there is time to hold it again.
 
-- While the new one loads, for some seconds, a job can take up to about a second longer. So the change waits for that
-  minute. A job during the requested download counts too. The wait for a quiet minute lasts at most a day from
-  installation, even if the service restarts.
+- While the new one loads, for some seconds, a job can take up to about a second longer. So the change waits for a quiet
+  moment. A job during the requested download counts too. This wait lasts at most a day from
+  installation, even if the service restarts. After that the change begins as soon as a model is loaded.
 - When the new version does not start, hangs, or cannot do the test job, the old one goes on. The new one is tried again
   a week later: the reason can be gone.
 - When Windows cannot put the new program at the fixed path, the old service keeps its address. It tries the switch
   again a day later. A restart can try sooner. If the new service takes the path and then fails to answer, the old
   service takes the path back. If Windows blocks that too, the old service still answers and logs the error.
   With no service running, a blocked path can make `connect` fail. Try again after the file is free.
-- When no model is loaded, there is nothing to test, and the new version takes over. Until its first good job, the older
-  version starts first after a restart.
-- When the card has no room for two copies or the new version lacks the CUDA files for a loaded CUDA model,
+- **No version takes over without a test.** When no model is loaded, the new version waits for the next one, however long that takes. This is also so
+  after a day, after a restart, and when `DELETE` unloads the last model: it leaves at once, and the next one that loads does the test.
+- The new version is tested only with the models that are loaded. With only a text model, that model must load and write a word. Its speech is not
+  tested then. When speech fails later, your app gets an error for each job (part 6), and the service does not go back by itself.
+- One exception: a model does not load here, or its program ended, and more room on the card would not help. Then the new version can be
+  the repair, and takes over without a test. Until its first good job, the older version starts first after a restart.
+- When the card has no room for two copies of a speech model or the new version lacks the CUDA files for a loaded CUDA model,
   the old one goes on too. The new one does its test job on the processor. It tries again a day later. A restart can use it
   sooner.
 
@@ -382,7 +391,7 @@ models that we tried. Another one can work, or give `card_failed`.
 | `messages` | `role` is `system`, `user` or `assistant`. `content` is a text |
 | `max_tokens` | The longest answer. Left out: until the context is full |
 | `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop` | As in llama.cpp. `temperature` is 0 to 2, and `stop` is a text or up to 4 of them. Left out: the default of llama.cpp or of the model file |
-| `response_format` | `{"type":"text"}`, `{"type":"json_object"}` or `{"type":"json_schema","json_schema":{"schema":{…}}}` |
+| `response_format` | `{"type":"text"}`, `{"type":"json_object"}` or `{"type":"json_schema","json_schema":{"schema":{…}}}`, also with `name` and `strict` |
 | `reasoning_effort` | Only `none`: a model that can think answers at once. Left out: the model decides, and its thoughts come as `reasoning_content` |
 | `stream` | `true`: the answer comes in pieces, as in the OpenAI route |
 
@@ -413,12 +422,19 @@ hold keeps the model, but not the prompts: other apps can push them out. That co
 
 **The card.** Speech goes first. A text model loads only when it leaves room for a speech model: 1,536 MiB of free card memory, or 1,024 MiB when the
 service has a speech model on the card. Else you get `card_full`. For Gemma 4 E2B (Q4_K_M) this means 3,319 or 2,807 MiB of free memory before
-the load. After it, the service never ends a text model that an app holds, and never takes it back for a speech model. Text models use the same optional CUDA files
-as speech (part 6). With `cpu` nothing is on the card.
+the load. Text models use the same optional CUDA files as speech (part 6). With `cpu` nothing is on the card.
+
+- **This is checked only when the text model loads.** After that, the service never ends a text model that an app holds, also not for a speech model.
+  When the speech model has left the card and another program, such as a game, takes the room, a speech job or hold gets `card_full` until there is
+  room again. An app that must always have its speech model holds it.
+- On a card that is not from NVIDIA, the number comes from Vulkan and can be wrong, and the service does not check it a second time after the load. When Vulkan has
+  no number, all memory of the card counts as free. So on a full card a text model can load slowly or give `card_failed`, and speech can find no room.
 
 **When something fails,** part 6 counts here too, with `messages` in place of the sound. A job whose model ended gets 500 and is never done again by the service.
 A hold gets a new line with `{"device":null}` when the service loads the model again. It does this sometimes by itself, after 300 jobs and
 5 minutes without one.
 
-**During an update** (part 7) the old service first ends its text models, after the job that runs. The new version does not test them. New text jobs wait
-some seconds. Then they get 503: run `connect` and send them again. When the update fails, the old service loads the model again and does them.
+**During an update** (part 7) the old service first ends its text models, after the job that runs, because a card often has no room for two copies. The new
+version loads each one and must write one word. New text jobs wait some seconds. Then they get 503: run `connect` and send them again. When the update
+fails or takes over a minute, the old service loads the model again and does them. When the card has no room for a text model in this moment, its test is left out.
+When nothing else was tested, the new version tries again a day later.

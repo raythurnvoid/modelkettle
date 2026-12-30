@@ -1,7 +1,7 @@
 // The queue, the stop and the failures, with a fake worker: this program itself.
 #include "engine.h"
 #include "json.h"
-#include "worker.h"
+#include "crispasr/worker.h"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>

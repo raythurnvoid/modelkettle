@@ -35,12 +35,19 @@ struct Upkeep {
   const std::string line;  // the address of this service
   const std::function<void(const std::string&)> report;  // gets one line of JSON for each change
 
-  // For a call each second. `quiet`: no job came for a minute. `models` is Models::loaded(). True when this service has to
-  // end: a newer version has the address, or the user removes modelkettle.
-  bool look(bool quiet, const std::string& models);
+  // They free the card memory of the text models while a newer version tests itself. See Models.
+  const std::function<void()> pause_texts;
+  const std::function<void(bool replaced)> resume_texts;
+
+  // For a call each second. `quiet`: nobody works, and no job came for a minute or a model has to leave now. `models` is
+  // State::loaded of Models. `broken`: a model does not work with this version. True when this service has to end: a newer version
+  // has the address, or the user removes modelkettle.
+  bool look(bool quiet, const std::string& models, bool broken);
   bool change(const std::filesystem::path& folder, const std::string& models);
   void clean_up();
 
+  // A newer version waits for its test. It needs a loaded model for that, so none must leave now.
+  bool waits = false;
   bool remove_old_program = true;
   std::chrono::steady_clock::time_point next_day = std::chrono::steady_clock::now();
   std::map<std::filesystem::path, std::chrono::steady_clock::time_point> retry_change;

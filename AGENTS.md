@@ -17,12 +17,13 @@ read it before you add one).
 | `engines/<name>/` | One folder per engine: the worker that holds the model, its patch, its licenses. |
 | `common/` | Small code that the front and the workers share. |
 | `cmake/` | `downloads.cmake`: every download with version and SHA-256. `ggml.cmake`: the card and processor libraries. |
-| `tests/` | Tests that run without a model and without a card. `modelkettle-fake.exe` is the real front with a fake worker. |
+| `tests/` | Tests that run without a model and without a card. `modelkettle-fake.exe` is the real front with a fake speech worker. `tests/fake_llama.cpp` stands in for `llama-server.exe`. The time limits are much shorter there. |
 | `examples/` | `client.mjs`: the rules for apps in code. The tests use it too. |
 | `scripts/` | `build.mjs`: configure, build, test, install. `release.mjs`: makes and tests a release, publishes nothing. `update.mjs`: the signed file. |
 | `docs/` | Contract, decisions, plans. |
 
-A new engine gets its own folder in `engines/` and speaks the protocol in `engines/crispasr/worker.h`. A new card or
+A new engine gets its own folder in `engines/`. An engine for speech speaks the protocol in `engines/crispasr/worker.h`, one for text
+the one in `engines/llama/worker.h`. A new card or
 system gets its download in `cmake/downloads.cmake` and its folder rule in `cmake/ggml.cmake`.
 
 ## Build and test
@@ -42,7 +43,8 @@ files.
 
 - C++20, no new library without a decision in `docs/decisions.md`. Simple code, short comments.
 - The front never loads a card library. A broken driver must not end it.
-- Never write sound, text, word lists or keys to a file or a log. Not in tests either.
+- Never write sound, text, word lists or keys to a file or a log. Not in tests either. `llama-server` can do that with the wrong setting, so it gets only
+  named environment variables, and its output goes nowhere.
 - Never use another model than the one an app asked for. Never ignore a setting in silence: refuse it.
 - File rights on Windows go to the user ID (SID), never to a user name. On a computer with the same name as its user,
   Windows gives the right to the computer.
@@ -50,8 +52,8 @@ files.
 - A worker is a child of the front and never outlives it.
 - A change of what apps see is a change of `docs/contract.md` in the same commit.
 - An old `connect` must be able to start a new service, and an old service must be able to start a new one next to
-  itself (`serve <process> <handle> <model> <device> …`). So a change of the files in `.modelkettle` or of the command
-  line needs a new folder name.
+  itself (`serve <process> <handle> <model> <device> …`, with `text:<device>` for a text model, always after the speech models). So a change of the files
+  in `.modelkettle` or of the command line needs a new folder name.
 - The private key for releases is never in this repo, on GitHub or in a log.
 
 ## Rules for the repo

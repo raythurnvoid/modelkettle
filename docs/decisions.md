@@ -29,11 +29,13 @@ build it as an open project for many apps: ten apps on one service took 630 MiB,
 | 11 | [Apache-2.0](#11-apache-20) |
 | 12 | [Word lists: the simple way](#12-word-lists-the-simple-way) |
 | 13 | [An open connection keeps a model loaded](#13-an-open-connection-keeps-a-model-loaded) |
+| 14 | [Updates need our signature](#14-updates-need-our-signature) |
+| 15 | [Text models with the released llama-server](#15-text-models-with-the-released-llama-server) |
 
 ## 1. Build our own small service, for speech only
 
-**Chosen:** a small own front around the CrispASR library, which does the speech work. Speech only, and we do not call
-it a standard.
+**Chosen:** a small own front around the CrispASR library, which does the speech work. We do not call it a standard. **Speech only until 0.4.** Since 0.5 it
+also has text models, because apps load the same small LLM twice too ([decision 15](#15-text-models-with-the-released-llama-server)). The rest of this part is the state of 0.1.
 
 **Why not use or extend another project?** We need eight things together: the model Kiita Nano on Windows, word times, a
 word list per request, an order of jobs with a stop inside a piece, the same piece on the processor when the card fails,
@@ -508,12 +510,23 @@ silent job with every loaded model. A downloaded version has a `pending` mark un
 even when the old service has never done a job. That keeps the first dictation out of an untested update. When the card
 has no room for a second copy or the new version lacks the CUDA files, the silent job runs on the processor,
 and the change waits. It is no sound of an app, so
-this does not break the rule in part 9 about the device. When no model is loaded, the new version takes over without a
-test. Else an update never arrives when all apps refuse the old version. It keeps the `pending` mark until its first
-good job, so a bad one does not start first again. A failed change leaves a `failed` mark. Older programs could leave
+this does not break the rule in part 9 about the device. A failed change leaves a `failed` mark. Older programs could leave
 both marks when one model worked and another failed. So `connect` prefers the newest working version, then untried ones,
 then those with `failed`, even if they also have `works`. The service tries a failed change again after a week. The
 computer might have slept during the change. One failure should never stop a security fix forever.
+
+**No version takes over without a test (0.5).** Since models leave after 30 seconds (part 13), a moment without a model comes before the quiet minute that
+the change waited for. The old rule "nothing is loaded, so there is nothing to test" would then have let most new versions in without a test. We chose the simple rule:
+the change needs a loaded model, and an unused model whose time is over is the sign that nobody works. It then stays for the test, some seconds. The other ways:
+
+| Way | Problem |
+|---|---|
+| Load a model only for the test, when none is loaded | The service must remember names of models, and loads one at a moment when no app asked for it |
+| Keep a model for more than a minute while a new version waits | A second time limit. `DELETE` must free the memory at once, so the case without a model stays |
+| Take over without a test after a day | A bad version comes just later |
+
+An update can not wait forever for an app that works: its next model does the test. One exception stays: when a model does not work here, the new version can be the
+repair and takes over without a test. It keeps the `pending` mark until its first good job, so a bad one does not start first again.
 
 **What stays on the disk.** Cleanup waits a day after the first good job of the current version. It keeps this
 version and the newest older one that worked, 70 MB each. If no older version has done a job, it keeps the first
@@ -522,7 +535,7 @@ take that place.
 
 **Costs:** about 25 lines in the installing app to get the program once ([client.mjs](../examples/client.mjs)). While the new
 version loads, a job takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So
-the change normally begins after a minute without a job. A job can arrive during the download. The service checks
+the change normally begins when a model was not used for 30 seconds, or after a minute without a job. A job can arrive during the download. The service checks
 again which models are loaded and when the last job ended. After a day with the new version in place it tries the
 change even without a quiet minute.
 
@@ -606,16 +619,22 @@ one run with CUDA and one with Vulkan). Both gave the same counts:
 ## 13. An open connection keeps a model loaded
 
 **Chosen:** an app that must answer fast after hours without a job opens `GET /v1/hold` and leaves the connection open.
-The model loads at once and stays. When the connection ends, the normal 15 minutes begin.
+The model loads at once and stays. When the connection ends, the normal 30 seconds begin.
 
-**The case:** a person dictates at 9:00 and again at 11:00. Without this, the model left the memory at 9:15, and the text
+**The case:** a person dictates at 9:00 and again at 11:00. Without this, the model left the memory after 9:00, and the text
 at 11:00 comes 2.5 s later (worst of 20: 3.9 s).
+
+**Why 30 seconds, and not 15 minutes as before 0.5?** An app that wants the model says so with its connection. So a model that nobody holds should free the card.
+Two real cases need some time: after a lost service the apps wait up to 10 seconds before they hold again, and an app closes and opens its connection when the user changes a
+setting. A load costs 3 to 6 s, so a much shorter time saves nothing. The number is `GRACE_SECONDS` in `service/models.h`, for speech and text.
+
+**"I am done" (0.5):** `DELETE /v1/hold` ends one connection with its ID and frees the model at once, when nobody else uses it. An app cannot end the hold of another app.
 
 **Else:**
 
 | Way | Problem |
 |---|---|
-| A longer time than 15 minutes for all | The card memory stays used for hours after the last app is closed |
+| A long time for all | The card memory stays used for hours after the last app is closed |
 | The app sends a silent sound every 10 minutes | It works without new code, but it wakes the card for nothing. After a crash of the worker nobody sees that the model is gone until the next silent sound |
 | `hold` and `release` as two calls | After a crash of the app nobody calls `release`. The service then needs a time limit, and the app a clock to renew it |
 
@@ -688,3 +707,33 @@ then one LF. Sign the first three fields with SHA-256. Encode the 64 signature b
 The script checks the exact line and signature, commit and bytes again. Private material never enters the build.
 
 **What would change it:** a certificate that we need anyway for Smart App Control.
+
+## 15. Text models with the released llama-server
+
+**Chosen:** the worker for text models is `llama-server.exe` from the llama.cpp release that we already use (b13146), unchanged. Our front keeps the
+address, the holds and the order of jobs. A small part of our program (`engines/llama/worker.cpp`) starts it and passes the jobs on.
+
+| Way | Problem |
+|---|---|
+| **The released program** | One more process and one more local step. We could not measure a cost of it: 402 and 399 ms, 444 and 450 ms (14 pairs each, RTX 2060) |
+| Its code inside our worker | About 32,000 lines to build, test and patch with each new version |
+| Its own mode for several models | No holds and no priorities |
+
+**A socket file instead of a port.** llama-server lets other programs share its port. After a crash another program could then get the text of an app. So it listens on
+a file with a random name in our folder. It also needs a key, which is new at each start and only in its environment, never on a command line.
+
+**Only named environment variables.** Settings of the user for llama.cpp could write prompts to a file. So it gets only the ones that it needs.
+
+**Two places for prompts, one job at a time.** A higher job begins in the second place while a stopped one still ends. For Gemma 4 E2B this and the context
+of 8,192 tokens cost 90 MiB of card memory (1,720 instead of 1,630 MiB, RTX 2060).
+
+**Speech goes first on a full card.** A text model loads only when room for a speech model stays (`room_for_speech` in `engines/llama/worker.h`). So it can be refused
+where it would fit alone. A text model that an app holds is never ended, so a full card can still refuse a speech model later.
+
+**A JSON library: nlohmann/json.** The front must read the request and refuse unknown fields. It is one header with the MIT license, and it is already in the
+llama.cpp source that we download.
+
+**Costs:** the ZIP grows from 23.5 to about 35 MB for all apps, also for those that need only speech. A separate download would need its own update and its own
+tests.
+
+**What would change it:** a stop inside llama-server that takes much longer than 0.3 s, or an app that needs another engine.
