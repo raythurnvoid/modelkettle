@@ -181,7 +181,8 @@ Models::State Models::state() {
     if (!device.empty()) (model->text ? texts : all.loaded) += ' ' + model->name + (model->text ? " text:" : " ") + device;
     all.expired = all.expired || expired(model);
     all.broken = all.broken || (!failure.text.empty() && (failure.code.empty() || failure.code == "card_failed"));
-    all.speech_broke = all.speech_broke || (!model->text && model->engine.broke());
+    const bool tested = std::any_of(tested_models.begin(), tested_models.end(), [&](const auto& sha256) { return model->name.ends_with(sha256); });
+    all.speech_broke = all.speech_broke || (!model->text && tested && model->engine.broke());
   }
   all.loaded += texts;
   return all;

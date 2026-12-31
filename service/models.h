@@ -28,7 +28,7 @@ class Models {
     std::string loaded;
     bool expired = false;  // the time of a model is over
     bool broken = false;   // a model did not load or its worker ended, and more room on the card does not help
-    bool speech_broke = false;  // the same for a speech model, also when it works again
+    bool speech_broke = false;  // the same for a speech model that we have tested, also when it works again
   };
   State state();
   // A model that is not loaded and did not fail.

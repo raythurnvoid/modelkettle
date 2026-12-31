@@ -136,18 +136,23 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   // `speech` comes after a good speech job. Without it, speech that does not work puts the version back.
   std::mutex marks_mutex;
   const auto note_good_job = [&](bool speech) {
-    const std::lock_guard lock(marks_mutex);
-    if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) {
-      // This mark goes first, so a version never has both. When Windows refuses it now, the next job does it.
-      std::error_code error;
-      std::filesystem::remove(self.parent_path() / "pending", error);
-      if (!error) std::ofstream{works};
-    }
-    if (const auto mark = self.parent_path() / "speech"; speech && !std::filesystem::exists(mark)) {
-      std::ofstream{mark};
-      // One bad sound can have put it back before.
-      std::error_code ignored;
-      std::filesystem::remove(self.parent_path() / "failed", ignored);
+    try {
+      const std::lock_guard lock(marks_mutex);
+      if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) {
+        // This mark goes first, so a version never has both. When Windows refuses it now, the next job does it.
+        std::error_code error;
+        std::filesystem::remove(self.parent_path() / "pending", error);
+        if (!error) std::ofstream{works};
+      }
+      if (const auto mark = self.parent_path() / "speech"; speech && !std::filesystem::exists(mark)) {
+        std::ofstream{mark};
+        // One bad sound can have put it back before.
+        std::error_code ignored;
+        std::filesystem::remove(self.parent_path() / "failed", ignored);
+      }
+    } catch (const std::exception& error) {
+      // The answer is good, and the next job tries again.
+      report("{\"event\":\"error\",\"reason\":" + quote(error.what()) + "}");
     }
   };
 
@@ -384,7 +389,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
       const auto state = models.state();
       if (state.speech_broke) {
         const std::lock_guard lock(marks_mutex);
-        if (!std::filesystem::exists(self.parent_path() / "speech")) upkeep.put_back();
+        upkeep.put_back();
       }
       const bool idle = speech_jobs == 0 && text_jobs == 0;
       // The time of one model can be over while another app works, so its pauses count too.

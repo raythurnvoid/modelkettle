@@ -516,10 +516,14 @@ then those with `failed`, even if they also have `works`. The service tries a fa
 computer might have slept during the change. One failure should never stop a security fix forever.
 
 **A good text job does not prove speech (0.5).** With only a text model loaded, the test of a change says nothing about speech. The first
-good speech job leaves a second mark, `speech`. When a speech model does not load or its program ends in a version without this mark, the version gets the
+good speech job leaves a second mark, `speech`. When a speech model that we have tested does not load or its program ends in a version without this mark, the version gets the
 mark `failed`, if an older one can start. So the older one starts at the next restart and does not change back for a
 week. 0.4 follows the same marks. Without an older version there is no `failed` mark: a requested update would refuse to repair it. We did not choose a switch back at once: the
 service would need a second way to change, and a single bad sound would end the text models of all apps.
+
+**Only tested model files count.** An app can name a wrong or damaged file with its own SHA-256, and the engine then fails like a broken version. The service has checked
+the SHA-256 anyway, so a short list of our tested files in the engine tells the two apart. It reads no file format. With another
+speech model a broken version stays, which is the safe side. A new speech model in the README needs its line there.
 
 **No version takes over without a test (0.5).** Since models leave after 30 seconds (part 13), a moment without a model comes before the quiet minute that
 the change waited for. The old rule "nothing is loaded, so there is nothing to test" would then have let most new versions in without a test. We chose the simple rule:

@@ -328,8 +328,9 @@ address, so there is time to hold it again.
   after a day, after a restart, and when `DELETE` unloads the last model: it leaves at once, and the next one that loads does the test.
 - The new version is tested only with the models that are loaded. With only a text model, that model must load and write a word. Its speech is not
   tested then.
-- **When speech does not work after that, the older version comes back at the next restart.** "Does not work" means `card_failed`,
-  or the speech program ended. A full card or a missing card or file does not count, and a text model never counts. Until the restart
+- **When speech does not work after that, the older version comes back at the next restart.** "Does not work" means that a speech model
+  that we have tested (the one in part 3) gives `card_failed`, or its program ended. A full card, a missing card or file, and any other model file
+  do not count. So a wrong or damaged file of one app takes nothing away from the others. A text model never counts. Until the restart
   each speech job gives an error (part 6), and text jobs go on. The newer version is tried again a week later. One good
   speech job, or one in the test, ends this rule for good, so a bad sound later changes nothing. When a bad sound is the very first
   one, the next good sound takes the decision back. Without an older version, this one still starts.

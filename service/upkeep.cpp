@@ -245,13 +245,15 @@ bool is_fallback(const std::filesystem::path& older, const std::filesystem::path
 }
 }
 
-void Upkeep::put_back() {
+void Upkeep::put_back() try {
   const auto folder = program.parent_path();
-  if (std::filesystem::exists(folder / "failed")) return;
+  if (std::filesystem::exists(folder / "speech") || std::filesystem::exists(folder / "failed")) return;
   const auto all = installed(folder.parent_path());
   if (std::none_of(all.begin(), all.end(), [&](const auto& older) { return is_fallback(older, folder); })) return;
   std::ofstream{folder / "failed"};
   report("{\"event\":\"failed\",\"while\":\"speech\",\"version\":" + quote(folder.filename().string()) + "}");
+} catch (const std::exception& error) {
+  report("{\"event\":\"error\",\"reason\":" + quote(error.what()) + "}");
 }
 
 void Upkeep::clean_up() {

@@ -401,8 +401,38 @@ const tests = {
     assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
     assert.equal(await text_of(client.chat(question('two'))), 'You said: two')
   },
+  async 'speech mark: a mark that Windows cannot read ends nothing'() {
+    await with_text()
+    const app = hold(text_model)
+    await app.loaded()
+    add_version('0.2.0')
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    const { pid } = running()
+    // A link to itself. Windows gives an error for it, not "no file".
+    const while_locked = async (name, check) => {
+      const mark = path.join(versions, '0.2.0', name)
+      fs.rmSync(mark, { force: true })
+      fs.symlinkSync(mark, mark, 'junction')
+      try { await check() } finally { fs.unlinkSync(mark) }
+    }
+    await while_locked('works', async () => {
+      const { status, body } = await chat(question('one', { stream: true }))
+      assert.equal(status, 200)
+      assert.match(body, /\[DONE\]/)
+      assert.equal(await raw_job('en'), 200, 'a good answer stays good')
+    })
+    await while_locked('failed', async () => {
+      assert.equal(await raw_job('crash'), 500)
+      await sleep(2500)
+      // Not with the client: `connect` cannot read the mark either.
+      assert.equal(running().pid, pid, 'the service goes on')
+      assert.equal((await chat(question('two'))).status, 200)
+    })
+    assert(events('error').some(({ reason }) => reason.includes('works')) && events('error').some(({ reason }) => reason.includes('failed')), 'the log has the reason')
+    app.end()
+  },
   async 'speech mark: one bad sound does not put back a version whose speech works'() {
-    const full = add_model('full.gguf', 'full').name
+    const full = add_model('full.gguf', 'full').name, wrong = add_model('broken.gguf', 'broken').name
     await with_text()
     const app = hold(text_model)
     await app.loaded()
@@ -411,6 +441,11 @@ const tests = {
     assert.equal(await raw_job('en', 'interactive', full), 409)
     await sleep(1500)
     assert(!has('0.2.0', 'failed'), 'a full card says nothing about the version')
+    assert.equal(await raw_job('en', 'interactive', wrong), 409)
+    await sleep(1500)
+    assert(!has('0.2.0', 'failed'), 'the wrong file of an app says nothing about the version')
+    await crash()
+    assert.equal(JSON.parse(await connect(promised)).version, '0.2.0', 'also after a restart')
     // It is the very first sound. The next good one takes the mark away.
     assert.equal(await raw_job('crash'), 500)
     await until('the version is put back', () => has('0.2.0', 'failed'))

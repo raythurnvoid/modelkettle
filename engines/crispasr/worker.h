@@ -11,6 +11,9 @@ struct CardFile {
   std::string sha256;
 };
 extern const std::vector<CardFile> cuda_files;
+// The SHA-256 of the model files that we have tested with this engine. Only with them a failure tells something about the
+// version: an app can name a wrong or damaged file with its own hash.
+extern const std::vector<std::string> tested_models;
 
 // The program that holds the model. It reads jobs from its input and writes one line per job.
 //
