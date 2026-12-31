@@ -515,6 +515,12 @@ both marks when one model worked and another failed. So `connect` prefers the ne
 then those with `failed`, even if they also have `works`. The service tries a failed change again after a week. The
 computer might have slept during the change. One failure should never stop a security fix forever.
 
+**A good text job does not prove speech (0.5).** With only a text model loaded, the test of a change says nothing about speech. The first
+good speech job leaves a second mark, `speech`. When a speech model does not load or its program ends in a version without this mark, the version gets the
+mark `failed`, if an older one can start. So the older one starts at the next restart and does not change back for a
+week. 0.4 follows the same marks. Without an older version there is no `failed` mark: a requested update would refuse to repair it. We did not choose a switch back at once: the
+service would need a second way to change, and a single bad sound would end the text models of all apps.
+
 **No version takes over without a test (0.5).** Since models leave after 30 seconds (part 13), a moment without a model comes before the quiet minute that
 the change waited for. The old rule "nothing is loaded, so there is nothing to test" would then have let most new versions in without a test. We chose the simple rule:
 the change needs a loaded model, and it begins after 30 seconds without a job of any app when the time of a model is over. This model then stays for the test. While another app works without such a pause, it

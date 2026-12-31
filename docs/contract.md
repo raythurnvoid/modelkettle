@@ -327,7 +327,12 @@ address, so there is time to hold it again.
 - **No version takes over without a test.** When no model is loaded, the new version waits for the next one, however long that takes. This is also so
   after a day, after a restart, and when `DELETE` unloads the last model: it leaves at once, and the next one that loads does the test.
 - The new version is tested only with the models that are loaded. With only a text model, that model must load and write a word. Its speech is not
-  tested then. When speech fails later, your app gets an error for each job (part 6), and the service does not go back by itself.
+  tested then.
+- **When speech does not work after that, the older version comes back at the next restart.** "Does not work" means `card_failed`,
+  or the speech program ended. A full card or a missing card or file does not count, and a text model never counts. Until the restart
+  each speech job gives an error (part 6), and text jobs go on. The newer version is tried again a week later. One good
+  speech job, or one in the test, ends this rule for good, so a bad sound later changes nothing. When a bad sound is the very first
+  one, the next good sound takes the decision back. Without an older version, this one still starts.
 - One exception: a model does not load here, or its program ended, and more room on the card would not help. Then the new version can be
   the repair, and takes over without a test. Until its first good job, the older version starts first after a restart.
 - When the card has no room for two copies of a speech model or the new version lacks the CUDA files for a loaded CUDA model,

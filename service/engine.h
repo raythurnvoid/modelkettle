@@ -72,6 +72,8 @@ class Engine {
   std::string device();
   // The last failure, until the model loads again. Without one its text is empty.
   Answer failure();
+  // The worker did not start or ended once, and more room on the card would not have helped.
+  bool broke();
   // Ends the worker after its job, and waits for that. Then the model loads again.
   void restart();
 
@@ -124,6 +126,7 @@ class Engine {
   bool closing_ = false, wanted_ = true, restarts_ = false, made_room_ = false;
   std::unique_ptr<Worker> worker_;
   Answer failure_;
+  bool broke_ = false;
   // The time for the limits of the workers. See now().
   Clock::time_point now_, looked_ = Clock::now();
   std::thread loop_;

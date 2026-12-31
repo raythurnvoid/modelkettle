@@ -45,6 +45,8 @@ struct Upkeep {
   bool look(bool quiet, const std::string& models, bool broken);
   bool change(const std::filesystem::path& folder, const std::string& models);
   void clean_up();
+  // Speech does not work with this version, and never did. An older version starts first after a restart, if there is one.
+  void put_back();
 
   // A newer version waits for its test. It needs a loaded model for that, so none must leave now.
   bool waits = false;

@@ -94,6 +94,11 @@ Answer Engine::failure() {
   return failure_;
 }
 
+bool Engine::broke() {
+  const Lock lock(mutex_);
+  return broke_;
+}
+
 void Engine::restart() {
   Lock lock(mutex_);
   restarts_ = true;
@@ -229,6 +234,7 @@ void Engine::failed(Lock& lock, const std::string& when, const std::string reaso
   }
   made_room_ = false;
   failure_ = {.status = start ? 409 : 500, .text = reason, .param = start ? "device" : "", .code = code};
+  broke_ = broke_ || code.empty() || code == "card_failed";
   report_("{\"event\":\"failed\",\"while\":" + quote(when) + ",\"device\":" + quote(device) + ",\"reason\":" + quote(reason) + "}");
   // They all waited for this start. A job that waits for the end of another one gets a new start.
   if (start) refuse_all(failure_);

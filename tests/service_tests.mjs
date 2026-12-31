@@ -354,6 +354,81 @@ const tests = {
     assert.equal(await text_of(client.chat(question('new'))), 'You said: new')
     assert.equal(client.service.version, '0.3.0')
   },
+  async 'speech mark: after an update with only a text model, speech that fails puts the older version back at a restart'() {
+    const client = await with_text(), app = hold(text_model)
+    await app.loaded()
+    add_version('0.2.0', 'broken')
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    assert.equal(await text_of(client.chat(question('one'))), 'You said: one')
+    assert(has('0.2.0', 'works') && !has('0.2.0', 'speech'), 'a text job says nothing about speech')
+    assert.equal(await raw_job('en'), 409)
+    await until('the version is put back', () => has('0.2.0', 'failed'))
+    assert.equal(await text_of(client.chat(question('two'))), 'You said: two', 'it goes on until the restart')
+    app.end()
+    await crash()
+    // More than a day after the update.
+    const old = new Date(Date.now() - 10_000)
+    fs.utimesSync(path.join(versions, '0.2.0'), old, old)
+    assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
+    await sleep(4000)
+    assert.equal(version_now(), '0.1.0', 'the older version keeps the address')
+    assert.equal(events('change').length, 0)
+    assert.equal(await raw_job('en'), 200)
+  },
+  async 'speech mark: a user with only text models stays on the newer version'() {
+    const client = await with_text(), app = hold(text_model)
+    await app.loaded()
+    add_version('0.2.0')
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    assert.equal(await text_of(client.chat(question('one'))), 'You said: one')
+    assert.equal((await chat(question('crash'))).status, 500)
+    await sleep(1500)
+    assert(!has('0.2.0', 'failed') && !has('0.2.0', 'speech'), 'a text model never counts')
+    app.end()
+    await crash()
+    assert.equal(JSON.parse(await connect(promised)).version, '0.2.0')
+    assert.equal(await text_of(client.chat(question('two'))), 'You said: two')
+  },
+  async 'speech mark: the only version stays when its speech is broken'() {
+    const client = await with_text()
+    fs.writeFileSync(path.join(versions, '0.1.0/behaves'), 'broken')
+    assert.equal(await raw_job('en'), 409)
+    assert.equal(await text_of(client.chat(question('one'))), 'You said: one')
+    await sleep(1500)
+    // With this mark a requested update would find no version to go back to, and refuse.
+    assert(!has('0.1.0', 'failed'), 'there is no older version')
+    await crash()
+    assert.equal(JSON.parse(await connect(promised)).version, '0.1.0')
+    assert.equal(await text_of(client.chat(question('two'))), 'You said: two')
+  },
+  async 'speech mark: one bad sound does not put back a version whose speech works'() {
+    const full = add_model('full.gguf', 'full').name
+    await with_text()
+    const app = hold(text_model)
+    await app.loaded()
+    add_version('0.2.0')
+    await until('0.2.0 has the address', () => version_now() === '0.2.0')
+    assert.equal(await raw_job('en', 'interactive', full), 409)
+    await sleep(1500)
+    assert(!has('0.2.0', 'failed'), 'a full card says nothing about the version')
+    // It is the very first sound. The next good one takes the mark away.
+    assert.equal(await raw_job('crash'), 500)
+    await until('the version is put back', () => has('0.2.0', 'failed'))
+    assert.equal(await raw_job('en'), 200)
+    assert(has('0.2.0', 'speech') && !has('0.2.0', 'failed'), 'speech works')
+    assert.equal(await raw_job('crash'), 500)
+    await sleep(1500)
+    assert(!has('0.2.0', 'failed'), 'speech has worked before')
+    app.end()
+    await crash()
+    assert.equal(JSON.parse(await connect(promised)).version, '0.2.0')
+    // The test job of an update counts too.
+    const speech = await holder(promised)
+    add_version('0.3.0')
+    await until('0.3.0 has the address', () => version_now() === '0.3.0')
+    assert(has('0.3.0', 'speech'))
+    await speech.end()
+  },
   async 'update test: the older version ends its text model for the test, never in a job, and no text job is lost'() {
     const client = await with_text(), { pid } = running(), app = hold(text_model)
     await app.loaded()

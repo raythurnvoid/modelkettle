@@ -237,6 +237,23 @@ std::string update(const std::filesystem::path& program) {
   return "Installed version " + version + ". It can take over when safe.";
 }
 
+namespace {
+// An older version than `folder` that can start in its place.
+bool is_fallback(const std::filesystem::path& older, const std::filesystem::path& folder) {
+  return version_of(older) < version_of(folder) && !std::filesystem::exists(older / "pending") && !std::filesystem::exists(older / "failed") &&
+         std::filesystem::is_regular_file(older / "modelkettle.exe");
+}
+}
+
+void Upkeep::put_back() {
+  const auto folder = program.parent_path();
+  if (std::filesystem::exists(folder / "failed")) return;
+  const auto all = installed(folder.parent_path());
+  if (std::none_of(all.begin(), all.end(), [&](const auto& older) { return is_fallback(older, folder); })) return;
+  std::ofstream{folder / "failed"};
+  report("{\"event\":\"failed\",\"while\":\"speech\",\"version\":" + quote(folder.filename().string()) + "}");
+}
+
 void Upkeep::clean_up() {
   std::error_code error;
   // Before that somebody can need the older versions.
@@ -245,8 +262,7 @@ void Upkeep::clean_up() {
   bool kept = false;
   for (const auto& folder : installed("versions")) {
     if (version_of(folder) >= version_of(program.parent_path())) continue;
-    if (!kept && !std::filesystem::exists(folder / "pending") && !std::filesystem::exists(folder / "failed") &&
-        std::filesystem::is_regular_file(folder / program.filename())) {
+    if (!kept && is_fallback(folder, program.parent_path())) {
       kept = true;
       continue;
     }

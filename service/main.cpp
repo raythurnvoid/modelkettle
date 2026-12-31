@@ -133,12 +133,21 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   // A newer version has the address, and this service ends after its last job.
   std::atomic<bool> replaced = false;
   // `connect` prefers a version with the mark `works` unless it failed a later check, and leaves out a `pending` one.
-  const auto note_good_job = [&] {
+  // `speech` comes after a good speech job. Without it, speech that does not work puts the version back.
+  std::mutex marks_mutex;
+  const auto note_good_job = [&](bool speech) {
+    const std::lock_guard lock(marks_mutex);
     if (const auto works = self.parent_path() / "works"; !std::filesystem::exists(works)) {
       // This mark goes first, so a version never has both. When Windows refuses it now, the next job does it.
       std::error_code error;
       std::filesystem::remove(self.parent_path() / "pending", error);
       if (!error) std::ofstream{works};
+    }
+    if (const auto mark = self.parent_path() / "speech"; speech && !std::filesystem::exists(mark)) {
+      std::ofstream{mark};
+      // One bad sound can have put it back before.
+      std::error_code ignored;
+      std::filesystem::remove(self.parent_path() / "failed", ignored);
     }
   };
 
@@ -263,7 +272,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     const auto language = job.language;
     const auto answer = models.run(field("model", ""), field("device", "gpu"), std::move(job), request.is_connection_closed);
     if (answer.status != 200) return fail(response, answer.status, answer.text, answer.param, answer.code);
-    note_good_job();
+    note_good_job(true);
     char duration[32];
     std::snprintf(duration, sizeof(duration), "%.3f", seconds);
     response.set_content("{\"text\":" + answer.text + ",\"language\":" + quote(language) + ",\"duration\":" + duration +
@@ -285,7 +294,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     const auto run = [&models, note_good_job, chat](const std::function<bool()>& gone) {
       auto answer = models.run(chat->model, chat->device, std::move(chat->job), gone);
       answer.device = device_name(answer.device);
-      if (answer.status == 200) note_good_job();
+      if (answer.status == 200) note_good_job(false);
       return answer;
     };
     if (!chat->stream) {
@@ -328,7 +337,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
   models.next_to_older = older != nullptr;
-  bool later = false, tested = false;
+  bool later = false, tested = false, speech = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
     const bool text = args[i + 1].starts_with("text:");
     const auto device = device_name(args[i + 1].substr(text ? 5 : 0));
@@ -338,6 +347,7 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     // Else nobody could end this one while it waits, and it has the lock.
     if (exit_code(older)) throw std::runtime_error("The older service is gone.");
     Request job;
+    bool processor = false;
     if (text) job.chat = R"({"stream":true,"max_tokens":1,"messages":[{"role":"user","content":"Hi"}]})";
     else job.pcm.resize(32'000);
     if (model && (answer = model->failure()).text.empty()) answer = models.run(args[i], device, job, [] { return false; });
@@ -345,16 +355,17 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     if (text && answer.code == "card_full") continue;
     // The older one keeps the model. The processor only tests the new program.
     if (answer.code == "card_full" || answer.code == "cuda_files") {
-      later = true;
+      later = processor = true;
       if (text) continue;
       answer = models.run(args[i], "cpu", job, [] { return false; });
     }
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
     tested = true;
+    speech = speech || (!text && !processor);
   }
   models.next_to_older = false;
   // Without a model of the older one there was no test. Then the first good job of an app counts.
-  if (tested) note_good_job();
+  if (tested) note_good_job(speech);
   // No room next to the old one, or the CUDA files are missing.
   if (later || (args.size() > 4 && !tested)) return try_later;
 
@@ -371,6 +382,10 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     models.renew();
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
       const auto state = models.state();
+      if (state.speech_broke) {
+        const std::lock_guard lock(marks_mutex);
+        if (!std::filesystem::exists(self.parent_path() / "speech")) upkeep.put_back();
+      }
       const bool idle = speech_jobs == 0 && text_jobs == 0;
       // The time of one model can be over while another app works, so its pauses count too.
       const auto pause = state.expired ? std::chrono::seconds(GRACE_SECONDS) : a_minute;
