@@ -1,6 +1,6 @@
 # The contract: how apps share one loaded model
 
-**Draft 0.5. The table in the [README](../README.md) says what works today.**
+**Contract 0.5. The table in the [README](../README.md) says what works today.**
 
 **Problem.** Ten apps that use the same speech model load it ten times. Each copy takes about 630 MiB of the graphics
 card (short: *card*). **Idea.** One small service per user loads each model once. Apps send it work over a local web
@@ -15,10 +15,9 @@ text model (an LLM, part 9).
 the only copy that runs, and it belongs to no app.
 
 **One app gets it** in its setup or when the user turns on the feature. An app that only uses an existing service
-skips this and uses its own engine when the service is missing. The installing app takes the ZIP of one release (23 MB, from 0.5 about
-35 MB):
-it downloads it from the address of this release, or brings it inside its own installer. Now that is
-[0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0). The app has the SHA-256 of this ZIP in its code.
+skips this and uses its own engine when the service is missing. The installing app downloads the ZIP of one release
+or brings it inside its own installer. For [0.5.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.5.0)
+it is about 35 MB. The app has the SHA-256 of this ZIP in its code.
 Check it, unpack the ZIP into an empty temporary folder, run `modelkettle.exe connect` there, and delete the folder. `connect`
 copies all that is in this folder to its place. Two calls at the same moment are safe. Then always use the fixed
 path, including when a held connection ends. Running the unpacked copy again can install it again after removal.
@@ -120,7 +119,7 @@ Example for step 2: with `proof_key` = `000102030405060708090a0b0c0d0e0f10111213
 - While a model is loaded, nobody can change its file, or delete the name that the service uses. If your app has another
   name of the same file, it can still delete that one, or rename a new file over it. For an update never write into the
   old file.
-- For speech, draft 0.5 loads only files of Kiita Nano. Do not name another model there: it does not load, and each job gets 409.
+- For speech, 0.5 loads only files of Kiita Nano. Do not name another model there: it does not load, and each job gets 409.
   Part 9 has the text models.
 
 ### Keep a model loaded
@@ -272,8 +271,9 @@ Errors look as in the OpenAI API: `{"error":{"message":"…","param":"hotwords"}
 ### Optional CUDA files on Windows
 
 Only `cuda` needs these files to start. They are from the Windows x64 CUDA 12.4 archives of llama.cpp b13146.
-The ZIP of modelkettle has none of them. There is no automatic download. Use a separate copy for modelkettle
-only where permitted. Do not link another program's files or use the old shared folder.
+The ZIP of modelkettle has none of them. There is no automatic download. Where permitted, an app may copy its
+checked files into the folder below after installation. Use plain copies. Do not link another program's files
+or use the old shared folder. Prepare the copies outside the folder and never replace files already there.
 
 The folder `.modelkettle/versions/cuda-b13146` must hold just these four regular files. The worker checks
 their sizes and SHA-256 before loading them. It keeps them open while it runs. The folder goes with `remove`.
@@ -369,7 +369,7 @@ that knows only 0.2 goes on without a change.
 **New in 0.2:** holding a model, `hotwords_mode`, `repair`, `suspect_reason`, lists of up to 256,000 bytes, and the CUDA
 files of an app. An app that knows only 0.1 goes on without a change.
 
-**Not in draft 0.5:** downloads by the service, live streams of sound, speech output, pictures, tool calls, models with several files,
+**Not in 0.5:** downloads by the service, live streams of sound, speech output, pictures, tool calls, models with several files,
 other computers. Apps in a strict sandbox (Mac App Store, Flatpak) may not reach the folder. [later.md](later.md) lists
 the rules that we left out on purpose.
 

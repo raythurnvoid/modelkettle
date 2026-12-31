@@ -1,7 +1,7 @@
 # modelkettle
 
-**One loaded AI model for all apps on a computer.** Draft 0.5. Speech to text and text models (LLMs), on Windows. Not ready for real
-use yet. The last release is 0.4.0: it has speech only, and keeps a model 15 minutes instead of 30 seconds.
+**One loaded AI model for all apps on a computer.** Version 0.5.0 supports speech to text and text models (LLMs) on Windows.
+Try it with your apps before you rely on it.
 
 > **The problem.** A dictation app loads a speech model into the graphics card. A meeting recorder loads the same model again. Each copy takes about 630 MiB. Ten such apps would take about 6,300 MiB of a card with 8 GB. A game or another model cannot use that memory.
 
@@ -71,7 +71,7 @@ A *job* is one piece of sound to turn into text, or one question to a text model
 | Error 400 for each field or value that the service cannot use, 429 when 48 speech jobs or 48 text jobs run or wait | **works** |
 | A word list for each job (names and rare words), in a fast way or in a checked way that finds a little more | **works** |
 | A mark for a text that repeats itself or has no end (`suspect`), and a second try for it (`repair`) | **works** |
-| A ready program to download: [release 0.4.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.4.0) | **works** (Windows) |
+| A ready program to download: [release 0.5.0](https://github.com/raythurnvoid/modelkettle/releases/tag/v0.5.0) | **works** (Windows) |
 | Linux and macOS | **not built yet** |
 
 ## See it
@@ -122,8 +122,8 @@ import { Client, install, shareModel } from './client.mjs'
 
 // Only the installing app calls this, when the user asks for setup or repair.
 async function installOnRequest() {
-  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.4.0/modelkettle-0.4.0.zip',
-    'fd81d175e8c8e44f1824164cc802a5256c52e5e28e76d9af2fecff22569a50dc')
+  await install('https://github.com/raythurnvoid/modelkettle/releases/download/v0.5.0/modelkettle-0.5.0.zip',
+    'b65261a7ce30603cf58d843be5a7a3d10d2943e4d8080f398632347402b4fd27')
 }
 
 // On normal startup, connect only. After removal, wait for the user to request setup again.
@@ -152,7 +152,10 @@ until the app ends or stops it:
 client.hold(model, { device, onDevice: (name, error, code) => console.log(name ?? code ?? error ?? 'the model loads') }).catch(showError)
 ```
 
-A text model works the same way, with its own exact file. `chat` takes the fields of the [contract](docs/contract.md#9-text-models-llms):
+For text on CUDA, put [four plain copies](docs/contract.md#optional-cuda-files-on-windows) in
+`.modelkettle/versions/cuda-b13146`. The ZIP does not include them. Links do not work.
+Text on Vulkan is unproven. Chat accepts text only, without tool calls, pictures or sound.
+Use your own exact model file. `chat` takes the fields of the [contract](docs/contract.md#9-text-models-llms):
 
 ```js
 let holdId
@@ -218,13 +221,13 @@ out on purpose: [later](docs/later.md).
 - Chat accepts text only. It has no tool calls, pictures or sound. Use the separate speech route to transcribe sound.
   We tried [chat](docs/contract.md#9-text-models-llms) with Gemma 4 E2B IT and Qwen2.5 0.5B Instruct (both Q4_K_M).
   Text on Vulkan is unproven. We lost two connections during the first start on an RTX 2060 and do not know why.
-  With the driver cache warm, speech took 80 ms longer while Gemma read a long prompt (285 ms against 205 ms alone,
+  In an earlier test build with the driver cache warm, speech took 80 ms longer while Gemma read a long prompt (285 ms against 205 ms alone,
   medians of 16 jobs each with 11 seconds of sound, 31 December 2026, RTX 2060, driver 621.47).
 
 ## What is tested
 
 On 31 December 2026, both text models gave plain text and JSON on an RTX 2060 (Windows 11, CUDA, driver 621.47).
-We tried two requests with Qwen. We used Gemma for the sharing and speed tests.
+We tried two requests with Qwen. We used Gemma for the sharing tests. We have no reliable speed result for the final build.
 
 The speech tests below ran on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running most of the time, on 24
 December 2026:
