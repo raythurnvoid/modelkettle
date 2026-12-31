@@ -744,9 +744,12 @@ const tests = {
     await connect()
     const app = hold(text_model)
     await app.loaded()
+    // The idle service may have ended before connect, which starts a new log.
+    const held = engines()
+    assert.equal(held.length, 1)
     await assert.rejects(client.transcribe(wav, { ...fields, model: full }), { code: 'card_full' })
     await client.chat(question('hi'))
-    assert.deepEqual([engines().length, events('ready').length], [1, 2], 'a held model never leaves')
+    assert.deepEqual(engines(), held, 'a held model never leaves')
     fs.writeFileSync(path.join(home, 'room'), '')
     assert.equal((await client.transcribe(wav, { ...fields, model: full })).text, 'verbatim', 'it works again when there is room')
     app.end()
