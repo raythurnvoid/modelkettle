@@ -215,7 +215,8 @@ out on purpose: [later](docs/later.md).
   without a list.
 - Any program of the same user can read the key and use the service. Other users cannot read it.
 - One speech model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
-- Text models ([contract, part 9](docs/contract.md#9-text-models-llms)): tried with Gemma 4 E2B (Q4_K_M). No tool calls and no pictures.
+- Chat accepts text only. It has no tool calls, pictures or sound. Use the separate speech route to transcribe sound.
+  We tried [chat](docs/contract.md#9-text-models-llms) with Gemma 4 E2B (Q4_K_M).
   Text on Vulkan is unproven. We lost two connections during the first start on an RTX 2060 and do not know why.
 
 ## What is tested
