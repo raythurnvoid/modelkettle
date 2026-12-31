@@ -432,15 +432,16 @@ const tests = {
     app.end()
   },
   async 'speech mark: one bad sound does not put back a version whose speech works'() {
-    const full = add_model('full.gguf', 'full').name, wrong = add_model('broken.gguf', 'broken').name
+    const wrong = add_model('broken.gguf', 'broken').name
     await with_text()
     const app = hold(text_model)
     await app.loaded()
-    add_version('0.2.0')
+    add_version('0.2.0', 'full')
     await until('0.2.0 has the address', () => version_now() === '0.2.0')
-    assert.equal(await raw_job('en', 'interactive', full), 409)
+    assert.equal(await raw_job('en'), 409)
     await sleep(1500)
     assert(!has('0.2.0', 'failed'), 'a full card says nothing about the version')
+    fs.writeFileSync(path.join(home, 'room'), '')
     assert.equal(await raw_job('en', 'interactive', wrong), 409)
     await sleep(1500)
     assert(!has('0.2.0', 'failed'), 'the wrong file of an app says nothing about the version')
@@ -740,10 +741,12 @@ const tests = {
     await assert.rejects(client.transcribe(wav, { ...fields, model: full }), { code: 'card_full' })
     assert.deepEqual(engines(), [], 'the text model has left for it')
     assert.equal(events('failed').length, 1, 'it tried again before it gave up')
+    await connect()
     const app = hold(text_model)
     await app.loaded()
     await assert.rejects(client.transcribe(wav, { ...fields, model: full }), { code: 'card_full' })
-    assert.equal(engines().length, 1, 'a held model never leaves')
+    await client.chat(question('hi'))
+    assert.deepEqual([engines().length, events('ready').length], [1, 2], 'a held model never leaves')
     fs.writeFileSync(path.join(home, 'room'), '')
     assert.equal((await client.transcribe(wav, { ...fields, model: full })).text, 'verbatim', 'it works again when there is room')
     app.end()
