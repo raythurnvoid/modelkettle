@@ -433,6 +433,9 @@ hold keeps the model, but not the prompts: other apps can push them out. That co
 service keeps no room for a speech model and never chooses which model is worth its memory: that is for the apps. Text models use the same optional
 CUDA files as speech (part 6). With `cpu` nothing is on the card.
 
+**Text on Vulkan is unproven.** We lost two connections during the first start on an RTX 2060. We do not know why.
+Later starts with the driver's cache do not test that case.
+
 - **A held model never leaves for another one.** So when a text model or another program has filled the card, a speech job or hold gets `card_full` until there
   is room again. An app that must always have its speech model holds it.
 - On a card that is not from NVIDIA, the number comes from Vulkan and can be wrong. When Vulkan has no number, all memory of the card counts as free. So on a

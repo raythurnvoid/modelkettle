@@ -216,6 +216,7 @@ out on purpose: [later](docs/later.md).
 - Any program of the same user can read the key and use the service. Other users cannot read it.
 - One speech model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
 - Text models ([contract, part 9](docs/contract.md#9-text-models-llms)): tried with Gemma 4 E2B (Q4_K_M). No tool calls and no pictures.
+  Text on Vulkan is unproven. We lost two connections during the first start on an RTX 2060 and do not know why.
 
 ## What is tested
 
