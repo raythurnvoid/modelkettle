@@ -175,6 +175,8 @@ Models::State Models::state() {
   State all;
   std::string texts;
   for (const auto& [key, model] : models_) {
+    // The worker can fail before the file check ends. Only a verified file says anything about this version.
+    if (model->right.wait_for(std::chrono::seconds(0)) != std::future_status::ready || !model->right.get()) continue;
     const auto device = model->engine.device();
     const auto failure = model->engine.failure();
     if (!device.empty()) (model->text ? texts : all.loaded) += ' ' + model->name + (model->text ? " text:" : " ") + device;

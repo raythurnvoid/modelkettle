@@ -74,6 +74,7 @@ int main(int count, char** all) {
       if (text == "hang") return std::this_thread::sleep_for(100ms), true;
       if (text == "read" && step < 32) return std::this_thread::sleep_for(100ms), send(json::array(), json{{"prompt_progress", json{{"processed", step}}}});
       if (text == "slow" && step < 32) return std::this_thread::sleep_for(100ms), piece("content", "word ");
+      if (text == "fast" && step < 4000) return std::this_thread::sleep_for(1ms), piece("content", "word ");
       if (text == "half") return piece("content", "half"), std::this_thread::sleep_for(300ms), false;
       if (text == "think") piece("reasoning_content", "hm");
       // In two pieces.

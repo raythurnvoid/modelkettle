@@ -61,9 +61,8 @@ Answer Engine::run(Request request, const std::function<bool()>& gone) {
       lock.unlock();
       for (const auto& piece : pieces) job->request.piece(piece);
       lock.lock();
-      continue;
-    }
-    if (news) break;
+    } else if (news) break;
+    // A fast stream can have a piece on every turn.
     if (job->gone) continue;
     lock.unlock();
     const bool left = gone();
@@ -212,9 +211,10 @@ bool Engine::start(Lock& lock) {
 // The reader of a worker needs the lock to end.
 void Engine::end(Lock& lock) {
   auto worker = std::exchange(worker_, nullptr);
+  const bool running = worker && !worker->ended;
   lock.unlock();
   // A text model works on for a moment after a stop. The driver of a card can fail when a program ends in the middle of its work.
-  if (worker && !worker->ended) std::this_thread::sleep_until(worker->last_stop + std::chrono::milliseconds(500));
+  if (running) std::this_thread::sleep_until(worker->last_stop + std::chrono::milliseconds(500));
   worker.reset();
   lock.lock();
 }

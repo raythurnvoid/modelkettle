@@ -212,6 +212,7 @@ export class Client {
   // `onText` the text comes in pieces, and the answer has only the last event. When it ends in the middle, you get an error: send it
   // again from the start.
   async chat(fields, { signal, onText } = {}) {
+    if (fields.stream === true && !onText) throw new TypeError('A stream requires onText.')
     let begun = false
     const onEvent = ({ choices }) => {
       const text = choices?.[0].delta.content

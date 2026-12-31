@@ -361,6 +361,9 @@ const tests = {
     await until('0.2.0 has the address', () => version_now() === '0.2.0')
     assert.equal(await text_of(client.chat(question('one'))), 'You said: one')
     assert(has('0.2.0', 'works') && !has('0.2.0', 'speech'), 'a text job says nothing about speech')
+    const damaged = add_model('damaged.gguf', 'bad').name.replace(sha256('bad'), sha256('one'))
+    assert.equal(await raw_job('en', 'interactive', damaged), 409)
+    assert(!has('0.2.0', 'failed'), 'a damaged copy of the tested model cannot put the version back')
     assert.equal(await raw_job('en'), 409)
     await until('the version is put back', () => has('0.2.0', 'failed'))
     assert.equal(await text_of(client.chat(question('two'))), 'You said: two', 'it goes on until the restart')
@@ -483,8 +486,21 @@ const tests = {
     assert.equal(await text_of(second), 'You said: waits')
     assert.equal(version_now(), '0.2.0')
     await service_ends(pid)
+    assert(!app.lines.some((line) => line.error), 'a replacement ends the hold without a model failure')
     // One start in each version. The older one did not load it again.
     assert.equal(events('ready').filter(({ device }) => device.loadMs !== undefined).length, 2)
+  },
+  async 'update test: a text model without room cannot push out tested speech'() {
+    await with_text()
+    const speech = hold(model.name, 'speech'), text = hold(text_model)
+    await Promise.all([speech.loaded(), text.loaded()])
+    fs.writeFileSync(path.join(home, 'free'), '1000')
+    add_version('0.2.0')
+    await until('the newer version has the address', () => version_now() === '0.2.0')
+    const again = hold(model.name, 'speech')
+    await again.loaded()
+    assert.equal(again.lines[0].device, 'vulkan', 'the first line has the tested speech model')
+    for (const app of [speech, text, again]) app.end()
   },
   async 'update test: the models get their time in the newer version only when it has the address'() {
     const second = add_model('second.gguf', 'second').name
@@ -628,6 +644,10 @@ const tests = {
     assert.deepEqual(got, { messages: [{ role: 'user', content: 'body' }], ...fields, chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
       stream: true, return_progress: true, stream_options: { include_usage: true } })
   },
+  async 'a stream in the example needs a callback'() {
+    const client = await with_text()
+    await assert.rejects(client.chat(question('hi', { stream: true })), /requires onText/)
+  },
   async 'a wrong field of a text job is never ignored in silence'() {
     await with_text()
     for (const [param, fields] of Object.entries({ tools: { tools: [] }, n: { n: 2 }, 'cache_prompt': { cache_prompt: false }, temperature: { temperature: 3 }, top_p: { top_p: '1' }, top_k: { top_k: 1.5 }, max_tokens: { max_tokens: 0 },
@@ -637,7 +657,7 @@ const tests = {
       assert.equal(status, 400, param)
       assert.equal(JSON.parse(body).error.param, param, body)
     }
-    for (const messages of [[], [{ role: 'tool', content: 'a' }], [{ role: 'user' }], [{ role: 'user', content: 'a', name: 'b' }]]) assert.equal((await chat({ model: text_model, messages })).status, 400)
+    for (const messages of [[], [{ content: 'a' }], [{ role: 'tool', content: 'a' }], [{ role: 'user' }], [{ role: 'user', content: 'a', name: 'b' }]]) assert.equal((await chat({ model: text_model, messages })).status, 400)
     assert.equal((await chat({ model: text_model })).status, 400)
     assert.equal((await chat(question('x'.repeat(1 << 20)))).status, 400)
     assert.equal((await call('POST', '/v1/chat/completions', 'no object')).status, 400)
@@ -677,6 +697,13 @@ const tests = {
     await client.chat(question('hi', { priority: 'live' }))
     assert(Date.now() - begun > 2000, 'the reading was not stopped')
     await first
+  },
+  async 'an app that goes away stops even a fast stream'() {
+    const client = await with_text(), end = new AbortController()
+    await assert.rejects(client.chat(question('fast'), { signal: end.signal, onText: () => end.abort() }))
+    const begun = Date.now()
+    await client.chat(question('hi'))
+    assert(Date.now() - begun < 2000, 'the next job did not wait for the rest of the stream')
   },
   async 'an app that goes away stops its text job'() {
     const client = await with_text()

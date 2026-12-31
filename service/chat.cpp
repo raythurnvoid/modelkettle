@@ -53,7 +53,7 @@ std::optional<Wrong> read_chat(const std::string& body, Chat& chat) try {
       check(value.is_array() && !value.empty(), param, "It must be a list with a message.");
       for (const auto& message : value)
         check(message.is_object() && only(message, {"role", "content"}) && message.value("content", json()).is_string() &&
-              (message.value("role", json()) == "system" || message["role"] == "user" || message["role"] == "assistant"),
+              message.contains("role") && (message["role"] == "system" || message["role"] == "user" || message["role"] == "assistant"),
               param, "Each message has a role (system, user or assistant) and a content, which is a text.");
     } else if (name == "max_tokens") {
       whole(1);

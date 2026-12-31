@@ -201,6 +201,11 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
       const auto failure = hold->model->failure();
       const auto device = device_name(hold->model->device());
       lock.unlock();
+      if (failure.status == 503) {
+        // A new version took over. The app connects again.
+        sink.done();
+        return true;
+      }
       const auto line = "\"device\":" + (device.empty() ? "null" : quote(device)) + (failure.text.empty() ? "" : ",\"error\":" + quote(failure.text)) +
           (failure.code.empty() ? "" : ",\"code\":" + quote(failure.code)) + "}\n";
       if (line != last) {
@@ -341,7 +346,8 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
-  bool later = false, tested = false, speech = false;
+  bool later = false, speech = false;
+  std::vector<std::shared_ptr<Engine>> tested;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
     const bool text = args[i + 1].starts_with("text:");
     const auto device = device_name(args[i + 1].substr(text ? 5 : 0));
@@ -364,13 +370,15 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
       answer = models.run(args[i], "cpu", job, [] { return false; });
     }
     if (answer.status != 200) throw std::runtime_error("The test job gave: " + answer.text);
-    tested = true;
+    // The next load must not make room by ending a model we just tested.
+    tested.push_back(model);
     speech = speech || (!text && !processor);
   }
   // Without a model of the older one there was no test. Then the first good job of an app counts.
-  if (tested) note_good_job(speech);
+  if (!tested.empty()) note_good_job(speech);
   // No room next to the old one, or the CUDA files are missing.
-  if (later || (args.size() > 4 && !tested)) return try_later;
+  if (later || (args.size() > 4 && tested.empty())) return try_later;
+  tested.clear();
 
   if (const auto error = offer(self); !error.empty()) {
     report("{\"event\":\"error\",\"reason\":" + quote(error) + "}");
