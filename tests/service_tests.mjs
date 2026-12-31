@@ -2180,7 +2180,10 @@ const tests = {
       setTimeout(() => last.kill(), 7000)
       assert.match(await remove(line, env), /^Removed/)
       assert(runs.killed, '`remove` has waited for the program in the way')
-      assert.throws(() => process.kill(pid, 0), 'the service has ended')
+      // Windows can already have given the same number to another process.
+      const current = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+        `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Path`], { encoding: 'utf8' }).trim()
+      assert(!current.toLowerCase().startsWith(versions.toLowerCase() + path.sep), 'the service has ended')
       // This file is not ours.
       assert.deepEqual(fs.readdirSync(home), ['release.txt'])
       assert.deepEqual(outside(), before_remove, 'nothing outside has changed')
