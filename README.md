@@ -216,12 +216,15 @@ out on purpose: [later](docs/later.md).
 - Any program of the same user can read the key and use the service. Other users cannot read it.
 - One speech model today: Kiita Nano, 14 languages, pieces of at most 30 seconds.
 - Chat accepts text only. It has no tool calls, pictures or sound. Use the separate speech route to transcribe sound.
-  We tried [chat](docs/contract.md#9-text-models-llms) with Gemma 4 E2B (Q4_K_M).
+  We tried [chat](docs/contract.md#9-text-models-llms) with Gemma 4 E2B IT and Qwen2.5 0.5B Instruct (both Q4_K_M).
   Text on Vulkan is unproven. We lost two connections during the first start on an RTX 2060 and do not know why.
 
 ## What is tested
 
-All on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running most of the time, on 24
+On 31 December 2026, both text models gave plain text and JSON on an RTX 2060 (Windows 11, CUDA, driver 621.47).
+We tried two requests with Qwen. We used Gemma for the sharing and speed tests.
+
+The speech tests below ran on one laptop (Windows 11, NVIDIA RTX 4060 Laptop, driver 621.24) with 3D renders running most of the time, on 24
 December 2026:
 
 | Test | Result |
@@ -237,7 +240,7 @@ December 2026:
 | Search for spoken words, words of a list and keys in all files of the service | None, only the keys in `service.txt` |
 
 **Tested only with a small made-up model:** a service that hangs.
-**Not tested:** AMD and Intel cards, other NVIDIA cards, Linux, macOS.
+**Not tested:** AMD and Intel cards, Linux, macOS.
 
 ## Build
 
