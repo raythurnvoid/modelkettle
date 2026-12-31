@@ -1,6 +1,7 @@
 #include "card.h"
 #include "ggml-backend.h"
 #include <algorithm>
+#include <optional>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -15,6 +16,28 @@ std::wstring wide(const std::string& text) {
   return out;
 }
 #endif
+
+// The free memory of an NVIDIA card, from its driver.
+std::optional<std::uint64_t> nvidia_free(const std::string& pci) {
+  if (pci.empty()) return std::nullopt;
+#ifdef _WIN32
+  const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  const auto find = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(library, name)); };
+#else
+  const auto library = dlopen("libnvidia-ml.so.1", RTLD_NOW);
+  const auto find = [&](const char* name) { return dlsym(library, name); };
+#endif
+  if (!library) return std::nullopt;
+  struct Memory {
+    unsigned long long total, free, used;
+  } memory{};
+  const auto start = reinterpret_cast<int (*)()>(find("nvmlInit_v2"));
+  const auto open = reinterpret_cast<int (*)(const char*, void**)>(find("nvmlDeviceGetHandleByPciBusId_v2"));
+  const auto read = reinterpret_cast<int (*)(void*, Memory*)>(find("nvmlDeviceGetMemoryInfo"));
+  void* device = nullptr;
+  if (!start || !open || !read || start() != 0 || open(pci.c_str(), &device) != 0 || read(device, &memory) != 0) return std::nullopt;
+  return memory.free;
+}
 }
 
 void prepare_process(const std::string& card) {
@@ -42,27 +65,6 @@ void set_priority(bool now) {
 #else
   (void)now;
 #endif
-}
-
-std::optional<std::uint64_t> nvidia_free(const std::string& pci) {
-  if (pci.empty()) return std::nullopt;
-#ifdef _WIN32
-  const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  const auto find = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(library, name)); };
-#else
-  const auto library = dlopen("libnvidia-ml.so.1", RTLD_NOW);
-  const auto find = [&](const char* name) { return dlsym(library, name); };
-#endif
-  if (!library) return std::nullopt;
-  struct Memory {
-    unsigned long long total, free, used;
-  } memory{};
-  const auto start = reinterpret_cast<int (*)()>(find("nvmlInit_v2"));
-  const auto open = reinterpret_cast<int (*)(const char*, void**)>(find("nvmlDeviceGetHandleByPciBusId_v2"));
-  const auto read = reinterpret_cast<int (*)(void*, Memory*)>(find("nvmlDeviceGetMemoryInfo"));
-  void* device = nullptr;
-  if (!start || !open || !read || start() != 0 || open(pci.c_str(), &device) != 0 || read(device, &memory) != 0) return std::nullopt;
-  return memory.free;
 }
 
 std::vector<Card> list_cards(const std::string& folder) {

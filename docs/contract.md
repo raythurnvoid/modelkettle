@@ -419,22 +419,22 @@ Any other field, a wrong value or a request over 1 MiB gives 400. **It is never 
 
 **Order of jobs.** Part 5 counts here too, for each model. A stopped job starts again later by itself. But when a `stream` has already sent
 text, it ends with `code` `stopped`, and your app sends the job again. A higher job can wait up to about 0.3 s for a job that it stops.
-Speech and text models work at the same time and never stop each other.
+Speech and text models work at the same time and never stop each other. Only their loads on the card go one after the other, so a speech model can wait
+some seconds while a text model loads. An app that needs both holds its speech model first.
 
 **Read a long prompt early.** The service remembers the prompts of the last jobs, and reads only what is new in the next one. So an app with long rules
 can send them before the text is there, with `max_tokens` 1, for example when the dictation key goes down. **Use the same priority for this
 job and for the real one.** Then the real one waits for the reading and uses it. With a higher priority it would stop the reading and begin again. A
 hold keeps the model, but not the prompts: other apps can push them out. That costs only time.
 
-**The card.** Speech goes first. A text model loads only when it leaves room for a speech model: 1,536 MiB of free card memory, or 1,024 MiB when the
-service has a speech model on the card. Else you get `card_full`. For Gemma 4 E2B (Q4_K_M) this means 3,319 or 2,807 MiB of free memory before
-the load. Text models use the same optional CUDA files as speech (part 6). With `cpu` nothing is on the card.
+**The card.** A text model loads when it fits on the card itself. Else you get `card_full`. Gemma 4 E2B (Q4_K_M) needs 1,783 MiB of free memory before the load. The
+service keeps no room for a speech model and never chooses which model is worth its memory: that is for the apps. Text models use the same optional
+CUDA files as speech (part 6). With `cpu` nothing is on the card.
 
-- **This is checked only when the text model loads.** After that, the service never ends a text model that an app holds, also not for a speech model.
-  When the speech model has left the card and another program, such as a game, takes the room, a speech job or hold gets `card_full` until there is
-  room again. An app that must always have its speech model holds it.
-- On a card that is not from NVIDIA, the number comes from Vulkan and can be wrong, and the service does not check it a second time after the load. When Vulkan has
-  no number, all memory of the card counts as free. So on a full card a text model can load slowly or give `card_failed`, and speech can find no room.
+- **A held model never leaves for another one.** So when a text model or another program has filled the card, a speech job or hold gets `card_full` until there
+  is room again. An app that must always have its speech model holds it.
+- On a card that is not from NVIDIA, the number comes from Vulkan and can be wrong. When Vulkan has no number, all memory of the card counts as free. So on a
+  full card a text model can load slowly or give `card_failed`.
 
 **When something fails,** part 6 counts here too, with `messages` in place of the sound. A job whose model ended gets 500 and is never done again by the service.
 A hold gets a new line with `{"device":null}` when the service loads the model again. It does this sometimes by itself, after 300 jobs and

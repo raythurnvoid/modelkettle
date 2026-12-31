@@ -42,9 +42,6 @@ class Models {
   // Ends each model whose time is over, but not while `keep`. Comes back when none is left after `time`, or when `enough`.
   void wait_until_unused(std::chrono::seconds time, const std::function<bool()>& enough, const std::function<bool()>& keep);
 
-  // An older service has the same speech models next to this one, and ends soon. So a text model needs no room for speech.
-  std::atomic<bool> next_to_older = false;
-
  private:
   using Clock = std::chrono::steady_clock;
   struct Model {
@@ -65,13 +62,13 @@ class Models {
   // With the lock: ends a model that was taken out of the list. Another thread waits for its worker, and no model starts until then.
   std::shared_future<void> end(std::shared_ptr<Model> model);
   // For Engine.
-  Others::Turn turn(bool text);
+  Others::Turn turn(bool text, bool processor);
   bool make_room();
 
   const std::string program_;
   const std::function<void(const std::string&)> report_;
   std::mutex mutex_;
-  std::atomic<int> starts_ = 0, ending_ = 0;
+  std::atomic<int> starts_ = 0, text_starts_ = 0, ending_ = 0;
   bool paused_ = false, replaced_ = false;
   std::map<std::string, std::shared_ptr<Model>> models_;  // by SHA-256, gpu or cpu, and kind
   std::vector<std::shared_future<void>> ends_;

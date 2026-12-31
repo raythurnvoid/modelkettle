@@ -738,8 +738,9 @@ a file with a random name in our folder. It also needs a key, which is new at ea
 **Two places for prompts, one job at a time.** A higher job begins in the second place while a stopped one still ends. For Gemma 4 E2B this and the context
 of 8,192 tokens cost 90 MiB of card memory (1,720 instead of 1,630 MiB, RTX 2060).
 
-**Speech goes first on a full card.** A text model loads only when room for a speech model stays (`room_for_speech` in `engines/llama/worker.h`). So it can be refused
-where it would fit alone. A text model that an app holds is never ended, so a full card can still refuse a speech model later.
+**No room is kept for speech.** Which model is worth its memory is for the apps, not for a service that only shares models. So a full card can refuse a speech model,
+and the app gets `card_full`. A text model loads alone: two loads at the same time would both count the same free memory. Its need is known before
+the load, so nothing is checked after it.
 
 **A JSON library: nlohmann/json.** The front must read the request and refuse unknown fields. It is one header with the MIT license, and it is already in the
 llama.cpp source that we download.

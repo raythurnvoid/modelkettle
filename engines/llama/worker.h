@@ -15,14 +15,10 @@
 //         stopped <id>\n at once. llama-server works on for a moment, and the next job can come
 //         error <id> <HTTP status> <wrong field, or -> <code, or -> <message>\n
 //
-// Speech goes first on a full card. So a text model loads only when this much card memory in MiB stays free after it: what a speech
-// model asks for before it loads, or what a loaded one can still need.
-constexpr int room_for_speech = 1536, room_next_to_speech = 1024;
-
 // `card` is the folder of the card library, or empty for the processor. `programs` has llama-server.exe. `socket` is the file
-// where it listens, with the ending .sock. `room`: the MiB that must stay free. It ends when its input ends, or when llama-server does.
+// where it listens, with the ending .sock. It ends when its input ends, or when llama-server does.
 int run_text_worker(const std::string& model, const std::string& card, const std::string& programs, int threads,
-                    const std::string& socket, int room);
+                    const std::string& socket);
 // Prints each card: its name, its place in the computer and its free bytes. An own process, because a card library keeps
 // card memory until the process ends.
 int print_cards(const std::string& folder);

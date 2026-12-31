@@ -44,26 +44,13 @@ Release release(const std::filesystem::path& home) {
 
 void load_engine() {}
 
-// The file `free` in the home folder has the free MiB of the card: before a load and after it. Without the second one the driver
-// does not tell it.
-namespace {
-std::uint64_t free_memory(bool after) {
-  std::uint64_t before = 8000, later = 8000;
-  if (std::ifstream file("free"); file) {
-    later = 0;
-    file >> before >> later;
-  }
-  return (after ? later : before) << 20;
-}
-}
+// The file `free` in the home folder has the free MiB of the card.
 std::vector<Card> list_cards(const std::string& folder) {
   if (std::filesystem::exists("no card")) return {};
   const std::string name = folder.ends_with("vulkan") ? "Vulkan" : "CUDA";
-  return {{name + '0', "small", 100 << 20}, {name + '1', "0000:01", free_memory(false)}};
-}
-std::optional<std::uint64_t> nvidia_free(const std::string&) {
-  const auto free = free_memory(true);
-  return free ? std::optional(free) : std::nullopt;
+  std::uint64_t free = 8000;
+  if (std::ifstream file("free"); file) file >> free;
+  return {{name + '0', "small", 100 << 20}, {name + '1', "0000:01", free << 20}};
 }
 void prepare_process(const std::string&) {}
 void set_priority(bool) {}

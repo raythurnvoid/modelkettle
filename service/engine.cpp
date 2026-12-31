@@ -178,14 +178,12 @@ bool Engine::start(Lock& lock) {
   if (!turn.token) return false;
   auto worker = std::make_unique<Worker>();
   worker->turn = std::move(turn.token);
-  auto command = command_;
-  if (!turn.word.empty()) command.push_back(turn.word);
   worker->begun = now();
   if (!processor_) worker->code = "card_failed";
   failure_ = {};
   lock.unlock();
   try {
-    worker->process = std::make_unique<Process>(command);
+    worker->process = std::make_unique<Process>(command_);
     worker->reader = std::thread([this, worker = worker.get()] {
       std::string text;
       char buffer[1 << 14];

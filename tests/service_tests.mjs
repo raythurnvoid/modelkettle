@@ -569,7 +569,7 @@ const tests = {
     const client = await with_text(), app = hold(text_model)
     await app.loaded()
     const job = client.chat(question('slow'))
-    await sleep(500)
+    await sleep(1500)
     assert.equal((await unload(app.lines[0].hold)).body, '{"unloaded":false}')
     assert.match(await text_of(job), /word/)
   },
@@ -709,26 +709,30 @@ const tests = {
     assert.equal((await chat(question('next'))).status, 200)
     app.end()
   },
-  async 'a text model loads only when it leaves room for speech'() {
+  async 'a text model loads when it fits on the card'() {
     await with_text()
     const free = (text) => fs.writeFileSync(path.join(home, 'free'), text)
-    // It needs 1,356 MiB, and 1,536 must stay.
-    free('2891 8000')
+    // It needs 1,356 MiB.
+    free('1355')
     const { status, body } = await chat(question('hi'))
     assert.equal(status, 409)
     assert.deepEqual([JSON.parse(body).error.param, JSON.parse(body).error.code], ['device', 'card_full'], body)
-    free('2892 1535')
-    assert.equal(JSON.parse((await chat(question('hi'))).body).error.code, 'card_full', 'the look after the load counts too')
     assert.deepEqual(engines(), [])
-    // The driver does not tell it: then only the first look counts.
-    free('2892')
+    free('1356')
     assert.equal((await chat(question('hi'))).status, 200)
-    const app = hold(model.name, 'speech')
-    await app.loaded()
-    await until('the text model has left', () => engines().length === 0)
-    free('2380 1024')
-    assert.equal((await chat(question('hi'))).status, 200, 'next to a loaded speech model 1,024 are enough')
-    app.end()
+  },
+  async 'speech waits while a text model loads on the card'() {
+    // Two loads at once would both count the same free memory.
+    const client = await with_text(), late = add_model('late.gguf', 'late').name
+    for (const [device, first] of [['gpu', 'text'], ['cpu', 'speech']]) {
+      const done = []
+      const text = chat(question('hi', { model: late, device })).then(({ status }) => done.push(status === 200 ? 'text' : status))
+      await sleep(500)
+      await client.transcribe(wav, { ...fields, model: add_model(device + '.gguf', device).name })
+      done.push('speech')
+      await text
+      assert.equal(done[0], first, device)
+    }
   },
   async 'a load without room ends the models that nobody holds'() {
     const client = await with_text(), full = add_model('full.gguf', 'full').name
@@ -740,6 +744,8 @@ const tests = {
     await app.loaded()
     await assert.rejects(client.transcribe(wav, { ...fields, model: full }), { code: 'card_full' })
     assert.equal(engines().length, 1, 'a held model never leaves')
+    fs.writeFileSync(path.join(home, 'room'), '')
+    assert.equal((await client.transcribe(wav, { ...fields, model: full })).text, 'verbatim', 'it works again when there is room')
     app.end()
   },
   async 'a text model that does not load tells why'() {

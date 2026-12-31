@@ -341,7 +341,6 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
   });
 
   // The older service goes on until this one has loaded its models and done a job with each of them.
-  models.next_to_older = older != nullptr;
   bool later = false, tested = false, speech = false;
   for (std::size_t i = 4; i + 1 < args.size(); i += 2) {
     const bool text = args[i + 1].starts_with("text:");
@@ -368,7 +367,6 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     tested = true;
     speech = speech || (!text && !processor);
   }
-  models.next_to_older = false;
   // Without a model of the older one there was no test. Then the first good job of an app counts.
   if (tested) note_good_job(speech);
   // No room next to the old one, or the CUDA files are missing.
@@ -472,7 +470,7 @@ int start(const std::vector<std::string>& args) try {
     return 0;
   }
   if (args.size() == 3 && args[1] == "cards") return print_cards(args[2]);
-  const bool text = args.size() == 8 && args[1] == "text-worker";
+  const bool text = args.size() == 7 && args[1] == "text-worker";
   if (text || (args.size() == 6 && args[1] == "worker")) {
     std::vector<std::shared_ptr<void>> files;
     if (args[3].ends_with(cuda_folder) && !check_cuda(std::u8string(args[3].begin(), args[3].end()), files)) {
@@ -480,7 +478,7 @@ int start(const std::vector<std::string>& args) try {
       std::cout << "cuda_files\nerror The CUDA files are missing or wrong. Check versions/" << cuda_folder << "." << std::endl;
       return 1;
     }
-    if (text) return run_text_worker(args[2], args[3], args[4], std::stoi(args[5]), args[6], std::stoi(args[7]));
+    if (text) return run_text_worker(args[2], args[3], args[4], std::stoi(args[5]), args[6]);
     return run_worker(args[2], args[3], args[4], std::stoi(args[5]));
   }
   if (args.size() > 1 && args[1] == "serve") return serve(args);

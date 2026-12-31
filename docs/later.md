@@ -63,7 +63,6 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | Keep the prompts of an app that holds the model | Many long prompts of other apps push them out. The next job then reads its prompt again: 0.2 to 0.3 s for 1,000 tokens (RTX 2060) |
 | Go on with a stopped stream | The app sends the job again |
 | An order between speech and text on one card | Both work at the same time and slow each other a little |
-| Take the room of a held text model for a speech model | Speech gets `card_full` when another program filled the card after the speech model left ([contract, part 9](contract.md#9-text-models-llms)) |
 | **Jobs** | |
 | Leave out the word times for `json` | The service finds the word times for each job. Nobody measured yet what that costs |
 | A shorter time limit for `live` jobs | When a card hangs, a dictation of 10 seconds waits 7 seconds before the app gets the error |

@@ -92,12 +92,6 @@ Card find_card(const std::string& self, const std::string& folder) {
   return best;
 }
 
-void check_room(std::uint64_t free, std::uint64_t need, int room) {
-  if (free >= need + (static_cast<std::uint64_t>(room) << 20)) return;
-  throw Failure("card_full", "The card has only " + std::to_string(free >> 20) + " MiB of free memory. " +
-      (need ? "This model needs " + std::to_string(need >> 20) + " MiB, and " : "") + std::to_string(room) + " MiB must stay free for speech.");
-}
-
 struct Server {
   Process process;
   std::string socket, key;
@@ -216,7 +210,7 @@ int print_cards(const std::string& folder) {
 }
 
 int run_text_worker(const std::string& model, const std::string& card, const std::string& programs, int threads,
-                    const std::string& socket, int room) try {
+                    const std::string& socket) try {
   const auto begun = std::chrono::steady_clock::now();
   binary_pipes();
   prepare_process({});
@@ -240,11 +234,13 @@ int run_text_worker(const std::string& model, const std::string& card, const std
       std::istringstream part(line);
       std::string device;
       std::uint64_t weights = 0, context = 0;
-      // Its number for the work is much too high. The look after the load finds a model that needs more.
+      // Its number for the work is much too high.
       if (part >> device >> weights >> context && device == place.name) need = weights + context + 256;
     }
     if (!need) refuse(output);
-    check_room(place.free, need << 20, room);
+    // Windows would put a part of the model into slow memory, without an error.
+    if (place.free >> 20 < need)
+      throw Failure("card_full", "The card has only " + std::to_string(place.free >> 20) + " MiB of free memory. This model needs " + std::to_string(need) + " MiB.");
   }
   // Two places for prompts: a job that has to begin at once does not wait for the end of a stopped one.
   std::vector<std::string> command{programs + "/llama-server.exe", "-m", model, "--host", socket, "--device", place.name, "-ngl", card.empty() ? "0" : "99", "--fit", "off",
@@ -265,7 +261,6 @@ int run_text_worker(const std::string& model, const std::string& card, const std
     if (server.ended) refuse(server.output);
     if (!answer || answer->status != 200) throw std::runtime_error("The text engine loaded this model but cannot work with it.");
   }
-  if (const auto free = nvidia_free(place.pci)) check_room(*free, 0, room);
   {
     const std::lock_guard lock(server.mutex);
     server.ready = true;

@@ -1,5 +1,5 @@
 // It takes the place of llama-server.exe and llama-fit-params.exe. The model file "big..." needs more memory, "bad..." does not
-// load, "deaf..." never listens, and "wrong..." loads but does no job.
+// load, "deaf..." never listens, "late..." needs 2 s to load, and "wrong..." loads but does no job.
 // The last message tells the fake server what to do: "slow" writes for 3 s, "read" reads for 3 s first, "crash" ends it, "hang" gives
 // no answer, "settings" tells its environment and its arguments, "running" tells how many other jobs run, "think" has thoughts,
 // "cut" ends at the limit, "long" does not fit, "half" loses the connection in the middle, "body" gives back the request. Else it says the message again.
@@ -31,6 +31,7 @@ int main(int count, char** all) {
     return 0;
   }
   if (model.starts_with("deaf")) std::this_thread::sleep_for(60s);
+  if (model.starts_with("late")) std::this_thread::sleep_for(2s);
   if (model.starts_with("bad")) {
     std::cerr << "0.00.1 E llama_model_load: error loading model: missing tensor 'a'\n";
     return 1;

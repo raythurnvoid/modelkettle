@@ -71,7 +71,7 @@ std::shared_ptr<Models::Model> Models::open(const std::string& name, const std::
       }};
     }
     model.reset(new Model{name, backend, text, std::move(file), std::move(right), std::move(socket),
-        {std::move(worker), processor, report_, std::chrono::minutes(10), {[this, text] { return turn(text); }, [this] { return make_room(); }}}, Clock::now()});
+        {std::move(worker), processor, report_, std::chrono::minutes(10), {[this, text, processor] { return turn(text, processor); }, [this] { return make_room(); }}}, Clock::now()});
     models_[key] = model;
   }
   lock.unlock();
@@ -136,17 +136,16 @@ std::shared_future<void> Models::end(std::shared_ptr<Model> model) {
   }));
 }
 
-Others::Turn Models::turn(bool text) {
+Others::Turn Models::turn(bool text, bool processor) {
   const std::lock_guard lock(mutex_);
-  if (text && replaced_) return {nullptr, {}, Answer{503, "A newer version does the work now."}};
-  // Two models that load at the same time would both count the same free memory. Speech does not wait for text.
-  if (ending_ || (text && (paused_ || starts_))) return {};
-  int room = 0;
-  if (text && !next_to_older)
-    room = std::any_of(models_.begin(), models_.end(), [](const auto& one) { return !one.second->text && one.second->backend != "cpu" && !one.second->engine.device().empty(); })
-        ? room_next_to_speech : room_for_speech;
-  ++starts_;
-  return {std::shared_ptr<void>(this, [this](void*) { --starts_; }), text ? std::to_string(room) : "", {}};
+  if (text && replaced_) return {nullptr, Answer{503, "A newer version does the work now."}};
+  if (ending_ || (text && paused_)) return {};
+  if (processor) return {std::make_shared<int>(), {}};
+  // A large text model and another model that load at the same time would both count the same free memory of the card.
+  if (text_starts_ || (text && starts_)) return {};
+  auto& starts = text ? text_starts_ : starts_;
+  ++starts;
+  return {std::shared_ptr<void>(this, [&starts](void*) { --starts; }), {}};
 }
 
 // Ends the loaded models on the card that nobody holds and no job uses.

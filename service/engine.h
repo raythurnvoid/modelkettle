@@ -43,14 +43,13 @@ struct Answer {
 
 // What an engine asks about the other ones. It calls them without its lock.
 struct Others {
-  // Null: the start has to wait. Else this start has its turn until the token is gone. `word` goes to the worker as its last
-  // argument. With `instead` nothing starts, and all jobs get this answer.
+  // Null: the start has to wait. Else this start has its turn until the token is gone. With `instead` nothing starts, and all jobs
+  // get this answer.
   struct Turn {
     std::shared_ptr<void> token;
-    std::string word;
     std::optional<Answer> instead;
   };
-  std::function<Turn()> turn = [] { return Turn{std::make_shared<int>(), {}, {}}; };
+  std::function<Turn()> turn = [] { return Turn{std::make_shared<int>(), {}}; };
   // Ends models that nobody uses, for room on the card. False when there was none.
   std::function<bool()> make_room = [] { return false; };
 };
