@@ -424,10 +424,10 @@ text, it ends with `code` `stopped`, and your app sends the job again. A higher 
 Speech and text models work at the same time and never stop each other. Only their loads on the card go one after the other, so a speech model can wait
 some seconds while a text model loads. An app that needs both holds its speech model first.
 
-**Read a long prompt early.** The service remembers the prompts of the last jobs, and reads only what is new in the next one. So an app with long rules
-can send them before the text is there, with `max_tokens` 1, for example when the dictation key goes down. **Use the same priority for this
-job and for the real one.** Then the real one waits for the reading and uses it. With a higher priority it would stop the reading and begin again. A
-hold keeps the model, but not the prompts: other apps can push them out. That costs only time.
+**Read a long prompt early.** The engine can reuse the start of a recent prompt, even part of the last message. It may read some of it again.
+If an earlier word changes, expect it to read from that change or an earlier point. An app can send long rules with `max_tokens` 1 when the
+dictation key goes down. **Use the same priority for this job and for the real one.** Then the real one waits for the early read to finish.
+A higher priority would stop it. A hold keeps the model in memory. Other apps can still push out saved prompts. That costs only time.
 
 **The card.** A text model loads when it fits on the card itself. Else you get `card_full`. Gemma 4 E2B (Q4_K_M) needs 1,783 MiB of free memory before the load. The
 service keeps no room for a speech model and never chooses which model is worth its memory: that is for the apps. Text models use the same optional
