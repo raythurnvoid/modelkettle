@@ -218,6 +218,8 @@ out on purpose: [later](docs/later.md).
 - Chat accepts text only. It has no tool calls, pictures or sound. Use the separate speech route to transcribe sound.
   We tried [chat](docs/contract.md#9-text-models-llms) with Gemma 4 E2B IT and Qwen2.5 0.5B Instruct (both Q4_K_M).
   Text on Vulkan is unproven. We lost two connections during the first start on an RTX 2060 and do not know why.
+  With the driver cache warm, speech took 80 ms longer while Gemma read a long prompt (285 ms against 205 ms alone,
+  medians of 16 jobs each with 11 seconds of sound, 31 December 2026, RTX 2060, driver 621.47).
 
 ## What is tested
 
