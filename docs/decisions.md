@@ -517,7 +517,8 @@ computer might have slept during the change. One failure should never stop a sec
 
 **No version takes over without a test (0.5).** Since models leave after 30 seconds (part 13), a moment without a model comes before the quiet minute that
 the change waited for. The old rule "nothing is loaded, so there is nothing to test" would then have let most new versions in without a test. We chose the simple rule:
-the change needs a loaded model, and an unused model whose time is over is the sign that nobody works. It then stays for the test, some seconds. The other ways:
+the change needs a loaded model, and it begins after 30 seconds without a job of any app when the time of a model is over. This model then stays for the test. While another app works without such a pause, it
+stays longer, but it leaves when another model needs its room. The other ways:
 
 | Way | Problem |
 |---|---|
@@ -535,7 +536,7 @@ take that place.
 
 **Costs:** about 25 lines in the installing app to get the program once ([client.mjs](../examples/client.mjs)). While the new
 version loads, a job takes longer: 23 to 41 ms in the middle, in the worst case 1.1 s (RTX 2060, 25 December 2026). So
-the change normally begins when a model was not used for 30 seconds, or after a minute without a job. A job can arrive during the download. The service checks
+the change normally begins after 30 seconds without a job when the time of a model is over, else after a minute. A job can arrive during the download. The service checks
 again which models are loaded and when the last job ended. After a day with the new version in place it tries the
 change even without a quiet minute.
 

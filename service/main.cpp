@@ -372,7 +372,9 @@ int serve(const std::vector<std::string>& args, std::ofstream& log) {
     models.wait_until_unused(std::chrono::seconds(UNUSED_SECONDS), [&] {
       const auto state = models.state();
       const bool idle = speech_jobs == 0 && text_jobs == 0;
-      const bool quiet = idle && (state.expired || std::chrono::steady_clock::now() >= last_job.load() + a_minute);
+      // The time of one model can be over while another app works, so its pauses count too.
+      const auto pause = state.expired ? std::chrono::seconds(GRACE_SECONDS) : a_minute;
+      const bool quiet = idle && std::chrono::steady_clock::now() >= last_job.load() + pause;
       replaced = replaced || upkeep.look(quiet, state.loaded, state.broken);
       // The driver of a card can fail when a program ends in the middle of its work, also of a load.
       return replaced && speech_jobs == 0 && text_jobs == 0 && !models.loads();

@@ -296,6 +296,18 @@ const tests = {
     assert(has('0.3.0', 'works'), 'it did a speech job before it got the address')
     await service_ends(pid)
   },
+  async 'update test: a model whose time is over does not start the change while another app works'() {
+    const client = await with_text(), app = hold(model.name, 'speech')
+    await app.loaded()
+    // Nobody holds it, so its time is over after 2 seconds.
+    await client.chat(question('once'))
+    add_version('0.2.0')
+    // The pauses are shorter than that.
+    for (const begun = Date.now(); Date.now() < begun + 5000; await sleep(500)) await client.transcribe(wav, { ...fields, priority: 'live' })
+    assert.equal(events('change').length, 0, 'the other app still works')
+    await until('the change comes after the last job', () => version_now() === '0.2.0')
+    app.end()
+  },
   async 'update test: after a day and a restart a newer version still needs a loaded model'() {
     const client = new Client(program)
     await client.transcribe(wav, fields)

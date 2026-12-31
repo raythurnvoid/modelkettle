@@ -134,8 +134,8 @@ When your app ends or crashes, the system closes the connection. After the last 
 break, for example a restart of your app, costs no new load.
 
 - **The first line comes at once and tells the true state.** The model is loaded: `{"hold":"5f0c…","device":"cuda"}`. It loads now, or waits for room on
-  the card or for the end of an old program: `{"hold":"5f0c…","device":null}`. When the service opens a file for the first time, it checks the SHA-256 before
-  this line: some seconds for a file of 3 GB. `hold` is the ID of this connection. You need it only for "I am done" below.
+  the card or for the end of an old program: `{"hold":"5f0c…","device":null}`. Each time the service loads a model, it checks the SHA-256 of the file before
+  this line. That took 0.4 to 0.8 s for Kiita Nano and about 4 s for a file of 3 GB (one laptop, files read before, 31 December 2026). `hold` is the ID of this connection. You need it only for "I am done" below.
 - The model loads at once, without a job. The answer has one line of JSON for each change of what the next job runs on:
   `{"device":"vulkan"}`, `{"device":"cuda"}`, `{"device":"cpu"}` or `{"device":null}` while the model loads. **Leave out a line or a field that you do not know:** later
   versions can send other ones.
@@ -153,8 +153,8 @@ break, for example a restart of your app, costs no new load.
   This ends only your own hold, and its connection closes. When no other app holds or uses the model, it leaves the memory now, and
   the answer is `{"unloaded":true}`. It comes after the memory is free. Else the model stays for the others: `{"unloaded":false}`. 404: this
   hold has ended already. The ID works once. No app can end the hold of another app with a name of the model.
-- Without `DELETE`, close the connection. The model leaves 30 seconds later when nobody else uses it. While a newer version waits for its test, it can stay a
-  little longer (part 7).
+- Without `DELETE`, close the connection. The model leaves 30 seconds later when nobody else uses it. While a newer version waits for its test, it can stay
+  longer (part 7).
 
 ## 4. Speech to text
 
@@ -308,8 +308,8 @@ version), `feed` (the release address) and `key` (the public P-256 coordinates i
 This command does not start the service, contact the internet or need a model.
 
 **The old service keeps taking jobs during a change.** If the service was off, the old version starts first.
-It starts the new version next to itself when a model is loaded and nobody works: after a minute without a job, or before that when the
-30 seconds of a model are over (part 3). Such a model stays until the test is done. The new one must pass a silent test job with each
+It starts the new version next to itself when a model is loaded and nobody works: after a minute without a job of any app. When the 30 seconds
+of a model are over (part 3), 30 seconds without a job of any app are enough. Such a model stays until the test is done, or until another model needs its room. The new one must pass a silent test job with each
 loaded speech model, and a job of one word with each loaded text model (part 9). Then it gets the address. The old one does the
 jobs that it has, closes all connections that hold a model, and ends. Your app needs no code for this: it runs `connect`
 as always when the service is gone, and finds the loaded model. The 30 seconds of each model begin again when the new version gets the
