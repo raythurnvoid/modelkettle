@@ -59,7 +59,8 @@ it (now `/v1/hold`), normal priority for the service, a second way for word list
 | One order of jobs over two models | Each model has its own order. A dictation for one does not stop background work for the other |
 | **Text models** | |
 | Tool calls, pictures and sound in a text job, other routes such as embeddings | The app gets 400 or 404 |
-| Choose the context or the guessing of words for each app | All apps share one context size. Guessing makes a text that repeats its input about twice as fast, and free writing 14 to 20% slower |
+| A setting for the context | All apps share 8,192 tokens. A longer context takes more card memory, and a longer prompt gets 400 |
+| A setting for the guessing of words | It is always on. A text that repeats its input comes about twice as fast, and free writing is 14 to 20% slower (RTX 2060) |
 | Keep the prompts of an app that holds the model | Many long prompts of other apps push them out. The next job then reads its prompt again: 0.2 to 0.3 s for 1,000 tokens (RTX 2060) |
 | Go on with a stopped stream | The app sends the job again |
 | An order between speech and text on one card | Both work at the same time and slow each other a little |

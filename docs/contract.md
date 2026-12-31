@@ -411,8 +411,10 @@ Any other field, a wrong value or a request over 1 MiB gives 400. **It is never 
 ```
 
 - **`finish_reason` `length` means that the answer is cut:** `max_tokens` was too small, or the context was full. Do not use such an answer as a whole one.
-- **The context is 8,192 tokens** for the messages and the answer together, for each job. When the messages alone do not fit, you get 400
+- **The context is 8,192 tokens, the same for all apps:** the messages and the answer of a job together. When the messages alone do not fit, you get 400
   with `param` `messages` and `code` `context_full`. The service never cuts them.
+- **The guessing of words is always on, for all apps.** The model checks each guess, so the text stays the same. A text that repeats much of its input,
+  such as a cleaned dictation, comes about twice as fast. Free writing is 14 to 20% slower (Gemma 4 E2B, RTX 2060). A job can't turn it off.
 - **With `stream`** the status comes with the first text. So an error before it has its normal status. An error after it is one last event
   `data: {"error":{…}}`, without `data: [DONE]`. The event with `finish_reason` also has `usage` and `service`.
 - The model is chosen by the exact file. The same request can still give slightly different words, also with `temperature` 0.
