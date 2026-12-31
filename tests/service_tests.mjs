@@ -395,7 +395,8 @@ const tests = {
     for (const app of again) app.end()
   },
   async 'the first line of a hold comes at once and tells the truth'() {
-    const client = await with_text(), first = hold(text_model)
+    await with_text()
+    const first = hold(text_model)
     await until('the first line', () => first.lines.length)
     assert.equal(first.lines[0].device, null, 'the model still loads')
     assert.match(first.lines[0].hold, /^[0-9a-f]{32}$/)
@@ -407,7 +408,8 @@ const tests = {
     assert.notEqual(second.lines[0].hold, first.lines[0].hold)
     // This model has to wait for the end of a slow load, and the app sees at once that it lives.
     fs.writeFileSync(path.join(versions, '0.1.0/behaves'), 'late')
-    client.transcribe(wav, fields).catch(() => {})
+    const slow = hold(model.name, 'speech')
+    await until('the slow load begins', () => slow.lines.length)
     await sleep(300)
     const other = hold(add_model('waits.gguf', 'waits').name)
     await until('the first line of a model that waits', () => other.lines.length)
